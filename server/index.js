@@ -688,6 +688,22 @@ app.post('/api/v1/orders', auth, tenant, (req, res) => {
     const ins = db.prepare('INSERT INTO order_items (order_id,product_id,name,qty,price) VALUES (?,?,?,?,?)');
     const dec = db.prepare('UPDATE products SET stock=stock-?, sold_count=sold_count+? WHERE id=?');
     rows.forEach(r => { ins.run(id, r.pid, r.name, r.qty, r.price); dec.run(r.qty, r.qty, r.pid); });
+
+    // 首次下单的个人信息自动沉淀到患者档案，后续订单自动带出
+    if (req.user.openid) {
+      db.prepare(`INSERT INTO patients
+        (openid,tenant_id,nickname,patient_name,phone,bed_no,department_id,campus_id,last_login_at)
+        VALUES (?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(openid) DO UPDATE SET
+          tenant_id=excluded.tenant_id,
+          patient_name=excluded.patient_name,
+          phone=excluded.phone,
+          bed_no=excluded.bed_no,
+          department_id=excluded.department_id,
+          campus_id=excluded.campus_id,
+          last_login_at=excluded.last_login_at`)
+        .run(req.user.openid, tid, req.user.name || '', patientName, phone, bedNo, dept.id, campusId, fmt(new Date()));
+    }
   });
   tx();
   ok(res, { id, goodsAmount, deliveryFee, totalAmount });
@@ -1153,6 +1169,26 @@ app.get('/api/v1/mp/products', (req, res) => {
     ORDER BY p.category, p.name`).all(t.id, d.campus_id, d.id)
     .map(p => ({ id: p.id, sku: p.sku, name: p.name, category: p.category, spec: p.spec, price: Number(p.price), stock: p.stock }));
   ok(res, { tenantId: t.id, campusId: d.campus_id, departmentId: d.id, products: list });
+});
+
+// 患者档案：首次下单的姓名/手机号/床号自动落库，前端据此自动填充
+app.get('/api/v1/mp/profile', auth, requireRole(R.USER), (req, res) => {
+  const openid = req.user.openid;
+  const p = openid ? db.prepare('SELECT * FROM patients WHERE openid=?').get(openid) : null;
+  const dept = p && p.department_id ? db.prepare('SELECT id,name,campus_id FROM departments WHERE id=?').get(p.department_id) : null;
+  const campus = dept ? db.prepare('SELECT id,name FROM campuses WHERE id=?').get(dept.campus_id) : null;
+  ok(res, {
+    name: p && p.patient_name ? p.patient_name : (req.user.name || ''),
+    phone: p && p.phone ? p.phone : (req.user.phone || ''),
+    bedNo: p ? p.bed_no || '' : '',
+    departmentId: p ? p.department_id || '' : '',
+    campusId: p && p.campus_id ? p.campus_id : (dept ? dept.campus_id : ''),
+    departmentName: dept ? dept.name : '',
+    campusName: campus ? campus.name : '',
+    nickname: p ? p.nickname || '' : (req.user.name || ''),
+    avatar: p ? p.avatar || '' : '',
+    hasProfile: !!(p && p.patient_name)
+  });
 });
 
 app.get('/api/v1/mp/orders', auth, (req, res) => {

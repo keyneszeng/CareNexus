@@ -71,6 +71,9 @@ CREATE TABLE IF NOT EXISTS patients (
   latitude REAL DEFAULT 0,
   longitude REAL DEFAULT 0,
   campus_id TEXT DEFAULT '',
+  patient_name TEXT DEFAULT '',
+  bed_no TEXT DEFAULT '',
+  department_id TEXT DEFAULT '',
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
   last_login_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
@@ -209,6 +212,12 @@ CREATE INDEX IF NOT EXISTS idx_returns_tenant ON returns(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_listings_product ON product_listings(product_id);
 CREATE INDEX IF NOT EXISTS idx_scopes_staff ON staff_scopes(staff_id);
 `);
+
+// 兼容已有库：患者档案字段自动补列（不删数据）
+const patientCols = db.prepare('PRAGMA table_info(patients)').all().map(c => c.name);
+['patient_name', 'bed_no', 'department_id'].forEach(col => {
+  if (!patientCols.includes(col)) db.exec(`ALTER TABLE patients ADD COLUMN ${col} TEXT DEFAULT ''`);
+});
 
 function seed() {
   if (db.prepare('SELECT COUNT(*) c FROM tenants').get().c > 0) return;

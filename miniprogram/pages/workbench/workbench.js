@@ -75,7 +75,7 @@ function decorateReturn(r) {
 Page({
   data: {
     user: null, role: '', roleName: '', config: null, tabs: [], tab: '', loading: true,
-    matchedCampus: null,
+    matchedCampus: null, patientProfile: null,
     campuses: [], campusIdx: 0, departments: [], deptIdx: 0,
     products: [], cart: [], cartCount: 0, cartSubtotal: '0.00',
     myOrders: [], myReturns: [],
@@ -104,6 +104,19 @@ Page({
       tab: this.data.tab && tabs.some(t => t.k === this.data.tab) ? this.data.tab : tabs[0].k,
       ckPatient: g.user.role === 'user' ? g.user.name : '', ckPhone: g.user.phone || ''
     });
+    // 患者：加载首次下单时沉淀的档案，结算表单自动带出
+    if (group === 'user') {
+      app.api('/mp/profile', 'GET', {}, res => {
+        if (res.code !== 0) return;
+        const p = res.data;
+        this.setData({
+          patientProfile: p,
+          ckPatient: p.name || this.data.user.name || '',
+          ckPhone: p.phone || '',
+          ckBed: p.bedNo || ''
+        });
+      });
+    }
     app.api('/tenant/config', 'GET', {}, res => {
       if (res.code !== 0) { this.setData({ loading: false }); return; }
       const cfg = res.data;
@@ -231,7 +244,16 @@ Page({
     }, res => {
       if (res.code !== 0) { wx.showToast({ title: res.message, icon: 'none' }); return; }
       // 订单已创建（待支付），立即拉起微信支付
-      this.setData({ showCheckout: false, cart: [], cartCount: 0, cartSubtotal: '0.00' });
+      this.setData({
+        showCheckout: false, cart: [], cartCount: 0, cartSubtotal: '0.00',
+        patientProfile: Object.assign({}, this.data.patientProfile, {
+          name: d.ckPatient.trim(),
+          phone: d.ckPhone.trim(),
+          bedNo: d.ckBed.trim(),
+          departmentId: dept.id,
+          hasProfile: true
+        })
+      });
       this.loadProducts();
       this.startPay(res.data.id);
     });

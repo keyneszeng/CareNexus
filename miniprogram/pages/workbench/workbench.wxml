@@ -276,9 +276,16 @@
   <!-- ============ 我的 ============ -->
   <view wx:elif="{{tab === 'me'}}" class="body">
     <view class="card">
-      <view class="bold">{{user.name}}</view>
+      <view class="bold">{{role === 'user' ? (patientProfile.name || user.name) : user.name}}</view>
       <view class="muted">角色：{{roleName}}</view>
-      <view class="muted">手机号：{{user.phone}}</view>
+      <block wx:if="{{role === 'user'}}">
+        <view class="muted">联系电话：{{patientProfile.phone || '未填写'}}</view>
+        <view class="muted">常用床号：{{patientProfile.bedNo || '未填写'}}</view>
+        <view class="muted">就诊院区：{{patientProfile.campusName || '未定位'}}</view>
+        <view class="muted">配送病区：{{patientProfile.departmentName || '未选择'}}</view>
+        <view class="profile-tip">首次下单填写的信息会自动保存，下次结算自动带出</view>
+      </block>
+      <view wx:else class="muted">手机号：{{user.phone}}</view>
     </view>
 
     <view wx:if="{{role !== 'user'}}" class="card">
