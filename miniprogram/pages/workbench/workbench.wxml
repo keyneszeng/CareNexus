@@ -1,0 +1,407 @@
+<view class="page">
+  <!-- 顶部栏 -->
+  <view class="topbar">
+    <view class="topbar-main">
+      <view class="title">{{config.name || '院内商城'}}</view>
+      <view class="muted">{{roleName}} · {{user.name}}</view>
+    </view>
+    <view id="btn-logout" class="logout" bindtap="logout">退出</view>
+  </view>
+
+  <view wx:if="{{loading}}" class="loading">加载中…</view>
+
+  <!-- ============ 患者：病区商城 ============ -->
+  <view wx:elif="{{tab === 'mall'}}" class="body">
+    <view class="card">
+      <view class="banner-title">{{config.bannerTitle}}</view>
+      <view class="muted">{{config.bannerSub}}</view>
+      <view class="banner-foot">
+        <text class="muted">配送费 ¥{{config.baseFee}}（满 ¥{{config.freeThreshold}} 免）</text>
+        <text class="link" bindtap="showNoticeTip">配送说明 ›</text>
+      </view>
+    </view>
+
+    <view class="card pickers">
+      <view class="picker-col">
+        <view class="label-row">
+          <text class="label">当前所在院区</text>
+          <text wx:if="{{matchedCampus && campuses[campusIdx].id === matchedCampus.id}}" class="located">已定位</text>
+        </view>
+        <picker mode="selector" range="{{campuses}}" range-key="name" value="{{campusIdx}}" bindchange="onCampus">
+          <view class="picker-val">{{campuses[campusIdx].name || '请选择'}}</view>
+        </picker>
+        <view wx:if="{{matchedCampus && campuses[campusIdx].id === matchedCampus.id}}" class="located-tip">
+          已按定位匹配 · 距您 {{matchedCampus.distanceKm}} km
+        </view>
+      </view>
+      <view class="picker-col">
+        <text class="label">配送病区 / 科室</text>
+        <picker mode="selector" range="{{departments}}" range-key="name" value="{{deptIdx}}" bindchange="onDept">
+          <view class="picker-val">{{departments[deptIdx].name || '请选择'}}</view>
+        </picker>
+      </view>
+    </view>
+
+    <view wx:for="{{products}}" wx:key="id" class="card item">
+      <view class="item-main">
+        <view class="bold">{{item.name}}</view>
+        <view class="muted">{{item.spec}} · 余量 {{item.stock}}</view>
+        <view class="price">¥{{item.priceText}}</view>
+      </view>
+      <view class="qty">
+        <view wx:if="{{item.qty > 0}}" class="qbtn" data-id="{{item.id}}" data-delta="-1" bindtap="changeQty">−</view>
+        <view wx:if="{{item.qty > 0}}" class="qnum">{{item.qty}}</view>
+        <view id="plus-{{item.id}}" class="qbtn plus" data-id="{{item.id}}" data-delta="1" bindtap="changeQty">+</view>
+      </view>
+    </view>
+    <view wx:if="{{products.length === 0}}" class="empty">该病区暂未上架商品</view>
+
+    <view wx:if="{{cartCount > 0}}" class="cartbar">
+      <view>
+        <view class="bold">已选 {{cartCount}} 件 · 小计 ¥{{cartSubtotal}}</view>
+        <view class="muted">满 ¥{{config.freeThreshold}} 免配送费</view>
+      </view>
+      <view id="btn-checkout" class="btn" bindtap="openCheckout">去结算</view>
+    </view>
+  </view>
+
+  <!-- ============ 患者：购物车 ============ -->
+  <view wx:elif="{{tab === 'cart'}}" class="body">
+    <view wx:for="{{cart}}" wx:key="productId" class="card item">
+      <view class="item-main">
+        <view class="bold">{{item.name}}</view>
+        <view class="muted">¥{{item.price}} × {{item.qty}}</view>
+      </view>
+      <view class="price">¥{{item.price * item.qty}}</view>
+    </view>
+    <view wx:if="{{cart.length === 0}}" class="empty">购物车为空，去病区商城选购吧</view>
+
+    <view wx:if="{{cart.length > 0}}" class="card">
+      <view class="row">
+        <text class="bold">合计</text>
+        <text class="price">¥{{cartSubtotal}}</text>
+      </view>
+      <view class="btn" style="margin-top: 24rpx;" bindtap="openCheckout">去结算</view>
+    </view>
+  </view>
+
+  <!-- ============ 患者：我的订单 ============ -->
+  <view wx:elif="{{tab === 'orders' && role === 'user'}}" class="body">
+    <view wx:for="{{myOrders}}" wx:key="id" class="card order">
+      <view class="row">
+        <text class="mono bold">{{item.id}}</text>
+        <text class="tag {{item.stepCls}}">{{item.stepLabel}}</text>
+      </view>
+      <view class="muted" style="margin-top: 12rpx;">{{item.location}} · {{item.bedNo}}（{{item.patientName}} · {{item.contactPhone}}）</view>
+      <view class="order-items">
+        <view wx:for="{{item.items}}" wx:for-item="it" wx:key="name" class="row">
+          <text>{{it.name}} × {{it.qty}}</text>
+          <text class="mono">¥{{it.price * it.qty}}</text>
+        </view>
+        <view class="row muted">
+          <text>院内配送费（{{item.modeText}}）</text>
+          <text class="mono">¥{{item.feeText}}</text>
+        </view>
+      </view>
+      <view wx:if="{{item.returnInfo}}" class="ret-banner {{item.returnInfo.statusCls}}">
+        退货单 {{item.returnInfo.id}} · {{item.returnInfo.statusLabel}} · ¥{{item.returnInfo.amountText}}
+      </view>
+      <view class="row" style="margin-top: 16rpx;">
+        <text class="muted">{{item.createdAt}}</text>
+        <view wx:if="{{item.status === 'pending_payment'}}" class="row">
+          <view class="btn ghost mini" data-id="{{item.id}}" bindtap="cancelOrder">取消订单</view>
+          <view id="pay-{{item.id}}" class="btn mini" data-id="{{item.id}}" bindtap="payOrder">去支付</view>
+        </view>
+        <view wx:elif="{{item.canReturn}}" class="btn ghost mini" data-id="{{item.id}}" bindtap="openReturn">申请退货</view>
+        <text wx:else class="price">实付 ¥{{item.totalText}}</text>
+      </view>
+    </view>
+    <view wx:if="{{myOrders.length === 0}}" class="empty">暂无订单</view>
+  </view>
+
+  <!-- ============ 配送员：任务 ============ -->
+  <view wx:elif="{{tab === 'tasks'}}" class="body">
+    <view class="card">
+      <view class="bold">{{user.name}} · 配送任务台</view>
+      <view class="muted">仅显示指派给你的订单</view>
+    </view>
+    <view wx:for="{{tasks}}" wx:key="id" class="card order">
+      <view class="row">
+        <text class="mono bold">{{item.id}}</text>
+        <text class="tag {{item.stepCls}}">{{item.stepLabel}}</text>
+      </view>
+      <view class="bold" style="margin-top: 12rpx;">{{item.location}} · {{item.bedNo}}</view>
+      <view class="muted">收货人：{{item.patientName}} · {{item.contactPhone}}</view>
+      <view class="order-items">{{item.itemsText}}</view>
+      <view wx:if="{{item.status === 'assigned'}}" class="btn" data-id="{{item.id}}" data-next="delivering" bindtap="advance">④ 确认取货并开始配送</view>
+      <view wx:if="{{item.status === 'delivering'}}" class="btn success" data-id="{{item.id}}" data-next="delivered" bindtap="advance">⑤ 确认送达病区/床旁</view>
+      <view wx:if="{{item.status === 'delivered'}}" class="btn ghost" data-id="{{item.id}}" data-next="completed" bindtap="advance">⑥ 确认订单完成</view>
+    </view>
+    <view wx:if="{{tasks.length === 0}}" class="empty">当前暂无配送任务</view>
+  </view>
+
+  <!-- ============ 配送员：工作汇总 ============ -->
+  <view wx:elif="{{tab === 'summary'}}" class="body">
+    <view class="period">
+      <view class="period-item {{summaryPeriod === 'today' ? 'on' : ''}}" data-p="today" bindtap="setPeriod">日</view>
+      <view class="period-item {{summaryPeriod === 'week' ? 'on' : ''}}" data-p="week" bindtap="setPeriod">周</view>
+      <view class="period-item {{summaryPeriod === 'month' ? 'on' : ''}}" data-p="month" bindtap="setPeriod">月</view>
+    </view>
+    <view class="card stats">
+      <view class="stat"><view class="muted">指派单量</view><view class="stat-v">{{sumTotal}}</view></view>
+      <view class="stat"><view class="muted">已送达/待送</view><view class="stat-v">{{sumDone}}/{{sumPending}}</view></view>
+      <view class="stat"><view class="muted">货品件数</view><view class="stat-v">{{sumItems}}</view></view>
+    </view>
+    <view wx:for="{{sumOrders}}" wx:key="id" class="card order">
+      <view class="row">
+        <text class="mono bold">{{item.id}}</text>
+        <text class="tag {{item.stepCls}}">{{item.stepLabel}}</text>
+      </view>
+      <view class="muted" style="margin-top: 10rpx;">{{item.location}} · {{item.bedNo}} · {{item.createdAt}}</view>
+      <view class="order-items">{{item.itemsText}}</view>
+    </view>
+    <view wx:if="{{sumOrders.length === 0}}" class="empty">该周期内暂无配送记录</view>
+  </view>
+
+  <!-- ============ 管理：看板 ============ -->
+  <view wx:elif="{{tab === 'dash'}}" class="body">
+    <view wx:if="{{dash}}" class="stats-grid">
+      <view class="card stat-card">
+        <view class="muted">净营业额</view>
+        <view class="stat-v">¥{{dash.netText}}</view>
+        <view class="muted">今日 ¥{{dash.todayText}} · 退款 ¥{{dash.refundText}}</view>
+      </view>
+      <view class="card stat-card">
+        <view class="muted">总订单</view>
+        <view class="stat-v">{{dash.orders}}</view>
+        <view class="muted">待履约 {{dash.pendingOrders}} 单</view>
+      </view>
+      <view class="card stat-card">
+        <view class="muted">在售商品</view>
+        <view class="stat-v">{{dash.products}}</view>
+        <view class="muted">低库存 {{dash.lowStock}} 款</view>
+      </view>
+      <view class="card stat-card">
+        <view class="muted">待审退货</view>
+        <view class="stat-v">{{dash.pendingReturns}}</view>
+        <view class="muted">笔</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- ============ 管理：产品 ============ -->
+  <view wx:elif="{{tab === 'products'}}" class="body">
+    <view wx:for="{{adminProducts}}" wx:key="id" class="card order">
+      <view class="bold">{{item.name}}</view>
+      <view class="muted">{{item.sku}} · {{item.category}} · 上架 {{item.listingCount}} 个病区</view>
+      <view class="row" style="margin-top: 12rpx;">
+        <text class="price">¥{{item.priceText}} · 余量 {{item.stock}} 件</text>
+        <view class="btn mini" data-id="{{item.id}}" bindtap="openRestock">+ 补货</view>
+      </view>
+    </view>
+    <view wx:if="{{adminProducts.length === 0}}" class="empty">暂无商品</view>
+  </view>
+
+  <!-- ============ 管理：订单 ============ -->
+  <view wx:elif="{{tab === 'orders'}}" class="body">
+    <view wx:for="{{adminOrders}}" wx:key="id" class="card order">
+      <view class="row">
+        <text class="mono bold">{{item.id}}</text>
+        <text class="tag {{item.stepCls}}">{{item.stepLabel}}</text>
+      </view>
+      <view class="muted" style="margin-top: 10rpx;">{{item.location}} · {{item.bedNo}}（{{item.patientName}} · {{item.contactPhone}}）</view>
+      <view class="order-items">{{item.itemsText}} · 实付 ¥{{item.totalText}}</view>
+      <view class="row" style="margin-top: 12rpx;">
+        <text class="muted">{{item.modeText}}{{item.riderName ? ' · ' + item.riderName : ''}}</text>
+        <view wx:if="{{item.status === 'pending_print'}}" class="btn warn mini" data-id="{{item.id}}" bindtap="printOrder">① 打印配货</view>
+        <view wx:if="{{item.status === 'printed'}}" class="btn mini" data-id="{{item.id}}" data-next="prepared" bindtap="advance">② 配货完成</view>
+        <view wx:if="{{item.status === 'prepared'}}" class="btn mini" data-id="{{item.id}}" bindtap="assignRider">③ 指派配送员</view>
+        <view wx:if="{{item.status === 'assigned'}}" class="btn mini" data-id="{{item.id}}" data-next="delivering" bindtap="advance">④ 取货配送</view>
+        <view wx:if="{{item.status === 'delivering'}}" class="btn success mini" data-id="{{item.id}}" data-next="delivered" bindtap="advance">⑤ 确认送达</view>
+        <view wx:if="{{item.status === 'delivered'}}" class="btn success mini" data-id="{{item.id}}" data-next="completed" bindtap="advance">⑥ 完成</view>
+      </view>
+    </view>
+    <view wx:if="{{adminOrders.length === 0}}" class="empty">暂无订单</view>
+  </view>
+
+  <!-- ============ 管理：退货 ============ -->
+  <view wx:elif="{{tab === 'returns'}}" class="body">
+    <view wx:for="{{adminReturns}}" wx:key="id" class="card order">
+      <view class="row">
+        <text class="mono bold">{{item.id}}</text>
+        <text class="tag {{item.statusCls}}">{{item.statusLabel}}</text>
+      </view>
+      <view class="bold" style="margin-top: 10rpx;">{{item.productName}} × {{item.qty}} · 应退 ¥{{item.amountText}}</view>
+      <view class="muted">{{item.location}} · {{item.bedNo}} · {{item.reason}}</view>
+      <view wx:if="{{item.outRefundNo}}" class="muted mono">退款单号：{{item.outRefundNo}}</view>
+      <view class="row" style="margin-top: 12rpx;">
+        <text class="muted">{{item.createdAt}}</text>
+        <view class="row">
+          <view wx:if="{{item.status === 'pending'}}" class="btn success mini" data-id="{{item.id}}" data-act="approve" bindtap="returnAction">同意退款</view>
+          <view wx:if="{{item.status === 'pending'}}" class="btn ghost mini" data-id="{{item.id}}" data-act="reject" bindtap="returnAction">驳回</view>
+          <view wx:if="{{item.status === 'refund_processing'}}" class="btn mini" data-id="{{item.id}}" data-act="callback-success" bindtap="returnAction">模拟回调到账</view>
+          <view wx:if="{{item.status === 'refund_failed'}}" class="btn warn mini" data-id="{{item.id}}" data-act="retry" bindtap="returnAction">重试退款</view>
+        </view>
+      </view>
+    </view>
+    <view wx:if="{{adminReturns.length === 0}}" class="empty">暂无退货单</view>
+  </view>
+
+  <!-- ============ 管理：配置 ============ -->
+  <view wx:elif="{{tab === 'config'}}" class="body">
+    <view class="card">
+      <view class="bold">订单配送费设置</view>
+      <view class="muted">订单商品总金额 ≥ 门槛时自动免收配送费</view>
+      <view style="margin-top: 20rpx;">
+        <text class="label">单笔订单配送费（元）</text>
+        <input class="input" type="digit" value="{{feeBase}}" bindinput="onFeeBase" />
+      </view>
+      <view style="margin-top: 20rpx;">
+        <text class="label">满额免配送费门槛（元）</text>
+        <input class="input" type="digit" value="{{feeFree}}" bindinput="onFeeFree" />
+      </view>
+      <view class="btn" style="margin-top: 28rpx;" bindtap="saveFee">保存配送费规则</view>
+    </view>
+    <view class="card">
+      <view class="bold">院区与病区组织</view>
+      <view wx:for="{{campuses}}" wx:key="id" style="margin-top: 16rpx;">
+        <view class="bold">{{item.name}}</view>
+        <view class="dept-tags">
+          <text wx:for="{{item.departments}}" wx:for-item="d" wx:key="id" class="dept-tag">{{d.name}}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- ============ 我的 ============ -->
+  <view wx:elif="{{tab === 'me'}}" class="body">
+    <view class="card">
+      <view class="bold">{{user.name}}</view>
+      <view class="muted">角色：{{roleName}}</view>
+      <view class="muted">手机号：{{user.phone}}</view>
+    </view>
+
+    <view wx:if="{{role !== 'user'}}" class="card">
+      <view class="bold">修改登录密码（需短信验证码）</view>
+      <view style="margin-top: 16rpx;"><text class="label">原密码</text><input class="input" password value="{{oldPwd}}" bindinput="onOldPwd" /></view>
+      <view style="margin-top: 16rpx;"><text class="label">新密码（至少 6 位）</text><input class="input" password value="{{newPwd}}" bindinput="onNewPwd" /></view>
+      <view style="margin-top: 16rpx;"><text class="label">确认新密码</text><input class="input" password value="{{confirmPwd}}" bindinput="onConfirmPwd" /></view>
+      <view style="margin-top: 16rpx;">
+        <text class="label">短信验证码</text>
+        <view class="row">
+          <input class="input" style="flex:1" maxlength="6" value="{{sms}}" bindinput="onSms" />
+          <view class="btn ghost mini" bindtap="sendSms">{{countdown > 0 ? countdown + 's' : '获取验证码'}}</view>
+        </view>
+        <view wx:if="{{demoCode}}" class="muted mono" style="margin-top: 8rpx;">演练验证码：{{demoCode}}</view>
+      </view>
+      <view class="btn" style="margin-top: 28rpx;" bindtap="submitPwd">校验短信并修改密码</view>
+    </view>
+  </view>
+
+  <!-- 底部导航 -->
+  <view class="tabbar">
+    <view wx:for="{{tabs}}" wx:key="k" id="tab-{{item.k}}" class="tabitem {{tab === item.k ? 'on' : ''}}" data-k="{{item.k}}" bindtap="switchTab">
+      {{item.n}}
+    </view>
+  </view>
+
+  <!-- ============ 弹窗：配送说明 ============ -->
+  <view wx:if="{{showNotice}}" class="mask center">
+    <view class="dialog">
+      <view class="bold">{{config.notice.title}}</view>
+      <view wx:for="{{config.notice.items}}" wx:key="*this" class="notice-item">{{index + 1}}. {{item}}</view>
+      <view id="btn-notice-ok" class="btn" style="margin-top: 24rpx;" bindtap="dismissNotice">我已知晓</view>
+    </view>
+  </view>
+
+  <!-- ============ 弹窗：结算 ============ -->
+  <view wx:if="{{showCheckout}}" class="mask">
+    <view class="sheet">
+      <view class="row">
+        <text class="bold">确认订单</text>
+        <text class="close" bindtap="closeCheckout">×</text>
+      </view>
+      <view wx:for="{{cart}}" wx:key="productId" class="row" style="margin-top: 12rpx;">
+        <text>{{item.name}} × {{item.qty}}</text>
+        <text class="mono">¥{{item.price * item.qty}}</text>
+      </view>
+      <view style="margin-top: 20rpx;">
+        <text class="label">患者 / 家属姓名 <text class="req">*</text></text>
+        <input id="ck-patient" class="input" value="{{ckPatient}}" bindinput="onCkPatient" />
+      </view>
+      <view style="margin-top: 16rpx;">
+        <text class="label">联系电话 <text class="req">*</text></text>
+        <input id="ck-phone" class="input" type="number" maxlength="11" placeholder="配送员联系您需要" value="{{ckPhone}}" bindinput="onCkPhone" />
+      </view>
+      <view style="margin-top: 16rpx;">
+        <text class="label">床号 <text class="req">*</text></text>
+        <input id="ck-bed" class="input" placeholder="如：16床" value="{{ckBed}}" bindinput="onCkBed" />
+      </view>
+      <view class="row" style="margin-top: 20rpx;">
+        <view class="mode {{ckMode === 'delivery' ? 'on' : ''}}" data-mode="delivery" bindtap="setMode">配送到病区</view>
+        <view class="mode {{ckMode === 'pickup' ? 'on' : ''}}" data-mode="pickup" bindtap="setMode">到店自取</view>
+      </view>
+      <view class="muted" style="margin-top: 12rpx;">配送至：{{departments[deptIdx].name}}（{{campuses[campusIdx].name}}）</view>
+      <view class="row" style="margin-top: 16rpx;">
+        <text class="muted">商品小计</text><text class="mono">¥{{cartSubtotal}}</text>
+      </view>
+      <view class="row">
+        <text class="muted">院内配送费</text><text class="mono">¥{{ckFee}}</text>
+      </view>
+      <view class="row">
+        <text class="bold">实付合计</text><text class="price">¥{{ckTotal}}</text>
+      </view>
+      <view id="btn-pay" class="btn" style="margin-top: 28rpx;" bindtap="submitOrder">微信支付并提交订单</view>
+    </view>
+  </view>
+
+  <!-- ============ 弹窗：申请退货 ============ -->
+  <view wx:if="{{showReturn}}" class="mask">
+    <view class="sheet">
+      <view class="row">
+        <text class="bold">申请退货退款</text>
+        <text class="close" bindtap="closeReturn">×</text>
+      </view>
+      <view class="muted" style="margin-top: 8rpx;">订单 {{retOrder.id}} · 选择需退回的商品</view>
+      <view style="margin-top: 20rpx;">
+        <text class="label">退货商品</text>
+        <picker mode="selector" range="{{retOrder.items}}" range-key="name" value="{{retIdx}}" bindchange="onRetIdx">
+          <view class="picker-val">{{retOrder.items[retIdx].name}}（¥{{retOrder.items[retIdx].price}}）</view>
+        </picker>
+      </view>
+      <view style="margin-top: 16rpx;">
+        <text class="label">退货数量（最多 {{retOrder.items[retIdx].qty}}）</text>
+        <input class="input" type="number" value="{{retQty}}" bindinput="onRetQty" />
+      </view>
+      <view style="margin-top: 16rpx;">
+        <text class="label">退货原因</text>
+        <input class="input" placeholder="如：外包装完好未拆封" value="{{retReason}}" bindinput="onRetReason" />
+      </view>
+      <view class="row" style="margin-top: 16rpx;">
+        <text class="muted">同时退还院内配送费（¥{{retOrder.feeText}}）</text>
+        <checkbox-group bindchange="onRetFee"><checkbox value="1" checked="{{retFee}}" /></checkbox-group>
+      </view>
+      <view class="btn" style="margin-top: 28rpx;" bindtap="submitReturn">提交退货申请</view>
+    </view>
+  </view>
+
+  <!-- ============ 弹窗：补货 ============ -->
+  <view wx:if="{{restockTarget}}" class="mask">
+    <view class="sheet">
+      <view class="row">
+        <text class="bold">自定义数量补货</text>
+        <text class="close" bindtap="closeRestock">×</text>
+      </view>
+      <view class="muted" style="margin-top: 8rpx;">{{restockTarget.name}} · 当前余量 {{restockTarget.stock}} 件</view>
+      <view style="margin-top: 20rpx;">
+        <text class="label">本次补货数量（件）</text>
+        <input class="input" type="number" value="{{restockQty}}" bindinput="onRestockQty" />
+      </view>
+      <view style="margin-top: 16rpx;">
+        <text class="label">入库备注</text>
+        <input class="input" placeholder="如：病区常规备货" value="{{restockNote}}" bindinput="onRestockNote" />
+      </view>
+      <view class="btn" style="margin-top: 28rpx;" bindtap="submitRestock">确认入库</view>
+    </view>
+  </view>
+</view>

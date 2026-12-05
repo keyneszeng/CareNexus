@@ -1,0 +1,100 @@
+# CareNexus
+
+> 统一院内商城 SaaS 平台 —— 后端 + Web 管理端 + 微信小程序
+
+按 `saas_v1_3.html` 产品原型研发的**真实可运行系统**，非演示原型：后端持久化数据库、服务端强制权限与数据范围隔离、五级角色双端对齐。
+
+仓库：https://github.com/keyneszeng/CareNexus
+
+## 技术栈
+
+| 层 | 选型 | 说明 |
+|---|---|---|
+| 后端 | Node 22 + Express + better-sqlite3 | 本机无 Java/MySQL/Redis，用 SQLite 落地；业务模型可平移 Spring Boot + MySQL |
+| Web 管理端 | React 18 + Vite 6 + TypeScript + Tailwind 3 | 单实例，多租户，视觉沿用原型 |
+| 微信小程序 | 微信原生（WXML/WXSS/JS） | 已用接口测试号在开发者工具编译通过 |
+| 认证 | JWT + scrypt 密码哈希 | 白名单手机号登录；患者微信授权登录 |
+
+## 启动
+
+```bash
+# 后端（端口 8090）
+cd saas-mall/server
+env -u NODE_OPTIONS node index.js
+
+# Web 管理端（端口 5173，已配置 /api 代理到 8090）
+cd saas-mall/web
+env -u NODE_OPTIONS npx vite --host 127.0.0.1 --port 5173
+
+# 小程序：用微信开发者工具导入 saas-mall/miniprogram
+# （project.config.json 已配 urlCheck:false，测试号 AppID wxc21090f69a556c5f）
+```
+
+删除 `server/saas-mall.db` 后重启会自动重建演示数据。
+
+## 演示账号（密码均 `123456`）
+
+| 角色 | 手机号 | 数据范围 |
+|---|---|---|
+| 系统总管理员 | 13800000001 | 全平台，可切换租户 / 全平台汇总 |
+| 医院管理员（协和） | 13910001001 | 协和中心医院全院 |
+| 运营管理员（东院） | 13910001002 | 东院区心血管内科一病区、骨科中心病区 |
+| 配送员（东院） | 13910002001 | 仅指派给自己的订单 |
+| 医院管理员（省立） | 13920001001 | 省立肿瘤与康复医院 |
+
+患者端：微信授权登录（`wx.login` + 定位），或手机号 + 姓名登录。
+
+## 核心能力
+
+**五级角色与数据范围**（服务端强制，非前端判断）
+- 平台：跨租户切换、全平台汇总、租户开通
+- 医院管理员：本租户全部数据、白名单授权（可分配运营/配送员及管辖病区）
+- 运营管理员：仅管辖病区内的商品、订单、退货
+- 配送员：仅指派给自己的订单，可推进取货/送达
+- 患者：仅自己的订单（openid 归属）
+
+**订单八态履约**：`待支付 → 待打印 → 已打印 → 配货完成 → 已指派 → 配送中 → 已送达 → 已完成`，严格顺序流转、跨步被拒、未支付不可履约。
+
+**退货原路退款**：待审核 → 同意（发起原路退款 + 回补库存）→ 渠道回调到账；支持驳回与失败重试。
+
+**患者端**：微信授权登录、按定位自动匹配最近院区（院区选择器显示"已定位"与距离）、病区商品浏览、购物车、结算下单、微信支付、我的订单、退货申请。
+
+**微信支付**：后端 JSAPI 统一下单 + RSA 签名、回调验签与 AES-256-GCM 解密、幂等更新；小程序 `wx.requestPayment` 拉起收银台。**未配置商户凭据时自动走演示模式**（订单仍为待支付，可模拟支付或取消）。
+
+### 启用真实微信支付
+
+配置以下环境变量后重启后端，`/orders/:id/pay` 会返回 `mode: "wechat"` 与 `payParams`，小程序即拉起真实收银台：
+
+```bash
+export WECHAT_APPID=wx...              # 小程序 AppID
+export WECHAT_MCHID=1600000000         # 商户号
+export WECHAT_SERIAL_NO=...            # 商户证书序列号
+export WECHAT_PRIVATE_KEY="$(cat apiclient_key.pem)"   # 商户私钥
+export WECHAT_APIV3_KEY=...            # APIv3 密钥（32 位）
+export WECHAT_NOTIFY_URL=https://你的域名/api/v1/payments/notify
+export WECHAT_PLATFORM_PUBLIC_KEY="$(cat platform_pub.pem)"  # 可选，用于回调验签
+```
+
+同时 `WECHAT_APPID` + `WECHAT_SECRET` 存在时，微信登录会走真实 `jscode2session` 换 openid；否则使用演示 openid。
+
+## 目录
+
+```
+saas-mall/
+├── server/
+│   ├── db.js        # 表结构 + 种子数据（密码 scrypt 哈希）
+│   ├── index.js     # 50+ 接口：认证/租户/商品/订单/支付/退货/白名单/看板
+│   └── saas-mall.db # SQLite 数据文件（可删后重建）
+├── web/src/
+│   ├── App.tsx      # 登录态、角色菜单、租户切换
+│   ├── api.ts       # 请求封装（token / X-Tenant-Id）
+│   ├── pages/       # 看板/商品/订单/退货/白名单/配置/租户/用户信息
+│   └── ui.tsx       # Modal / Toast / 范围选择器
+└── miniprogram/
+    ├── app.js       # 请求封装、微信登录（wx.login + 定位）、租户识别
+    └── pages/       # index / login / workbench（三种角色工作台）
+```
+
+## 验证
+
+后端接口黑盒 **126 项全部通过**（见 `验证报告.md`）。Web 端五角色浏览器实测、小程序开发者工具编译与自动化实测均通过。

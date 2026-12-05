@@ -1,0 +1,51 @@
+<view class="page">
+  <view class="hero">
+    <view class="brand">{{brand || '院内商城'}}</view>
+    <view class="sub">住院生活物资与临床护理用品 · 病区床旁配送</view>
+  </view>
+
+  <view class="card form">
+    <view class="tabs">
+      <view id="tab-patient" class="tab {{mode === 'patient' ? 'on' : ''}}" data-mode="patient" bindtap="switchMode">患者 / 家属</view>
+      <view id="tab-staff" class="tab {{mode === 'staff' ? 'on' : ''}}" data-mode="staff" bindtap="switchMode">工作人员</view>
+    </view>
+
+    <view class="field">
+      <text class="label">手机号</text>
+      <input id="login-phone" class="input" type="number" maxlength="11" placeholder="11 位手机号" value="{{phone}}" bindinput="onPhone" />
+    </view>
+
+    <!-- 患者模式：微信授权登录为主入口 -->
+    <view wx:if="{{mode === 'patient'}}">
+      <view id="btn-wx-login" class="btn wx {{busy ? 'disabled' : ''}}" bindtap="wxLogin">
+        {{busy ? '授权中…' : '微信授权登录'}}
+      </view>
+      <view class="wx-tip">将获取您的微信昵称与定位信息，用于自动匹配所在医院院区</view>
+      <view class="divider"><text>或使用手机号登录</text></view>
+      <view class="field">
+        <text class="label">姓名</text>
+        <input id="login-name" class="input" placeholder="患者或家属姓名" value="{{name}}" bindinput="onName" />
+      </view>
+    </view>
+
+    <view wx:else class="field">
+      <text class="label">登录密码</text>
+      <input id="login-pwd" class="input" password placeholder="初始密码 123456" value="{{password}}" bindinput="onPassword" />
+    </view>
+
+    <view wx:if="{{err}}" class="err">{{err}}</view>
+
+    <view id="login-submit" class="btn {{busy ? 'disabled' : ''}}" bindtap="submit">
+      {{busy ? '登录中…' : (mode === 'patient' ? '手机号登录' : '登录')}}
+    </view>
+
+    <view wx:if="{{mode === 'staff'}}" class="demo">
+      <view class="muted">演示账号（密码均 123456，点击填入）</view>
+      <view class="demo-btns">
+        <view wx:for="{{demoStaff}}" wx:key="phone" id="demo-{{index}}" class="demo-btn" data-phone="{{item.phone}}" bindtap="fillDemo">
+          {{item.role}}
+        </view>
+      </view>
+    </view>
+  </view>
+</view>

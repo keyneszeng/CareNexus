@@ -1,0 +1,21 @@
+{
+  "description": "统一院内商城平台 · 微信小程序端",
+  "packOptions": { "ignore": [] },
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true,
+    "newFeature": true,
+    "autoAudits": false,
+    "uglifyFileName": false,
+    "uploadWithSourceMap": true,
+    "ignoreUploadUnusedFiles": true
+  },
+  "compileType": "miniprogram",
+  "libVersion": "3.5.0",
+  "appid": "wxc21090f69a556c5f",
+  "projectname": "CareNexus-Mini",
+  "condition": {}
+}

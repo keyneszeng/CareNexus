@@ -1,0 +1,264 @@
+import { useEffect, useState } from 'react';
+import { api, money } from '../api';
+import { Product, Scope, TenantConfig } from '../types';
+import { BTN, Empty, INPUT, LABEL, Modal, ScopePicker, Tag, toast } from '../ui';
+
+interface FormState {
+  id?: string;
+  name: string; sku: string; category: string; spec: string;
+  price: string; stock: string; listings: Scope[];
+}
+
+const emptyForm = (): FormState => ({ name: '', sku: '', category: '', spec: '', price: '20', stock: '50', listings: [] });
+
+export default function Products({ config, tick, refresh }: {
+  user: { role: string }; config: TenantConfig | null; tick: number; refresh: () => void;
+}) {
+  const [list, setList] = useState<Product[]>([]);
+  const [q, setQ] = useState('');
+  const [form, setForm] = useState<FormState | null>(null);
+  const [restock, setRestock] = useState<Product | null>(null);
+  const [restockQty, setRestockQty] = useState('20');
+  const [restockNote, setRestockNote] = useState('');
+  const [listingTarget, setListingTarget] = useState<Product | null>(null);
+  const [listingValue, setListingValue] = useState<Scope[]>([]);
+
+  useEffect(() => {
+    (async () => {
+      const j = await api<Product[]>('/products');
+      if (j.code === 0) setList(j.data);
+    })();
+  }, [tick]);
+
+  const submitForm = async () => {
+    if (!form) return;
+    const price = Number(form.price);
+    const stock = parseInt(form.stock, 10);
+    if (!form.name.trim() || !form.sku.trim()) { toast('请填写商品名称与 SKU', 'error'); return; }
+    if (!Number.isFinite(price) || price < 0) { toast('单价必须是非负数字', 'error'); return; }
+    if (!Number.isInteger(stock) || stock < 0) { toast('库存必须是非负整数', 'error'); return; }
+    if (form.id) {
+      const j = await api(`/products/${form.id}`, {
+        method: 'PATCH',
+        body: { name: form.name, sku: form.sku, category: form.category, spec: form.spec, price, stock }
+      });
+      if (j.code !== 0) { toast(j.message, 'error'); return; }
+      toast('商品信息已更新', 'success');
+    } else {
+      if (!form.listings.length) { toast('请至少选择一个上架病区', 'warning'); return; }
+      const j = await api('/products', {
+        method: 'POST',
+        body: { name: form.name, sku: form.sku, category: form.category, spec: form.spec, price, stock, listings: form.listings }
+      });
+      if (j.code !== 0) { toast(j.message, 'error'); return; }
+      toast(`商品【${form.name}】已创建并上架 ${form.listings.length} 个病区`, 'success');
+    }
+    setForm(null);
+    refresh();
+  };
+
+  const toggleStatus = async (p: Product) => {
+    const next = p.status === 'on_sale' ? 'off_shelf' : 'on_sale';
+    const j = await api(`/products/${p.id}`, { method: 'PATCH', body: { status: next } });
+    if (j.code !== 0) { toast(j.message, 'error'); return; }
+    toast(`【${p.name}】已${next === 'on_sale' ? '重新上架' : '下架'}`, 'info');
+    refresh();
+  };
+
+  const doRestock = async () => {
+    if (!restock) return;
+    const qty = parseInt(restockQty, 10);
+    if (!Number.isInteger(qty) || qty <= 0) { toast('补货数量必须为正整数', 'error'); return; }
+    const j = await api<{ stock: number }>(`/products/${restock.id}/restock`, { method: 'POST', body: { qty, note: restockNote } });
+    if (j.code !== 0) { toast(j.message, 'error'); return; }
+    toast(`【${restock.name}】补货 +${qty} 件，当前余量 ${j.data.stock} 件`, 'success');
+    setRestock(null); setRestockQty('20'); setRestockNote('');
+    refresh();
+  };
+
+  const saveListings = async () => {
+    if (!listingTarget) return;
+    const j = await api<{ count: number }>(`/products/${listingTarget.id}/listings`, { method: 'PUT', body: { listings: listingValue } });
+    if (j.code !== 0) { toast(j.message, 'error'); return; }
+    toast(`【${listingTarget.name}】已覆盖 ${j.data.count} 个病区`, 'success');
+    setListingTarget(null);
+    refresh();
+  };
+
+  const kw = q.trim().toLowerCase();
+  const filtered = list.filter(p =>
+    !kw || p.name.toLowerCase().includes(kw) || p.sku.toLowerCase().includes(kw) || (p.category || '').toLowerCase().includes(kw));
+
+  const deptName = (s: Scope) => {
+    const c = config?.campuses.find(x => x.id === s.campusId);
+    const d = c?.departments.find(x => x.id === s.departmentId);
+    return d ? `${c?.name || ''} · ${d.name}` : s.departmentId;
+  };
+
+  return (
+    <div className="space-y-4 animate-fade-in">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-bold text-slate-900">商品与库存管理</h2>
+          <p className="text-xs text-slate-500 mt-0.5">按院区 / 病区精细化配置可售范围，支持自定义入库补货与上下架</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <input value={q} onChange={e => setQ(e.target.value)} placeholder="搜索商品名称、SKU 或分类…" className={`${INPUT} w-56`} />
+          <button onClick={() => setForm(emptyForm())} className={BTN.primary}>+ 新增院内商品</button>
+        </div>
+      </div>
+
+      <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+        <table className="w-full text-left text-xs">
+          <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+            <tr>
+              <th className="py-3 px-3.5">商品信息 / SKU</th>
+              <th className="py-3 px-3">单价</th>
+              <th className="py-3 px-3">库存与销量</th>
+              <th className="py-3 px-3">可售院区 / 病区</th>
+              <th className="py-3 px-3">状态</th>
+              <th className="py-3 px-3.5 text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {filtered.map(p => (
+              <tr key={p.id} className="hover:bg-slate-50/70">
+                <td className="py-3 px-3.5 max-w-[240px]">
+                  <div className="font-semibold text-slate-800">{p.name}</div>
+                  <div className="text-[11px] text-slate-400 mt-0.5 font-mono">{p.sku} · {p.category || '未分类'} · {p.spec}</div>
+                </td>
+                <td className="py-3 px-3 font-bold text-slate-900 tabular-nums">{money(p.price)}</td>
+                <td className="py-3 px-3 tabular-nums">
+                  <div className={`font-semibold ${p.stock <= 15 ? 'text-rose-600' : 'text-emerald-700'}`}>余量：{p.stock} 件</div>
+                  <div className="text-[11px] text-slate-400">初始 {p.initialStock} · 已售 {p.soldCount}</div>
+                </td>
+                <td className="py-3 px-3 max-w-[220px]">
+                  <div className="text-[11px] text-slate-600">已覆盖 <span className="font-bold text-sky-700">{p.listings.length}</span> 个病区</div>
+                  <div className="text-[10px] text-slate-400 truncate mt-0.5" title={p.listings.map(deptName).join('；')}>
+                    {p.listings.slice(0, 2).map(deptName).join('、') || '暂未配置上架病区'}
+                  </div>
+                </td>
+                <td className="py-3 px-3">
+                  <Tag cls={p.status === 'on_sale' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}>
+                    {p.status === 'on_sale' ? '在售中' : '已下架'}
+                  </Tag>
+                </td>
+                <td className="py-3 px-3.5 text-right space-x-1.5 whitespace-nowrap">
+                  <button onClick={() => setRestock(p)} className="px-2.5 py-1 text-[11px] font-medium bg-sky-600 hover:bg-sky-700 text-white rounded">+ 自定义补货</button>
+                  <button
+                    onClick={() => { setListingTarget(p); setListingValue(p.listings); }}
+                    className="px-2.5 py-1 text-[11px] font-medium bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded"
+                  >
+                    配置上架病区 ›
+                  </button>
+                  <button
+                    onClick={() => setForm({
+                      id: p.id, name: p.name, sku: p.sku, category: p.category, spec: p.spec,
+                      price: String(p.price), stock: String(p.stock), listings: p.listings
+                    })}
+                    className="px-2.5 py-1 text-[11px] font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded"
+                  >
+                    编辑
+                  </button>
+                  <button onClick={() => toggleStatus(p)} className="px-2.5 py-1 text-[11px] font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded">
+                    {p.status === 'on_sale' ? '下架' : '上架'}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {filtered.length === 0 && <div className="p-6"><Empty text="未匹配到商品记录" /></div>}
+      </div>
+
+      {form && (
+        <Modal
+          title={form.id ? '编辑商品信息' : '新增院内商品'}
+          onClose={() => setForm(null)}
+          footer={<>
+            <button onClick={() => setForm(null)} className={BTN.ghost}>取消</button>
+            <button onClick={submitForm} className={BTN.primary}>{form.id ? '保存修改' : '创建并上架'}</button>
+          </>}
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label className={LABEL}>商品名称</label>
+              <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="如：成人护理垫" className={INPUT} />
+            </div>
+            <div>
+              <label className={LABEL}>SKU 编码</label>
+              <input value={form.sku} onChange={e => setForm({ ...form, sku: e.target.value })} disabled={!!form.id} placeholder="如：SKU-XH-199" className={`${INPUT} font-mono disabled:bg-slate-50`} />
+            </div>
+            <div>
+              <label className={LABEL}>分类</label>
+              <input value={form.category} onChange={e => setForm({ ...form, category: e.target.value })} placeholder="如：临床护理" className={INPUT} />
+            </div>
+            <div>
+              <label className={LABEL}>规格</label>
+              <input value={form.spec} onChange={e => setForm({ ...form, spec: e.target.value })} placeholder="如：10片/包" className={INPUT} />
+            </div>
+            <div>
+              <label className={LABEL}>单价（元）</label>
+              <input type="number" min={0} step="0.5" value={form.price} onChange={e => setForm({ ...form, price: e.target.value })} className={`${INPUT} tabular-nums`} />
+            </div>
+            <div>
+              <label className={LABEL}>{form.id ? '当前库存（件）' : '初始库存（件）'}</label>
+              <input type="number" min={0} step={1} value={form.stock} onChange={e => setForm({ ...form, stock: e.target.value })} className={`${INPUT} tabular-nums`} />
+            </div>
+          </div>
+          {!form.id && (
+            <div>
+              <label className={LABEL}>上架院区 / 病区（可多选）</label>
+              <ScopePicker
+                campuses={config?.campuses || []}
+                value={form.listings}
+                onChange={next => setForm({ ...form, listings: next })}
+              />
+            </div>
+          )}
+        </Modal>
+      )}
+
+      {restock && (
+        <Modal
+          title="自定义数量补货入库"
+          onClose={() => setRestock(null)}
+          footer={<>
+            <button onClick={() => setRestock(null)} className={BTN.ghost}>取消</button>
+            <button onClick={doRestock} className={BTN.primary}>确认入库</button>
+          </>}
+        >
+          <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+            <div className="font-semibold text-slate-800">{restock.name}</div>
+            <div className="text-[11px] text-slate-500 mt-0.5">SKU：{restock.sku} · 当前余量 {restock.stock} 件</div>
+          </div>
+          <div>
+            <label className={LABEL}>本次补货数量（件）</label>
+            <input type="number" min={1} step={1} value={restockQty} onChange={e => setRestockQty(e.target.value)} className={`${INPUT} tabular-nums`} />
+          </div>
+          <div>
+            <label className={LABEL}>入库备注</label>
+            <input value={restockNote} onChange={e => setRestockNote(e.target.value)} placeholder="如：病区常规备货入库" className={INPUT} />
+          </div>
+        </Modal>
+      )}
+
+      {listingTarget && (
+        <Modal
+          title={`配置上架病区 · ${listingTarget.name}`}
+          onClose={() => setListingTarget(null)}
+          footer={<>
+            <button onClick={() => setListingTarget(null)} className={BTN.ghost}>取消</button>
+            <button onClick={saveListings} className={BTN.primary}>保存上架范围</button>
+          </>}
+        >
+          <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+            <div className="font-semibold text-slate-800">{listingTarget.name}</div>
+            <div className="text-[11px] text-slate-500 mt-0.5">当前已覆盖 {listingTarget.listings.length} 个病区，勾选即实时生效</div>
+          </div>
+          <ScopePicker campuses={config?.campuses || []} value={listingValue} onChange={setListingValue} />
+        </Modal>
+      )}
+    </div>
+  );
+}

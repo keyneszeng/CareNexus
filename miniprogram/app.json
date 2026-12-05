@@ -1,0 +1,21 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/login/login",
+    "pages/workbench/workbench"
+  ],
+  "window": {
+    "navigationBarBackgroundColor": "#0284c7",
+    "navigationBarTextStyle": "white",
+    "navigationBarTitleText": "院内商城",
+    "backgroundColor": "#f4f7fb"
+  },
+  "permission": {
+    "scope.userLocation": {
+      "desc": "用于匹配您所在的医院院区，为您提供病区床旁配送服务"
+    }
+  },
+  "requiredPrivateInfos": ["getLocation"],
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}
