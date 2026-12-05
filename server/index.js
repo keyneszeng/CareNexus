@@ -326,6 +326,8 @@ function tenantConfigPayload(t) {
     baseFee: Number(t.base_fee), freeThreshold: Number(t.free_threshold),
     uiPreset: t.ui_preset, bannerTitle: t.banner_title, bannerSub: t.banner_sub,
     notice: { enabled: !!t.notice_enabled, title: t.notice_title, items: JSON.parse(t.notice_items || '[]') },
+    autoPrint: !!t.auto_print,
+    printCopies: Number(t.print_copies) || 1,
     campuses
   };
 }
@@ -415,6 +417,16 @@ app.patch('/api/v1/tenant/ui', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL)
   const bs = b.bannerSub !== undefined ? String(b.bannerSub) : cur.banner_sub;
   db.prepare('UPDATE tenants SET ui_preset=?, banner_title=?, banner_sub=? WHERE id=?').run(preset, bt, bs, req.tid);
   ok(res, { preset, bannerTitle: bt, bannerSub: bs });
+});
+
+// 自动打印设置：运营管理员开启后，前端轮询新订单自动打印并推进到备货
+app.patch('/api/v1/tenant/print-config', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL, R.OPS), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const autoPrint = req.body?.autoPrint ? 1 : 0;
+  const copies = parseInt(req.body?.printCopies, 10);
+  if (!Number.isInteger(copies) || copies < 1 || copies > 10) return fail(res, '打印份数需为 1-10 之间的整数');
+  db.prepare('UPDATE tenants SET auto_print=?, print_copies=? WHERE id=?').run(autoPrint, copies, req.tid);
+  ok(res, { autoPrint: !!autoPrint, printCopies: copies });
 });
 
 app.post('/api/v1/tenant/departments', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {

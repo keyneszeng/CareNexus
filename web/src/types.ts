@@ -39,6 +39,8 @@ export interface TenantConfig {
   bannerTitle: string;
   bannerSub: string;
   notice: { enabled: boolean; title: string; items: string[] };
+  autoPrint: boolean;
+  printCopies: number;
   campuses: Campus[];
 }
 

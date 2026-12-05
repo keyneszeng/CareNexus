@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS tenants (
   notice_enabled INTEGER DEFAULT 1,
   notice_title TEXT DEFAULT '',
   notice_items TEXT DEFAULT '[]',
+  auto_print INTEGER DEFAULT 0,
+  print_copies INTEGER DEFAULT 1,
   status INTEGER DEFAULT 1,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
@@ -212,6 +214,11 @@ CREATE INDEX IF NOT EXISTS idx_returns_tenant ON returns(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_listings_product ON product_listings(product_id);
 CREATE INDEX IF NOT EXISTS idx_scopes_staff ON staff_scopes(staff_id);
 `);
+
+// 兼容已有库：租户自动打印字段自动补列
+const tenantCols = db.prepare('PRAGMA table_info(tenants)').all().map(c => c.name);
+if (!tenantCols.includes('auto_print')) db.exec('ALTER TABLE tenants ADD COLUMN auto_print INTEGER DEFAULT 0');
+if (!tenantCols.includes('print_copies')) db.exec('ALTER TABLE tenants ADD COLUMN print_copies INTEGER DEFAULT 1');
 
 // 兼容已有库：患者档案字段自动补列（不删数据）
 const patientCols = db.prepare('PRAGMA table_info(patients)').all().map(c => c.name);
