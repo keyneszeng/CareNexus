@@ -1,0 +1,9 @@
+{
+  "apiBase": "http://127.0.0.1:8090/api/v1",
+  "tenantId": "t_01",
+  "phone": "13910001002",
+  "password": "123456",
+  "printer": "",
+  "intervalMs": 6000,
+  "logFile": "printer.log"
+}
