@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api, money } from '../api';
-import { Order, PrintData, TenantConfig } from '../types';
+import { TenantConfig } from '../types';
 import { UI_PRESETS } from '../theme';
 import { BTN, INPUT, LABEL, Modal, toast } from '../ui';
-import { printInHiddenFrame } from '../print';
 
 export default function Config({ user, config, refresh }: {
   user: { role: string }; config: TenantConfig | null; tick: number; refresh: () => void;
@@ -19,7 +18,6 @@ export default function Config({ user, config, refresh }: {
   const [deptName, setDeptName] = useState('');
   const [autoPrintOn, setAutoPrintOn] = useState(false);
   const [printCopies, setPrintCopies] = useState('1');
-  const [testing, setTesting] = useState(false);
 
   const isOpsOnly = user.role === 'ops_admin';
 
@@ -83,20 +81,6 @@ export default function Config({ user, config, refresh }: {
     refresh();
   };
 
-  const testPrint = async () => {
-    if (testing) return;
-    const j = await api<Order[]>('/orders?status=pending_print');
-    const first = j.data?.[0];
-    if (!first) { toast('暂无待打印订单，可先下一单测试', 'warning'); return; }
-    const pj = await api<PrintData>(`/orders/${first.id}/print`);
-    if (pj.code !== 0) { toast(pj.message, 'error'); return; }
-    setTesting(true);
-    printInHiddenFrame(pj.data, Number(printCopies) || 1, () => {
-      setTesting(false);
-      toast('测试打印已完成', 'success');
-    });
-  };
-
   const submitDept = async () => {
     if (!deptName.trim()) { toast('请填写病区 / 科室名称', 'error'); return; }
     const j = await api('/tenant/departments', { method: 'POST', body: { campusId: deptCampus, name: deptName.trim() } });
@@ -143,9 +127,9 @@ export default function Config({ user, config, refresh }: {
       <div className="p-4 rounded-xl border border-slate-200 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-bold text-slate-800">新订单自动打印</h3>
+            <h3 className="text-sm font-bold text-slate-800">静默打印服务</h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              开启后，本后台页面保持打开时会轮询新订单，自动输出配货单，打印完成自动进入待配货
+              由常驻打印服务自动执行，无需浏览器、无需人工点打印对话框，打印成功自动进入待配货
             </p>
           </div>
           <label className="flex items-center gap-2 cursor-pointer">
@@ -154,7 +138,7 @@ export default function Config({ user, config, refresh }: {
               onChange={e => setAutoPrintOn(e.target.checked)}
               className="w-4 h-4"
             />
-            <span className="text-xs font-semibold text-slate-700">启用自动打印</span>
+            <span className="text-xs font-semibold text-slate-700">启用静默打印</span>
           </label>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end mt-4">
@@ -168,14 +152,11 @@ export default function Config({ user, config, refresh }: {
           </div>
           <div className="flex gap-2">
             <button onClick={savePrintConfig} className={BTN.primary}>保存设置</button>
-            <button onClick={testPrint} disabled={testing} className={BTN.ghost}>
-              {testing ? '打印中…' : '测试打印'}
-            </button>
           </div>
         </div>
         <div className="text-[11px] text-slate-400 mt-3 leading-relaxed">
-          浏览器会弹出打印对话框，请在打印机就绪后点「打印」；无论打印还是取消，对话框关闭后订单都会自动推进到「已打印·待配货」。
-          如需完全静默打印（不弹对话框），需要另配本地打印服务。
+          需先在服务器运行 <code className="font-mono text-slate-600">node printer-service/index.js</code> 并保持常驻；
+          开关与份数保存后由该服务读取执行。临时补打请在「订单履约调度」页点「打印配货单」手动打印。
         </div>
       </div>
 

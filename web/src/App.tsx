@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api, getTenantId, getToken, setTenantId, setToken } from './api';
-import { Order, Perms, PrintData, TenantConfig, TenantSummary, User } from './types';
-import { printInHiddenFrame } from './print';
+import { Perms, TenantConfig, TenantSummary, User } from './types';
 import { ROLE_NAME } from './theme';
 import { BTN, ToastHost, toast } from './ui';
 import Login from './pages/Login';
@@ -36,7 +35,6 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
   const tid = getTenantId();
-  const printedRef = useRef<Set<string>>(new Set());
 
   const refresh = useCallback(() => setTick(t => t + 1), []);
 
@@ -67,34 +65,6 @@ export default function App() {
   // tick 变化时重新拉取用户与租户配置（保存设置后前端 config 才能同步）
   useEffect(() => { bootstrap(); }, [bootstrap, tick]);
 
-  // 自动打印：运营/管理员开启后，轮询待打印订单 → 输出配货单 → 打印结束自动推进到待配货
-  useEffect(() => {
-    if (!config?.autoPrint || !perms?.dashboard || user?.role === 'rider') return;
-    const copies = config.printCopies || 1;
-    const timer = setInterval(async () => {
-      try {
-        const j = await api<Order[]>('/orders?status=pending_print');
-        if (j.code !== 0) return;
-        const fresh = (j.data || []).filter(o => !printedRef.current.has(o.id));
-        for (const o of fresh) {
-          printedRef.current.add(o.id);
-          const pj = await api<PrintData>(`/orders/${o.id}/print`);
-          if (pj.code !== 0) continue;
-          await new Promise<void>(resolve => {
-            printInHiddenFrame(pj.data, copies, async () => {
-              const adv = await api(`/orders/${o.id}/print-and-advance`, { method: 'POST', body: {} });
-              if (adv.code === 0) toast(`订单 ${o.id} 已打印并进入配货`, 'success');
-              resolve();
-            });
-          });
-        }
-      } catch (e) {
-        // 轮询异常忽略，下一轮继续
-      }
-    }, 6000);
-    return () => clearInterval(timer);
-  }, [config?.autoPrint, config?.printCopies, perms, user?.role, tid, tick]);
-
   const onLogin = async () => {
     setLoading(true);
     setTenantId('');
@@ -108,7 +78,6 @@ export default function App() {
   };
 
   const switchTenant = async (tid: string) => {
-    printedRef.current.clear();
     setTenantId(tid);
     await loadConfig();
     setTick(t => t + 1);

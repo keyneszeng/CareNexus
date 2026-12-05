@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api, money } from '../api';
-import { Order, PrintData, Rider } from '../types';
+import { Order, PrintData, Rider, TenantConfig } from '../types';
 import { ORDER_STEPS, stepMeta } from '../theme';
 import { BTN, Empty, INPUT, Modal, Tag, toast } from '../ui';
+import { printInHiddenFrame } from '../print';
 
-export default function Orders({ user, tick, refresh }: {
-  user: { role: string }; config: unknown; tick: number; refresh: () => void;
+export default function Orders({ user, config, tick, refresh }: {
+  user: { role: string }; config: TenantConfig | null; tick: number; refresh: () => void;
 }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [riders, setRiders] = useState<Rider[]>([]);
@@ -52,11 +53,16 @@ export default function Orders({ user, tick, refresh }: {
   };
 
   const confirmPrint = async () => {
-    const j = await api(`/orders/${printOrderId}/print-and-advance`, { method: 'POST', body: {} });
-    if (j.code !== 0) { toast(j.message, 'error'); return; }
-    toast(`订单 ${printOrderId} 已打印并进入配货`, 'success');
-    setPrintData(null);
-    refresh();
+    if (!printData) return;
+    const copies = config?.printCopies || 1;
+    // 先真正打印配货单，打印对话框关闭后再推进到待配货
+    printInHiddenFrame(printData, copies, async () => {
+      const j = await api(`/orders/${printOrderId}/print-and-advance`, { method: 'POST', body: {} });
+      if (j.code !== 0) { toast(j.message, 'error'); return; }
+      toast(`订单 ${printOrderId} 已打印并进入配货`, 'success');
+      setPrintData(null);
+      refresh();
+    });
   };
 
   const kw = q.trim().toLowerCase();
