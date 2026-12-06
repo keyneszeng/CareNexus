@@ -43,7 +43,7 @@ page {
 }
 
 .tag.amber { background: #fffbeb; color: #b45309; border-color: #fde68a; }
-.tag.sky { background: #f0f9ff; color: #0369a1; border-color: #bae6fd; }
+.tag.sky { background: #f0f9ff; color: #1768BD; border-color: #bae6fd; }
 .tag.indigo { background: #eef2ff; color: #4338ca; border-color: #c7d2fe; }
 .tag.purple { background: #faf5ff; color: #7e22ce; border-color: #e9d5ff; }
 .tag.blue { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }

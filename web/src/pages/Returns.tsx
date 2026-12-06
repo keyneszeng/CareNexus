@@ -9,6 +9,9 @@ export default function Returns({ tick, refresh }: {
 }) {
   const [list, setList] = useState<ReturnOrder[]>([]);
   const [approveTarget, setApproveTarget] = useState<ReturnOrder | null>(null);
+  // 资金操作：二次确认 + 必填原因 + 全量留痕（P0-6 / P0-5）
+  const [approveStep, setApproveStep] = useState<1 | 2>(1);
+  const [approveReason, setApproveReason] = useState('');
 
   useEffect(() => {
     (async () => {
@@ -23,6 +26,21 @@ export default function Returns({ tick, refresh }: {
     toast(okMsg, 'success');
     setApproveTarget(null);
     refresh();
+  };
+
+  const openApprove = (r: ReturnOrder) => {
+    setApproveTarget(r); setApproveStep(1); setApproveReason('');
+  };
+
+  const approve = async () => {
+    if (!approveTarget) return;
+    if (!approveReason.trim()) { toast('请填写退款审核原因（必填）', 'error'); return; }
+    const j = await api(`/returns/${approveTarget.id}/approve`, {
+      method: 'POST', body: { approveReason: approveReason.trim() }
+    });
+    if (j.code !== 0) { toast(j.message, 'error'); return; }
+    toast(`已发起原路退款 ${money(approveTarget.refundAmount)}`, 'success');
+    setApproveTarget(null); refresh();
   };
 
   return (
@@ -48,7 +66,7 @@ export default function Returns({ tick, refresh }: {
                 <div className="flex items-center gap-2">
                   {r.status === 'pending' && (
                     <>
-                      <button onClick={() => setApproveTarget(r)} className={BTN.success}>同意退货并发起原路退款</button>
+                      <button onClick={() => openApprove(r)} className={BTN.success}>同意退货并发起原路退款</button>
                       <button onClick={() => act(r.id, 'reject', `退货单 ${r.id} 已驳回`)} className="px-3 py-1.5 text-xs font-medium bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded-lg">驳回申请</button>
                     </>
                   )}
@@ -98,13 +116,24 @@ export default function Returns({ tick, refresh }: {
 
       {approveTarget && (
         <Modal
-          title="同意退货并发起原路退款"
+          title={approveStep === 1 ? '第 1 步 · 填写退款审核原因' : '第 2 步 · 二次确认原路退款'}
           onClose={() => setApproveTarget(null)}
           footer={<>
             <button onClick={() => setApproveTarget(null)} className={BTN.ghost}>取消</button>
-            <button onClick={() => act(approveTarget.id, 'approve', `已发起原路退款 ${money(approveTarget.refundAmount)}`)} className={BTN.success}>
-              确认同意并发起原路退款
-            </button>
+            {approveStep === 1 ? (
+              <button
+                onClick={() => {
+                  if (!approveReason.trim()) { toast('请填写退款审核原因（必填）', 'error'); return; }
+                  setApproveStep(2);
+                }}
+                className={BTN.primary}
+              >下一步 · 核对退款信息</button>
+            ) : (
+              <>
+                <button onClick={() => setApproveStep(1)} className={BTN.ghost}>返回修改原因</button>
+                <button onClick={approve} className={BTN.success}>确认同意并发起原路退款</button>
+              </>
+            )}
           </>}
         >
           <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
@@ -113,7 +142,26 @@ export default function Returns({ tick, refresh }: {
             <div>原路应退金额：<span className="font-bold text-rose-600 tabular-nums">{money(approveTarget.refundAmount)}</span></div>
             <div>原正向支付单号：{approveTarget.transactionId || '-'}</div>
             <div>退款去向账户：{approveTarget.receivedAccount}</div>
+            {approveTarget.approveReason && <div className="text-slate-500">历史审核原因：{approveTarget.approveReason}</div>}
           </div>
+
+          {approveStep === 1 ? (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">审核原因（必填，将写入审计日志）</label>
+              <textarea
+                rows={3} value={approveReason} onChange={e => setApproveReason(e.target.value)}
+                placeholder="如：商品未拆封且包装完好，符合本院退换政策"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-sky-500"
+              />
+              <span className="field-error">{approveReason.trim() ? '' : '原因为必填项，确认前请填写'}</span>
+            </div>
+          ) : (
+            <div className="p-3 rounded-lg border border-rose-300 bg-rose-50 text-[11px] text-rose-800 leading-relaxed">
+              <strong>二次确认：</strong>此操作将向患者原支付账户发起 <strong>{money(approveTarget.refundAmount)}</strong> 的原路退款，
+              同时自动回补商品库存，操作人、时间与原因将被永久留痕，不可撤销。请核对金额与账户后确认。
+            </div>
+          )}
+
           <div className="text-[11px] text-slate-500">
             确认后将按原正向交易流水号发起原路退款，并自动回补商品库存；实际到账以支付渠道异步回调为准。
           </div>

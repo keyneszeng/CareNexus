@@ -33,9 +33,11 @@ const TABS = {
     { k: 'mall', n: '病区商城' },
     { k: 'cart', n: '购物车' },
     { k: 'orders', n: '我的订单' },
+    { k: 'service', n: '服务包' },
     { k: 'me', n: '我的' }
   ],
   rider: [
+    { k: 'grab', n: '接单大厅' },
     { k: 'tasks', n: '配送任务' },
     { k: 'summary', n: '工作汇总' },
     { k: 'me', n: '我的' }
@@ -80,11 +82,17 @@ Page({
     products: [], cart: [], cartCount: 0, cartSubtotal: '0.00',
     myOrders: [], myReturns: [],
     showNotice: false, showCheckout: false,
-    ckPatient: '', ckPhone: '', ckBed: '', ckMode: 'delivery', ckFee: '0.00', ckTotal: '0.00',
+    ckPatient: '', ckPhone: '', ckBed: '', ckFloor: '', ckRoom: '', ckBedNo: '',
+    ckMode: 'delivery', ckPayChannel: 'wechat', ckFee: '0.00', ckTotal: '0.00',
+    minOrderAmount: 0, scene: '全部', mpSearchQuery: '', recommend: null, freeGap: '0.00', progressPct: 0,
+    scenes: ['全部', '入院必备', '住院期间', '术后康复', '居家管理', '科室导航'],
     showReturn: false, retOrder: null, retIdx: 0, retQty: 1, retReason: '', retFee: false,
     tasks: [], summaryPeriod: 'today', sumTotal: 0, sumDone: 0, sumPending: 0, sumItems: 0, sumOrders: [],
     dash: null, adminProducts: [], adminOrders: [], adminReturns: [], statusFilter: 'all', riders: [],
     restockTarget: null, restockQty: '20', restockNote: '',
+    grabOrders: [], serviceOrders: [], serviceBookings: [], serviceVisits: [],
+    coupons: [], myCoupons: [], selectedCoupon: '', couponDiscount: '0.00',
+    bookingOrderId: '', bookingDate: '', bookingTime: '', subscribed: false,
     feeBase: '', feeFree: '',
     oldPwd: '', newPwd: '', confirmPwd: '', sms: '', demoCode: '', countdown: 0
   },
@@ -113,7 +121,10 @@ Page({
           patientProfile: p,
           ckPatient: p.name || this.data.user.name || '',
           ckPhone: p.phone || '',
-          ckBed: p.bedNo || ''
+          ckBed: p.bedNo || '',
+          ckFloor: (p.bedNo || '').split('-')[0] || '',
+          ckRoom: (p.bedNo || '').split('-')[1] || '',
+          ckBedNo: (p.bedNo || '').split('-')[2] || ''
         });
       });
     }
@@ -133,6 +144,7 @@ Page({
         config: cfg, campuses, campusIdx, departments, deptIdx: 0,
         matchedCampus: matched && matched.id ? matched : null,
         feeBase: String(cfg.baseFee), feeFree: String(cfg.freeThreshold),
+        minOrderAmount: Number(cfg.minOrderAmount) || 0,
         loading: false
       });
       if (group === 'user' && cfg.notice && cfg.notice.enabled && !wx.getStorageSync('notice_' + cfg.id)) {
@@ -147,7 +159,10 @@ Page({
     if (role === 'user') {
       if (tab === 'mall') this.loadProducts();
       if (tab === 'orders') this.loadMyOrders();
+      if (tab === 'service') this.loadServiceOrders();
+      if (tab === 'mall' || tab === 'cart') this.loadCoupons();
     } else if (role === 'rider') {
+      if (tab === 'grab') this.loadGrabOrders();
       if (tab === 'tasks' || tab === 'summary') this.loadTasks();
     } else {
       if (tab === 'dash') this.loadDash();
@@ -164,6 +179,105 @@ Page({
   },
 
   // ================= 患者端 =================
+  // 优惠券：领券中心 + 我的券 + 结算选择（简版满减，不做拼团秒杀抽奖）
+  loadCoupons() {
+    app.api('/mp/coupons', 'GET', {}, res => {
+      if (res.code === 0) this.setData({ coupons: (res.data || []).filter(c => !c.claimedByMe).slice(0, 3) });
+    });
+    app.api('/mp/my-coupons', 'GET', {}, res => {
+      if (res.code === 0) this.setData({ myCoupons: (res.data || []).filter(c => c.status === 'unused') });
+    });
+  },
+  claimCoupon(e) {
+    const id = e.currentTarget.dataset.id;
+    app.api('/mp/coupons/' + id + '/claim', 'POST', {}, res => {
+      if (res.code !== 0) { wx.showToast({ title: res.message, icon: 'none' }); return; }
+      wx.showToast({ title: '领取成功', icon: 'success' });
+      this.loadCoupons();
+    });
+  },
+  // 与后端 couponDiscount 同口径：满减券 amount=金额，折扣券 amount=折扣率
+  calcCouponDiscount(subtotal, couponId) {
+    const id = couponId === undefined ? this.data.selectedCoupon : couponId;
+    const c = this.data.myCoupons.find(x => x.id === id);
+    if (!c || subtotal < Number(c.threshold || 0)) return 0;
+    return c.type === 'discount'
+      ? Math.round(subtotal * (1 - Number(c.amount)) * 100) / 100
+      : Number(c.amount || 0);
+  },
+  selectCoupon(e) {
+    const id = e.currentTarget.dataset.id || '';
+    const discount = this.calcCouponDiscount(Number(this.data.cartSubtotal) || 0, id);
+    this.setData({ selectedCoupon: id, couponDiscount: discount.toFixed(2) });
+  },
+  // 订阅消息授权：真实微信订阅消息由 wx.requestSubscribeMessage 拉起
+  subscribeMessage() {
+    if (typeof wx.requestSubscribeMessage !== 'function') {
+      wx.showToast({ title: '当前环境不支持订阅消息授权', icon: 'none' }); return;
+    }
+    const tplIds = (this.data.config?.messageTemplates || [])
+      .filter(t => t.enabled && t.templateId).map(t => t.templateId).slice(0, 3);
+    if (!tplIds.length) {
+      wx.showToast({ title: '商户尚未配置消息模板，已使用演练模式', icon: 'none' });
+      this.setData({ subscribed: true }); return;
+    }
+    wx.requestSubscribeMessage({ tmplIds: tplIds, success: () => this.setData({ subscribed: true }) });
+  },
+
+  // 服务包履约：开通 → 预约 → 随访
+  loadServiceOrders() {
+    app.api('/mp/service/orders', 'GET', {}, res => {
+      if (res.code !== 0) return;
+      this.setData({ serviceOrders: (res.data || []).map(o => Object.assign({}, o, {
+        serviceLabel: ({ pending_activate: '待开通', pending_booking: '待预约', in_service: '服务中', completed: '已完成' })[o.serviceStatus] || '待支付'
+      })) });
+      const allBookings = [], allVisits = [];
+      (res.data || []).forEach(o => { allBookings.push(...(o.bookings || [])); allVisits.push(...(o.visits || [])); });
+      this.setData({ serviceBookings: allBookings, serviceVisits: allVisits });
+    });
+  },
+  openBooking(e) {
+    this.setData({ bookingOrderId: e.currentTarget.dataset.id, bookingDate: '', bookingTime: '10:00' });
+  },
+  closeBooking() { this.setData({ bookingOrderId: '' }); },
+  onBookingDate(e) { this.setData({ bookingDate: e.detail.value }); },
+  onBookingTime(e) { this.setData({ bookingTime: e.detail.value }); },
+  submitBooking() {
+    const d = this.data;
+    if (!d.bookingDate || !d.bookingTime) { wx.showToast({ title: '请选择服务日期与时间', icon: 'none' }); return; }
+    app.api('/service/bookings', 'POST', {
+      orderId: d.bookingOrderId, serviceDate: d.bookingDate, serviceTime: d.bookingTime,
+      address: d.ckBed || d.patientProfile?.bedNo || ''
+    }, res => {
+      if (res.code !== 0) { wx.showToast({ title: res.message, icon: 'none' }); return; }
+      wx.showToast({ title: '预约成功', icon: 'success' });
+      this.setData({ bookingOrderId: '' }); this.loadServiceOrders();
+    });
+  },
+
+  // 骑手接单大厅与轨迹上报
+  loadGrabOrders() {
+    app.api('/rider/available-orders', 'GET', {}, res => {
+      if (res.code === 0) this.setData({ grabOrders: (res.data || []).map(decorateOrder) });
+    });
+  },
+  grabOrder(e) {
+    const id = e.currentTarget.dataset.id;
+    app.api('/orders/' + id + '/accept', 'POST', {}, res => {
+      if (res.code !== 0) { wx.showToast({ title: res.message, icon: 'none' }); return; }
+      wx.showToast({ title: '抢单成功', icon: 'success' });
+      this.loadGrabOrders(); this.loadTasks();
+    });
+  },
+  reportTrack(e) {
+    const id = e.currentTarget.dataset.id;
+    const note = e.currentTarget.dataset.note || '位置更新';
+    app.api('/orders/' + id + '/track', 'POST', { note, locationName: note }, res => {
+      if (res.code !== 0) { wx.showToast({ title: res.message, icon: 'none' }); return; }
+      wx.showToast({ title: '轨迹已上报', icon: 'success' });
+    });
+  },
+
   onCampus(e) {
     const idx = Number(e.detail.value);
     const campus = this.data.campuses[idx];
@@ -182,12 +296,53 @@ Page({
     app.api('/mp/products?appid=' + app.globalData.appid + '&departmentId=' + dept.id, 'GET', {}, res => {
       if (res.code !== 0) { wx.showToast({ title: res.message, icon: 'none' }); return; }
       const cart = this.data.cart;
-      const list = (res.data.products || []).map(p => {
+      const scene = this.data.scene;
+      const q = (this.data.mpSearchQuery || '').trim().toLowerCase();
+      const matchScene = p => {
+        if (q && !(p.name || '').toLowerCase().includes(q) && !(p.spec || '').toLowerCase().includes(q)) return false;
+        if (scene === '全部' || scene === '科室导航') return true;
+        if (scene === '居家管理') return p.categoryType === 'service';
+        if (scene === '入院必备') return /入院|护理|日用/.test(p.category || '');
+        if (scene === '住院期间') return /住院|食品|饮料|水果|日用|营养/.test(p.category || '');
+        if (scene === '术后康复') return /康复|术后|专科/.test(p.category || '');
+        return true;
+      };
+      const list = (res.data.products || []).filter(matchScene).map(p => {
         const inCart = cart.find(c => c.productId === p.id);
-        return Object.assign({}, p, { priceText: Number(p.price).toFixed(2), qty: inCart ? inCart.qty : 0 });
+        return Object.assign({}, p, {
+          priceText: Number(p.price).toFixed(2), qty: inCart ? inCart.qty : 0,
+          soldOut: p.stock <= 0,
+          serviceTag: p.categoryType === 'service'
+        });
       });
-      this.setData({ products: list });
+      this.setData({ products: list, minOrderAmount: Number(res.data.minOrderAmount) || 0 });
+      this.loadRecommend();
     });
+  },
+
+  // 病区自动推荐：优先级由后端判定，命中即返回（评审文档 11.1）
+  loadRecommend() {
+    const dept = this.data.departments[this.data.deptIdx];
+    if (!dept || !app.globalData.appid) return;
+    app.api('/mp/recommendations?appid=' + app.globalData.appid + '&departmentId=' + dept.id, 'GET', {}, res => {
+      if (res.code === 0) this.setData({ recommend: res.data });
+    });
+  },
+
+  onSearchInput(e) {
+    this.setData({ mpSearchQuery: e.detail.value });
+    this.loadProducts();
+  },
+
+  // 场景入口：单一维度 = 患者旅程阶段，10 个 icon 收敛为 5 个
+  switchScene(e) {
+    const scene = e.currentTarget.dataset.scene;
+    if (scene === '科室导航') {
+      wx.showToast({ title: '科室导航已移入分类页作为兜底入口', icon: 'none' });
+      return;
+    }
+    this.setData({ scene });
+    this.loadProducts();
   },
 
   changeQty(e) {
@@ -204,14 +359,26 @@ Page({
   recalc(products, cart) {
     let count = 0, sub = 0;
     cart.forEach(c => { count += c.qty; sub += c.price * c.qty; });
-    this.setData({ products, cart, cartCount: count, cartSubtotal: sub.toFixed(2) });
+    const threshold = Number(this.data.config?.freeThreshold) || 0;
+    this.setData({
+      products, cart, cartCount: count, cartSubtotal: sub.toFixed(2),
+      freeGap: Math.max(0, threshold - sub).toFixed(2),
+      progressPct: threshold > 0 ? Math.min(100, Math.round(sub / threshold * 100)) : 100,
+      couponDiscount: this.calcCouponDiscount(sub).toFixed(2)
+    });
   },
 
   openCheckout() {
     const cfg = this.data.config;
     const sub = Number(this.data.cartSubtotal);
+    const min = Number(this.data.minOrderAmount) || 0;
+    if (this.data.ckMode === 'delivery' && sub < min) {
+      wx.showToast({ title: '未达起送金额 ' + min.toFixed(2) + ' 元，还差 ' + (min - sub).toFixed(2) + ' 元', icon: 'none' });
+      return;
+    }
     const fee = this.data.ckMode === 'pickup' ? 0 : (sub >= Number(cfg.freeThreshold) ? 0 : Number(cfg.baseFee));
-    this.setData({ showCheckout: true, ckFee: fee.toFixed(2), ckTotal: (sub + fee).toFixed(2) });
+    const disc = this.calcCouponDiscount(sub);
+    this.setData({ showCheckout: true, ckFee: fee.toFixed(2), ckTotal: (sub + fee - disc).toFixed(2), couponDiscount: disc.toFixed(2) });
   },
 
   closeCheckout() { this.setData({ showCheckout: false }); },
@@ -220,13 +387,32 @@ Page({
     const mode = e.currentTarget.dataset.mode;
     const cfg = this.data.config;
     const sub = Number(this.data.cartSubtotal);
+    const min = Number(this.data.minOrderAmount) || 0;
+    if (mode === 'delivery' && sub < min) {
+      wx.showToast({ title: '未达本病区起送金额 ' + min.toFixed(2) + ' 元', icon: 'none' });
+      return;
+    }
     const fee = mode === 'pickup' ? 0 : (sub >= Number(cfg.freeThreshold) ? 0 : Number(cfg.baseFee));
-    this.setData({ ckMode: mode, ckFee: fee.toFixed(2), ckTotal: (sub + fee).toFixed(2) });
+    const disc = this.calcCouponDiscount(sub);
+    this.setData({ ckMode: mode, ckFee: fee.toFixed(2), ckTotal: (sub + fee - disc).toFixed(2), couponDiscount: disc.toFixed(2) });
+  },
+
+  // 支付渠道：本期只开放微信与支付宝，其余仅预留适配器接口
+  setPayChannel(e) {
+    const channel = e.currentTarget.dataset.channel;
+    const adapter = this.data.config?.paymentAdapters?.[channel];
+    if (!adapter || !adapter.enabled) {
+      wx.showToast({ title: '该支付渠道本期未开放', icon: 'none' });
+      return;
+    }
+    this.setData({ ckPayChannel: channel });
   },
 
   onCkPatient(e) { this.setData({ ckPatient: e.detail.value }); },
   onCkPhone(e) { this.setData({ ckPhone: e.detail.value }); },
-  onCkBed(e) { this.setData({ ckBed: e.detail.value }); },
+  onCkFloor(e) { this.setData({ ckFloor: e.detail.value }); },
+  onCkRoom(e) { this.setData({ ckRoom: e.detail.value }); },
+  onCkBedNo(e) { this.setData({ ckBedNo: e.detail.value }); },
 
   submitOrder() {
     const d = this.data;
@@ -235,12 +421,15 @@ Page({
     if (!d.ckPatient.trim()) { wx.showToast({ title: '请填写患者/家属姓名', icon: 'none' }); return; }
     if (!d.ckPhone.trim()) { wx.showToast({ title: '请填写联系电话（配送需要）', icon: 'none' }); return; }
     if (!/^1\d{10}$/.test(d.ckPhone.trim())) { wx.showToast({ title: '联系电话格式不正确', icon: 'none' }); return; }
-    if (!d.ckBed.trim()) { wx.showToast({ title: '请填写床号', icon: 'none' }); return; }
+    if (!d.ckFloor.trim() || !d.ckRoom.trim() || !d.ckBedNo.trim()) {
+      wx.showToast({ title: '请按 楼层-房号-床号 三段填写床号', icon: 'none' }); return;
+    }
+    const bedNo = [d.ckFloor.trim(), d.ckRoom.trim(), d.ckBedNo.trim()].join('-');
     const items = d.cart.map(c => ({ productId: c.productId, qty: c.qty }));
     if (!items.length) { wx.showToast({ title: '购物车为空', icon: 'none' }); return; }
     app.api('/orders', 'POST', {
       items, patientName: d.ckPatient.trim(), contactPhone: d.ckPhone.trim(),
-      bedNo: d.ckBed.trim(), departmentId: dept.id, deliveryMode: d.ckMode
+      bedNo, departmentId: dept.id, deliveryMode: d.ckMode, payChannel: d.ckPayChannel, couponId: d.selectedCoupon
     }, res => {
       if (res.code !== 0) { wx.showToast({ title: res.message, icon: 'none' }); return; }
       // 订单已创建（待支付），立即拉起微信支付
@@ -249,7 +438,7 @@ Page({
         patientProfile: Object.assign({}, this.data.patientProfile, {
           name: d.ckPatient.trim(),
           phone: d.ckPhone.trim(),
-          bedNo: d.ckBed.trim(),
+          bedNo: bedNo,
           departmentId: dept.id,
           hasProfile: true
         })
@@ -261,7 +450,7 @@ Page({
 
   // 拉起微信支付：真实模式 wx.requestPayment；未配置商户凭据时走演示支付
   startPay(orderId) {
-    app.api('/orders/' + orderId + '/pay', 'POST', {}, res => {
+    app.api('/orders/' + orderId + '/pay', 'POST', { payChannel: this.data.ckPayChannel }, res => {
       if (res.code !== 0) {
         wx.showToast({ title: res.message, icon: 'none' });
         this.goOrders();

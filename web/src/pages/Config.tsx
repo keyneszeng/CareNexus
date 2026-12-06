@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, money } from '../api';
-import { TenantConfig } from '../types';
+import { Department, TenantConfig } from '../types';
 import { UI_PRESETS } from '../theme';
 import { BTN, INPUT, LABEL, Modal, toast } from '../ui';
 
@@ -9,6 +9,10 @@ export default function Config({ user, config, refresh }: {
 }) {
   const [baseFee, setBaseFee] = useState('3');
   const [freeThreshold, setFreeThreshold] = useState('38');
+  const [minOrders, setMinOrders] = useState<Record<string, string>>({});
+  const [pointsRate, setPointsRate] = useState('1');
+  const [rebateUnitPrice, setRebateUnitPrice] = useState('0.01');
+  const [deptEdit, setDeptEdit] = useState<Department | null>(null);
   const [bannerTitle, setBannerTitle] = useState('');
   const [bannerSub, setBannerSub] = useState('');
   const [noticeTitle, setNoticeTitle] = useState('');
@@ -25,6 +29,9 @@ export default function Config({ user, config, refresh }: {
     if (!config) return;
     setBaseFee(String(config.baseFee));
     setFreeThreshold(String(config.freeThreshold));
+    setMinOrders(Object.fromEntries(config.campuses.map(c => [c.id, String(c.minOrderAmount ?? 0)])));
+    setPointsRate(String(config.pointsRate ?? 1));
+    setRebateUnitPrice(String(config.rebateUnitPrice ?? 0.01));
     setBannerTitle(config.bannerTitle);
     setBannerSub(config.bannerSub);
     setNoticeTitle(config.notice.title);
@@ -50,6 +57,38 @@ export default function Config({ user, config, refresh }: {
     if (j.code !== 0) { toast(j.message, 'error'); return; }
     toast(`配送费规则已更新：单笔 ${money(b)}，满 ${money(f)} 免配送费`, 'success');
     refresh();
+  };
+
+  const saveMinOrder = async (campusId: string) => {
+    const amount = Number(minOrders[campusId]);
+    if (!Number.isFinite(amount) || amount < 0) { toast('起送金额必须是非负数字', 'error'); return; }
+    const j = await api(`/tenant/campuses/${campusId}/min-order`, { method: 'PATCH', body: { minOrderAmount: amount } });
+    if (j.code !== 0) { toast(j.message, 'error'); return; }
+    toast('院区起送金额已更新，未达金额不可下单', 'success'); refresh();
+  };
+
+  const savePoints = async () => {
+    const rate = Number(pointsRate), unit = Number(rebateUnitPrice);
+    if (!Number.isFinite(rate) || rate <= 0) { toast('积分系数必须大于 0', 'error'); return; }
+    if (!Number.isFinite(unit) || unit < 0) { toast('返还单价必须是非负数字', 'error'); return; }
+    const j = await api('/tenant/points-config', { method: 'PATCH', body: { pointsRate: rate, rebateUnitPrice: unit } });
+    if (j.code !== 0) { toast(j.message, 'error'); return; }
+    toast('科室业绩积分参数已保存（返还单价由财务配置）', 'success'); refresh();
+  };
+
+  const saveDept = async () => {
+    if (!deptEdit) return;
+    const j = await api(`/tenant/departments/${deptEdit.id}`, { method: 'PATCH', body: {
+      code: deptEdit.code, building: deptEdit.building, floor: deptEdit.floor,
+      aliases: deptEdit.aliases, isIcu: deptEdit.isIcu, isIsolation: deptEdit.isIsolation,
+      needNurseCollect: deptEdit.needNurseCollect, deliveryWindow: deptEdit.deliveryWindow,
+      nursePhone: deptEdit.nursePhone, bedCount: deptEdit.bedCount,
+      deliveryNotice: deptEdit.deliveryNotice, deliveryGroup: deptEdit.deliveryGroup,
+      status: (deptEdit as Department & { status?: string }).status || 'active'
+    } });
+    if (j.code !== 0) { toast(j.message, 'error'); return; }
+    toast(`病区「${deptEdit.name}」主数据已更新，版本 +1`, 'success');
+    setDeptEdit(null); refresh();
   };
 
   const saveUi = async (preset?: string) => {
@@ -119,6 +158,62 @@ export default function Config({ user, config, refresh }: {
             <input type="number" step="1" min={0} value={freeThreshold} onChange={e => setFreeThreshold(e.target.value)} className={`${INPUT} tabular-nums`} />
           </div>
           <button onClick={saveFee} className={BTN.primary}>保存配送费规则</button>
+        </div>
+      </div>
+
+      {/* 起送金额：按院区配置，会员模块只保留这一项（P1-3） */}
+      <div className="p-4 rounded-xl border border-slate-200 bg-white">
+        <div className="flex items-center justify-between mb-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-800">起送金额（按院区）</h3>
+            <p className="text-xs text-slate-500 mt-0.5">未达起送金额不可下单；自取订单不受限制。会员等级、积分商城、签到均不做</p>
+          </div>
+          <span className="px-2 py-0.5 text-[11px] bg-sky-50 text-sky-700 border border-sky-200 rounded font-medium">实时同步小程序结算</span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {config.campuses.map(c => (
+            <div key={c.id} className="p-3 rounded-lg border border-slate-200 bg-slate-50/60 space-y-2">
+              <div className="text-xs font-bold text-slate-800">{c.name}</div>
+              <div className="flex items-center gap-2">
+                <input type="number" min={0} step={1} value={minOrders[c.id] ?? '0'}
+                  onChange={e => setMinOrders({ ...minOrders, [c.id]: e.target.value })}
+                  className={`${INPUT} tabular-nums`} />
+                <button onClick={() => saveMinOrder(c.id)} className={BTN.primary}>保存</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 科室业绩积分参数：财务配置，不写死在代码中 */}
+      <div className="p-4 rounded-xl border border-slate-200 bg-white">
+        <h3 className="text-sm font-bold text-slate-800">科室业绩积分参数（财务配置）</h3>
+        <p className="text-xs text-slate-500 mt-0.5">积分 = 净销售额 × 系数；返还额 = 积分 × 返还单价，返还对象为科室活动经费，不是个人</p>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end mt-3">
+          <div>
+            <label className={LABEL}>积分系数（默认 1 元 = 1 分）</label>
+            <input type="number" step="0.1" min="0.1" value={pointsRate} onChange={e => setPointsRate(e.target.value)} className={`${INPUT} tabular-nums`} disabled={isOpsOnly} />
+          </div>
+          <div>
+            <label className={LABEL}>返还单价（元 / 分）</label>
+            <input type="number" step="0.01" min="0" value={rebateUnitPrice} onChange={e => setRebateUnitPrice(e.target.value)} className={`${INPUT} tabular-nums`} disabled={isOpsOnly} />
+          </div>
+          <button onClick={savePoints} className={BTN.primary} disabled={isOpsOnly}>保存积分参数</button>
+        </div>
+      </div>
+
+      {/* 支付渠道范围：仅微信 + 支付宝，其余只保留适配器接口 */}
+      <div className="p-4 rounded-xl border border-slate-200 bg-white">
+        <h3 className="text-sm font-bold text-slate-800">支付渠道范围</h3>
+        <p className="text-xs text-slate-500 mt-0.5">本期只做微信支付与支付宝；现金 / 饭卡 / 虚拟卡 / 支票 / 预交金仅预留适配器接口，不实现、不对账</p>
+        <div className="flex flex-wrap gap-2 mt-3">
+          {Object.entries(config.paymentAdapters || {}).map(([key, a]) => (
+            <span key={key} className={`px-2.5 py-1 rounded-md border text-[11px] ${a.enabled
+              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              : 'bg-slate-50 text-slate-500 border-slate-200'}`}>
+              {a.label} · {a.enabled ? '已启用' : '仅预留适配器'}
+            </span>
+          ))}
         </div>
       </div>
 
@@ -225,7 +320,17 @@ export default function Config({ user, config, refresh }: {
                   <div className="text-xs font-bold text-slate-800 mb-2">{c.name}</div>
                   <div className="flex flex-wrap gap-1.5">
                     {c.departments.map(d => (
-                      <span key={d.id} className="px-2.5 py-1 rounded-md bg-white border border-slate-200 text-[11px] text-slate-700">{d.name}</span>
+                      <button key={d.id} onClick={() => setDeptEdit(d)}
+                        className="text-left px-2.5 py-1.5 rounded-md bg-white border border-slate-200 hover:border-sky-300 text-[11px] text-slate-700">
+                        <div className="font-semibold">{d.name}</div>
+                        <div className="text-[10px] text-slate-400 font-mono mt-0.5">{d.code || '未编码'} · {d.building}{d.floor}</div>
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {d.isIcu && <span className="px-1 py-0.5 rounded bg-rose-50 text-rose-700 text-[10px]">ICU</span>}
+                          {d.isIsolation && <span className="px-1 py-0.5 rounded bg-rose-50 text-rose-700 text-[10px]">隔离</span>}
+                          {d.needNurseCollect && <span className="px-1 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px]">护士站代收</span>}
+                          <span className="px-1 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px] font-mono">v{d.version}</span>
+                        </div>
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -253,6 +358,50 @@ export default function Config({ user, config, refresh }: {
           <div>
             <label className={LABEL}>病区 / 科室名称</label>
             <input value={deptName} onChange={e => setDeptName(e.target.value)} placeholder="如：神经内科三病区（5号楼7F）" className={INPUT} />
+          </div>
+        </Modal>
+      )}
+
+      {deptEdit && (
+        <Modal
+          wide
+          title={`病区主数据 · ${deptEdit.name}（v${deptEdit.version}）`}
+          onClose={() => setDeptEdit(null)}
+          footer={<>
+            <button onClick={() => setDeptEdit(null)} className={BTN.ghost}>取消</button>
+            <button onClick={saveDept} className={BTN.primary}>保存主数据（版本 +1）</button>
+          </>}
+        >
+          <div className="p-3 rounded-lg border border-sky-200 bg-sky-50 text-[11px] text-sky-900 leading-relaxed">
+            四级树：院区 → 楼栋 → 楼层 → 病区；以「病区」为标准术语，区 / 中心 / 科收为别名。停用不删除，订单落库时快照当时名称与编码，历史订单不受改名影响。
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label className={LABEL}>病区唯一编码</label><input value={deptEdit.code} onChange={e => setDeptEdit({ ...deptEdit, code: e.target.value })} className={`${INPUT} font-mono`} placeholder="如 XH-C01-03-05-01" /></div>
+            <div><label className={LABEL}>别名（逗号分隔）</label><input value={deptEdit.aliases.join('、')} onChange={e => setDeptEdit({ ...deptEdit, aliases: e.target.value.split(/[、,，]/).map(s => s.trim()).filter(Boolean) })} className={INPUT} /></div>
+            <div><label className={LABEL}>楼栋</label><input value={deptEdit.building} onChange={e => setDeptEdit({ ...deptEdit, building: e.target.value })} className={INPUT} placeholder="如 3号楼" /></div>
+            <div><label className={LABEL}>楼层</label><input value={deptEdit.floor} onChange={e => setDeptEdit({ ...deptEdit, floor: e.target.value })} className={INPUT} placeholder="如 5F" /></div>
+            <div><label className={LABEL}>配送时段限制</label><input value={deptEdit.deliveryWindow} onChange={e => setDeptEdit({ ...deptEdit, deliveryWindow: e.target.value })} className={INPUT} /></div>
+            <div><label className={LABEL}>护士站电话</label><input value={deptEdit.nursePhone} onChange={e => setDeptEdit({ ...deptEdit, nursePhone: e.target.value })} className={INPUT} /></div>
+            <div><label className={LABEL}>床位数</label><input type="number" min="0" value={deptEdit.bedCount} onChange={e => setDeptEdit({ ...deptEdit, bedCount: Number(e.target.value) || 0 })} className={INPUT} /></div>
+            <div><label className={LABEL}>配送组</label><input value={deptEdit.deliveryGroup} onChange={e => setDeptEdit({ ...deptEdit, deliveryGroup: e.target.value })} className={INPUT} placeholder="相邻病区打包为一组" /></div>
+            <div className="sm:col-span-2"><label className={LABEL}>按病区配送须知</label><textarea rows={2} value={deptEdit.deliveryNotice} onChange={e => setDeptEdit({ ...deptEdit, deliveryNotice: e.target.value })} className={INPUT} /></div>
+            <div>
+              <label className={LABEL}>状态</label>
+              <select value={(deptEdit as Department & { status?: string }).status || 'active'}
+                onChange={e => setDeptEdit({ ...deptEdit, status: e.target.value } as Department)} className={INPUT}>
+                <option value="active">启用</option><option value="disabled">停用（保留历史订单）</option>
+              </select>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-4 pt-1">
+            {([
+              ['isIcu', '是否 ICU'], ['isIsolation', '是否隔离病区'], ['needNurseCollect', '是否需护士站代收']
+            ] as const).map(([key, label]) => (
+              <label key={key} className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                <input type="checkbox" checked={!!deptEdit[key]} onChange={e => setDeptEdit({ ...deptEdit, [key]: e.target.checked })} className="w-4 h-4" />
+                {label}
+              </label>
+            ))}
           </div>
         </Modal>
       )}

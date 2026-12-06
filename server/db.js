@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS tenants (
   service_hours TEXT DEFAULT '',
   base_fee REAL DEFAULT 0,
   free_threshold REAL DEFAULT 0,
+  points_rate REAL DEFAULT 1,
+  rebate_unit_price REAL DEFAULT 0.01,
+  audience_enabled INTEGER DEFAULT 0,
   ui_preset TEXT DEFAULT 'medical_blue',
   banner_title TEXT DEFAULT '',
   banner_sub TEXT DEFAULT '',
@@ -62,7 +65,8 @@ CREATE TABLE IF NOT EXISTS campuses (
   sort INTEGER DEFAULT 0,
   latitude REAL DEFAULT 0,
   longitude REAL DEFAULT 0,
-  address TEXT DEFAULT ''
+  address TEXT DEFAULT '',
+  min_order_amount REAL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS patients (
   openid TEXT PRIMARY KEY,
@@ -84,6 +88,21 @@ CREATE TABLE IF NOT EXISTS departments (
   tenant_id TEXT NOT NULL,
   campus_id TEXT NOT NULL,
   name TEXT NOT NULL,
+  code TEXT DEFAULT '',
+  building TEXT DEFAULT '',
+  floor TEXT DEFAULT '',
+  aliases TEXT DEFAULT '[]',
+  is_icu INTEGER DEFAULT 0,
+  is_isolation INTEGER DEFAULT 0,
+  need_nurse_collect INTEGER DEFAULT 0,
+  delivery_window TEXT DEFAULT '',
+  nurse_phone TEXT DEFAULT '',
+  bed_count INTEGER DEFAULT 0,
+  delivery_notice TEXT DEFAULT '',
+  delivery_group TEXT DEFAULT '',
+  status TEXT DEFAULT 'active',
+  effective_from TEXT DEFAULT '',
+  version INTEGER DEFAULT 1,
   sort INTEGER DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS platform_accounts (
@@ -122,6 +141,14 @@ CREATE TABLE IF NOT EXISTS products (
   stock INTEGER DEFAULT 0,
   sold_count INTEGER DEFAULT 0,
   status TEXT DEFAULT 'on_sale',
+  category_id TEXT DEFAULT '',
+  goods_type TEXT DEFAULT 'goods',
+  qualification_no TEXT DEFAULT '',
+  audience_scope TEXT DEFAULT '[]',
+  merchant_id TEXT DEFAULT '',
+  locked_stock INTEGER DEFAULT 0,
+  transit_stock INTEGER DEFAULT 0,
+  safety_stock INTEGER DEFAULT 0,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
   UNIQUE(tenant_id, sku)
 );
@@ -166,6 +193,16 @@ CREATE TABLE IF NOT EXISTS orders (
   goods_amount REAL DEFAULT 0,
   delivery_fee REAL DEFAULT 0,
   total_amount REAL DEFAULT 0,
+  dept_snapshot TEXT DEFAULT '',
+  bed_no_std TEXT DEFAULT '',
+  audience_type TEXT DEFAULT 'patient',
+  merchant_id TEXT DEFAULT '',
+  coupon_id TEXT DEFAULT '',
+  coupon_discount REAL DEFAULT 0,
+  order_type TEXT DEFAULT 'goods',
+  service_status TEXT DEFAULT '',
+  accepted_at TEXT DEFAULT '',
+  delivered_at TEXT DEFAULT '',
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS order_items (
@@ -199,6 +236,9 @@ CREATE TABLE IF NOT EXISTS returns (
   channel_refund_id TEXT DEFAULT '',
   received_account TEXT DEFAULT '',
   fail_reason TEXT DEFAULT '',
+  approve_reason TEXT DEFAULT '',
+  approve_by TEXT DEFAULT '',
+  approved_at TEXT DEFAULT '',
   refunded_at TEXT DEFAULT '',
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
@@ -207,6 +247,309 @@ CREATE TABLE IF NOT EXISTS sms_codes (
   code TEXT NOT NULL,
   expires_at INTEGER NOT NULL
 );
+-- 商品类目树：type 区分实物/服务/虚拟，合规与配送属性挂在类目上（评审文档 10.4）
+CREATE TABLE IF NOT EXISTS categories (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  parent_id TEXT DEFAULT '',
+  level INTEGER DEFAULT 1,
+  name TEXT NOT NULL,
+  code TEXT DEFAULT '',
+  type TEXT DEFAULT 'goods',
+  qualification_type TEXT DEFAULT '',
+  required_certs TEXT DEFAULT '[]',
+  delivery_attrs TEXT DEFAULT '[]',
+  refund_policy TEXT DEFAULT '',
+  infection_control TEXT DEFAULT '[]',
+  points_rate REAL DEFAULT 1,
+  audience_scope TEXT DEFAULT '[]',
+  sort INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'active',
+  UNIQUE(tenant_id, code)
+);
+-- 操作审计：改价、指派、退款、授权全量留痕（P0-5）
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT DEFAULT '',
+  actor TEXT DEFAULT '',
+  actor_role TEXT DEFAULT '',
+  action TEXT NOT NULL,
+  target_type TEXT DEFAULT '',
+  target_id TEXT DEFAULT '',
+  detail TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+-- 科室业绩：日汇总与月结封账（评审文档 6.3，替代消费者积分）
+CREATE TABLE IF NOT EXISTS dept_perf_daily (
+  tenant_id TEXT NOT NULL,
+  campus_id TEXT NOT NULL,
+  dept_id TEXT NOT NULL,
+  stat_date TEXT NOT NULL,
+  order_cnt INTEGER DEFAULT 0,
+  gmv REAL DEFAULT 0,
+  refund_amt REAL DEFAULT 0,
+  net_gmv REAL DEFAULT 0,
+  points REAL DEFAULT 0,
+  PRIMARY KEY (tenant_id, dept_id, stat_date)
+);
+CREATE TABLE IF NOT EXISTS dept_perf_month (
+  tenant_id TEXT NOT NULL,
+  campus_id TEXT NOT NULL,
+  dept_id TEXT NOT NULL,
+  stat_month TEXT NOT NULL,
+  order_cnt INTEGER DEFAULT 0,
+  gmv REAL DEFAULT 0,
+  refund_amt REAL DEFAULT 0,
+  net_gmv REAL DEFAULT 0,
+  points REAL DEFAULT 0,
+  rebate_amount REAL DEFAULT 0,
+  sealed INTEGER DEFAULT 0,
+  PRIMARY KEY (tenant_id, dept_id, stat_month)
+);
+-- ============ 多商户与结算（P1-1） ============
+CREATE TABLE IF NOT EXISTS merchants (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT DEFAULT 'self',
+  level TEXT DEFAULT 'standard',
+  contact_name TEXT DEFAULT '',
+  contact_phone TEXT DEFAULT '',
+  commission_rate REAL DEFAULT 0,
+  settlement_cycle TEXT DEFAULT 'monthly',
+  status TEXT DEFAULT 'active',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS settlement_bills (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  merchant_id TEXT NOT NULL,
+  period TEXT NOT NULL,
+  order_cnt INTEGER DEFAULT 0,
+  gmv REAL DEFAULT 0,
+  refund_amt REAL DEFAULT 0,
+  commission REAL DEFAULT 0,
+  settlement_amount REAL DEFAULT 0,
+  status TEXT DEFAULT 'pending',
+  confirmed_at TEXT DEFAULT '',
+  paid_at TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(tenant_id, merchant_id, period)
+);
+-- ============ 供应链：供应商/入库单/盘点（P1-2） ============
+CREATE TABLE IF NOT EXISTS suppliers (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  contact_name TEXT DEFAULT '',
+  contact_phone TEXT DEFAULT '',
+  qualification_no TEXT DEFAULT '',
+  status TEXT DEFAULT 'active',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS purchase_orders (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  supplier_id TEXT NOT NULL,
+  campus_id TEXT DEFAULT '',
+  status TEXT DEFAULT 'draft',
+  total_amount REAL DEFAULT 0,
+  operator TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  received_at TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS purchase_order_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  purchase_order_id TEXT NOT NULL,
+  product_id TEXT NOT NULL,
+  product_name TEXT DEFAULT '',
+  qty INTEGER DEFAULT 0,
+  unit_cost REAL DEFAULT 0,
+  amount REAL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS stock_checks (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  campus_id TEXT DEFAULT '',
+  product_id TEXT NOT NULL,
+  product_name TEXT DEFAULT '',
+  book_stock INTEGER DEFAULT 0,
+  actual_stock INTEGER DEFAULT 0,
+  difference INTEGER DEFAULT 0,
+  note TEXT DEFAULT '',
+  operator TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+-- ============ 订阅消息推送（P0-4 补齐） ============
+CREATE TABLE IF NOT EXISTS message_templates (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  scene TEXT NOT NULL,
+  template_id TEXT DEFAULT '',
+  enabled INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(tenant_id, scene)
+);
+CREATE TABLE IF NOT EXISTS message_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT DEFAULT '',
+  scene TEXT DEFAULT '',
+  openid TEXT DEFAULT '',
+  order_id TEXT DEFAULT '',
+  title TEXT DEFAULT '',
+  content TEXT DEFAULT '',
+  status TEXT DEFAULT 'mock',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+-- ============ 可视化装修（P2-1 补齐） ============
+CREATE TABLE IF NOT EXISTS page_schemas (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  page_key TEXT DEFAULT 'home',
+  name TEXT DEFAULT '',
+  schema_json TEXT DEFAULT '[]',
+  status TEXT DEFAULT 'draft',
+  published_at TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS shop_pages (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  campus_id TEXT DEFAULT '',
+  page_key TEXT DEFAULT 'home',
+  schema_id TEXT NOT NULL,
+  status TEXT DEFAULT 'active',
+  UNIQUE(tenant_id, campus_id, page_key)
+);
+CREATE TABLE IF NOT EXISTS splash_screens (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  campus_id TEXT DEFAULT '',
+  image_url TEXT DEFAULT '',
+  link_url TEXT DEFAULT '',
+  start_at TEXT DEFAULT '',
+  end_at TEXT DEFAULT '',
+  status TEXT DEFAULT 'active'
+);
+-- ============ 配置权下发矩阵：平台→医院、医院→运营（默认全开，未配置即开放） ============
+CREATE TABLE IF NOT EXISTS permission_grants (
+  id TEXT PRIMARY KEY,
+  scope_tenant_id TEXT NOT NULL,
+  target_role TEXT NOT NULL,
+  perm_key TEXT NOT NULL,
+  read_enabled INTEGER DEFAULT 0,
+  enabled INTEGER DEFAULT 0,
+  granted_by TEXT DEFAULT '',
+  granted_at TEXT DEFAULT '',
+  UNIQUE(scope_tenant_id, target_role, perm_key)
+);
+-- ============ 优惠券营销（P2-2 补齐：简版满减 + 优惠券） ============
+CREATE TABLE IF NOT EXISTS coupons (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT DEFAULT 'full_reduce',
+  threshold REAL DEFAULT 0,
+  amount REAL DEFAULT 0,
+  total INTEGER DEFAULT 0,
+  claimed INTEGER DEFAULT 0,
+  used INTEGER DEFAULT 0,
+  valid_from TEXT DEFAULT '',
+  valid_to TEXT DEFAULT '',
+  scope TEXT DEFAULT 'all',
+  scope_value TEXT DEFAULT '',
+  status TEXT DEFAULT 'active',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS user_coupons (
+  id TEXT PRIMARY KEY,
+  coupon_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL,
+  openid TEXT NOT NULL,
+  status TEXT DEFAULT 'unused',
+  claimed_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  used_at TEXT DEFAULT '',
+  order_id TEXT DEFAULT ''
+);
+-- ============ 租户自助计费（P2-4 补齐） ============
+CREATE TABLE IF NOT EXISTS plans (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  price_monthly REAL DEFAULT 0,
+  max_departments INTEGER DEFAULT 0,
+  max_products INTEGER DEFAULT 0,
+  features TEXT DEFAULT '[]',
+  status TEXT DEFAULT 'active'
+);
+CREATE TABLE IF NOT EXISTS tenant_subscriptions (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  plan_id TEXT NOT NULL,
+  start_at TEXT DEFAULT '',
+  expire_at TEXT DEFAULT '',
+  status TEXT DEFAULT 'active',
+  auto_renew INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS billing_records (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  subscription_id TEXT DEFAULT '',
+  amount REAL DEFAULT 0,
+  period TEXT DEFAULT '',
+  status TEXT DEFAULT 'paid',
+  paid_at TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+-- ============ 服务包履约：预约/随访/协议（第 12 章） ============
+CREATE TABLE IF NOT EXISTS service_bookings (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  order_id TEXT NOT NULL,
+  openid TEXT DEFAULT '',
+  service_date TEXT DEFAULT '',
+  service_time TEXT DEFAULT '',
+  staff_name TEXT DEFAULT '',
+  address TEXT DEFAULT '',
+  status TEXT DEFAULT 'pending',
+  note TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS service_visits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL,
+  order_id TEXT NOT NULL,
+  booking_id TEXT DEFAULT '',
+  visit_date TEXT DEFAULT '',
+  content TEXT DEFAULT '',
+  staff_name TEXT DEFAULT '',
+  next_plan TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS service_agreements (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  order_id TEXT NOT NULL,
+  openid TEXT DEFAULT '',
+  agreement_text TEXT DEFAULT '',
+  signed_at TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+-- ============ 骑手轨迹（独立骑手端） ============
+CREATE TABLE IF NOT EXISTS delivery_tracks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL,
+  order_id TEXT NOT NULL,
+  rider_id TEXT DEFAULT '',
+  latitude REAL DEFAULT 0,
+  longitude REAL DEFAULT 0,
+  location_name TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_categories_tenant ON categories(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit_logs(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_products_tenant ON products(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_orders_tenant ON orders(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(tenant_id,status);
@@ -225,6 +568,43 @@ const patientCols = db.prepare('PRAGMA table_info(patients)').all().map(c => c.n
 ['patient_name', 'bed_no', 'department_id'].forEach(col => {
   if (!patientCols.includes(col)) db.exec(`ALTER TABLE patients ADD COLUMN ${col} TEXT DEFAULT ''`);
 });
+
+// 兼容已有库：评审落地新增字段自动补列（幂等，不删历史数据）
+function ensureColumns(table, cols) {
+  const exists = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name));
+  cols.forEach(([name, def]) => {
+    if (!exists.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`);
+  });
+}
+ensureColumns('tenants', [
+  ['points_rate', 'REAL DEFAULT 1'], ['rebate_unit_price', 'REAL DEFAULT 0.01'], ['audience_enabled', 'INTEGER DEFAULT 0']
+]);
+ensureColumns('campuses', [['min_order_amount', 'REAL DEFAULT 0']]);
+ensureColumns('departments', [
+  ['code', "TEXT DEFAULT ''"], ['building', "TEXT DEFAULT ''"], ['floor', "TEXT DEFAULT ''"],
+  ['aliases', "TEXT DEFAULT '[]'"], ['is_icu', 'INTEGER DEFAULT 0'], ['is_isolation', 'INTEGER DEFAULT 0'],
+  ['need_nurse_collect', 'INTEGER DEFAULT 0'], ['delivery_window', "TEXT DEFAULT ''"],
+  ['nurse_phone', "TEXT DEFAULT ''"], ['bed_count', 'INTEGER DEFAULT 0'],
+  ['delivery_notice', "TEXT DEFAULT ''"], ['delivery_group', "TEXT DEFAULT ''"],
+  ['status', "TEXT DEFAULT 'active'"], ['effective_from', "TEXT DEFAULT ''"], ['version', 'INTEGER DEFAULT 1']
+]);
+ensureColumns('products', [
+  ['category_id', "TEXT DEFAULT ''"], ['goods_type', "TEXT DEFAULT 'goods'"],
+  ['qualification_no', "TEXT DEFAULT ''"], ['audience_scope', "TEXT DEFAULT '[]'"],
+  ['merchant_id', "TEXT DEFAULT ''"], ['locked_stock', 'INTEGER DEFAULT 0'],
+  ['transit_stock', 'INTEGER DEFAULT 0'], ['safety_stock', 'INTEGER DEFAULT 0']
+]);
+ensureColumns('orders', [
+  ['dept_snapshot', "TEXT DEFAULT ''"], ['bed_no_std', "TEXT DEFAULT ''"], ['audience_type', "TEXT DEFAULT 'patient'"],
+  ['merchant_id', "TEXT DEFAULT ''"], ['coupon_id', "TEXT DEFAULT ''"], ['coupon_discount', 'REAL DEFAULT 0'],
+  ['order_type', "TEXT DEFAULT 'goods'"], ['service_status', "TEXT DEFAULT ''"],
+  ['accepted_at', "TEXT DEFAULT ''"], ['delivered_at', "TEXT DEFAULT ''"]
+]);
+ensureColumns('returns', [
+  ['approve_reason', "TEXT DEFAULT ''"], ['approve_by', "TEXT DEFAULT ''"], ['approved_at', "TEXT DEFAULT ''"]
+]);
+// 权限下发矩阵拆分为读 / 写两个开关，默认全关
+ensureColumns('permission_grants', [['read_enabled', 'INTEGER DEFAULT 0']]);
 
 function seed() {
   if (db.prepare('SELECT COUNT(*) c FROM tenants').get().c > 0) return;
@@ -260,18 +640,48 @@ function seed() {
       ]));
 
     // ---------- 院区与病区（带经纬度，用于定位匹配最近院区） ----------
-    const insCampus = db.prepare('INSERT INTO campuses (id,tenant_id,name,sort,latitude,longitude,address) VALUES (?,?,?,?,?,?,?)');
-    const insDept = db.prepare('INSERT INTO departments (id,tenant_id,campus_id,name,sort) VALUES (?,?,?,?,?)');
-    insCampus.run('c_01', 't_01', '东院区（主院区）', 1, 39.9128, 116.4107, '北京市东城区帅府园一号');
-    insCampus.run('c_02', 't_01', '西院区（妇儿与特需中心）', 2, 39.9087, 116.3854, '北京市西城区大木仓胡同');
-    insCampus.run('c_03', 't_02', '南院康复部', 1, 31.1956, 121.4398, '上海市徐汇区医学院路');
-    insDept.run('d_01', 't_01', 'c_01', '心血管内科一病区（3号楼5F）', 1);
-    insDept.run('d_02', 't_01', 'c_01', '骨科中心病区（3号楼8F）', 2);
-    insDept.run('d_03', 't_01', 'c_01', '普外科二病区（2号楼4F）', 3);
-    insDept.run('d_04', 't_01', 'c_02', '产科一体化病区（A栋3F）', 1);
-    insDept.run('d_05', 't_01', 'c_02', '儿科综合病区（A栋5F）', 2);
-    insDept.run('d_06', 't_02', 'c_03', '肿瘤内科二区（住院部6F）', 1);
-    insDept.run('d_07', 't_02', 'c_03', '中西医结合康复病区（住院部2F）', 2);
+    // 院区起送金额：按院区配置，未达不可下单（P1-3）
+    const insCampus = db.prepare('INSERT INTO campuses (id,tenant_id,name,sort,latitude,longitude,address,min_order_amount) VALUES (?,?,?,?,?,?,?,?)');
+    insCampus.run('c_01', 't_01', '东院区（主院区）', 1, 39.9128, 116.4107, '北京市东城区帅府园一号', 20.00);
+    insCampus.run('c_02', 't_01', '西院区（妇儿与特需中心）', 2, 39.9087, 116.3854, '北京市西城区大木仓胡同', 20.00);
+    insCampus.run('c_03', 't_02', '南院康复部', 1, 31.1956, 121.4398, '上海市徐汇区医学院路', 15.00);
+    // 病区四级树：院区 → 楼栋 → 楼层 → 病区，独立字段 + 唯一编码 + 别名 + 有效期/版本 + 业务属性
+    const insDept = db.prepare(`INSERT INTO departments
+      (id,tenant_id,campus_id,name,code,building,floor,aliases,is_icu,is_isolation,need_nurse_collect,
+       delivery_window,nurse_phone,bed_count,delivery_notice,delivery_group,status,effective_from,version,sort)
+      VALUES (@id,@tenant_id,@campus_id,@name,@code,@building,@floor,@aliases,@is_icu,@is_isolation,
+       @need_nurse_collect,@delivery_window,@nurse_phone,@bed_count,@delivery_notice,@delivery_group,
+       @status,@effective_from,@version,@sort)`);
+    const seedDept = (id, tid, cid, name, code, building, floor, extra = {}) => insDept.run({
+      id, tenant_id: tid, campus_id: cid, name, code, building, floor,
+      aliases: JSON.stringify(extra.aliases || []),
+      is_icu: extra.isIcu ? 1 : 0,
+      is_isolation: extra.isolation ? 1 : 0,
+      need_nurse_collect: extra.nurseCollect ? 1 : 0,
+      delivery_window: extra.deliveryWindow || '07:30-21:30',
+      nurse_phone: extra.nursePhone || '',
+      bed_count: extra.bedCount || 0,
+      delivery_notice: extra.notice || '',
+      delivery_group: extra.group || '',
+      status: 'active', effective_from: '2026-01-01', version: 1, sort: extra.sort || 1
+    });
+    seedDept('d_01', 't_01', 'c_01', '心血管内科一病区（3号楼5F）', 'XH-C01-03-05-01', '3号楼', '5F',
+      { aliases: ['心内一病区', '心内科一区'], bedCount: 40, nursePhone: '010-69156114', group: 'G1', sort: 1 });
+    seedDept('d_02', 't_01', 'c_01', '骨科中心病区（3号楼8F）', 'XH-C01-03-08-01', '3号楼', '8F',
+      { aliases: ['骨科病区', '骨科中心'], bedCount: 36, nursePhone: '010-69156115', group: 'G1', sort: 2 });
+    seedDept('d_03', 't_01', 'c_01', '普外科二病区（2号楼4F）', 'XH-C01-02-04-02', '2号楼', '4F',
+      { aliases: ['普外二区'], bedCount: 30, nursePhone: '010-69156116', group: 'G1', sort: 3 });
+    seedDept('d_04', 't_01', 'c_02', '产科一体化病区（A栋3F）', 'XH-C02-0A-03-01', 'A栋', '3F',
+      { aliases: ['产科病区', '产房病区'], bedCount: 28, nurseCollect: true, nursePhone: '010-69156117',
+        notice: '产科病区物资统一由护士站代收，鲜花类商品禁止入院。', group: 'G2', sort: 1 });
+    seedDept('d_05', 't_01', 'c_02', '儿科综合病区（A栋5F）', 'XH-C02-0A-05-01', 'A栋', '5F',
+      { aliases: ['儿科病区'], bedCount: 32, nurseCollect: true, nursePhone: '010-69156118',
+        notice: '儿科病区禁止鲜花与带刺植物入院。', group: 'G2', sort: 2 });
+    seedDept('d_06', 't_02', 'c_03', '肿瘤内科二区（住院部6F）', 'SL-C03-IN-06-02', '住院部', '6F',
+      { aliases: ['肿瘤内科二病区'], bedCount: 30, isolation: true, nurseCollect: true,
+        nursePhone: '021-64175591', notice: '隔离与免疫低下病区，物资由护士站交接，禁止鲜花入院。', group: 'G1', sort: 1 });
+    seedDept('d_07', 't_02', 'c_03', '中西医结合康复病区（住院部2F）', 'SL-C03-IN-02-01', '住院部', '2F',
+      { aliases: ['康复病区'], bedCount: 24, nursePhone: '021-64175592', group: 'G1', sort: 2 });
 
     // ---------- 白名单员工 ----------
     const insStaff = db.prepare('INSERT INTO staff (id,tenant_id,name,phone,password,role,status) VALUES (?,?,?,?,?,?,?)');
@@ -295,12 +705,104 @@ function seed() {
     addStaff('sw_07', 't_02', '刘强（省立配送员）', '13920002001', 'rider',
       [['c_03', 'd_06'], ['c_03', 'd_07']]);
 
+    // ---------- 多商户 / 供应链 / 套餐 / 消息 / 优惠券 / 装修 ----------
+    const insMerchant = db.prepare(`INSERT INTO merchants
+      (id,tenant_id,name,type,level,contact_name,contact_phone,commission_rate,settlement_cycle,status)
+      VALUES (?,?,?,?,?,?,?,?,?,'active')`);
+    const insSupplier = db.prepare(`INSERT INTO suppliers
+      (id,tenant_id,name,contact_name,contact_phone,qualification_no,status) VALUES (?,?,?,?,?,?,'active')`);
+    const insTpl = db.prepare(`INSERT INTO message_templates (id,tenant_id,scene,template_id,enabled) VALUES (?,?,?,?,0)`);
+    const insSchema = db.prepare(`INSERT INTO page_schemas (id,tenant_id,page_key,name,schema_json,status) VALUES (?,?,?,?,?,'draft')`);
+    ['t_01', 't_02'].forEach(tid => {
+      const s = tid.slice(-2);
+      const name = tid === 't_01' ? '协和中心医院自营店' : '省立康复医院自营店';
+      insMerchant.run('m_self_' + s, tid, name, 'self', 'gold', '后勤服务中心', '010-69156114', 0, 'monthly');
+      insSupplier.run('sup_' + s, tid, '康泰医疗用品供应商', '刘经理', '13800138000', 'SUP-2026-001');
+      [['order_created', '下单成功通知'], ['order_accepted', '接单通知'],
+       ['order_delivered', '送达通知'], ['refund_success', '退款到账通知']]
+        .forEach(([scene, title]) => insTpl.run('mt_' + s + '_' + scene, tid, scene, title));
+      insSchema.run('ps_' + s + '_home', tid, 'home', '首页默认布局', JSON.stringify([
+        { type: 'wardbar', title: '病区栏', enabled: true },
+        { type: 'search', title: '搜索', enabled: true },
+        { type: 'scenes', title: '场景入口', enabled: true },
+        { type: 'recommend', title: '病区推荐', enabled: true },
+        { type: 'goods', title: '商品流', enabled: true }
+      ]));
+    });
+    const insPlan = db.prepare(`INSERT INTO plans
+      (id,name,price_monthly,max_departments,max_products,features,status) VALUES (?,?,?,?,?,?,'active')`);
+    insPlan.run('plan_basic', '基础版', 299, 10, 200, JSON.stringify(['商品与库存', '订单履约', '退货售后']));
+    insPlan.run('plan_pro', '专业版', 799, 50, 1000, JSON.stringify(['基础版全部', '多商户', '供应链', '优惠券', '科室业绩报表']));
+    insPlan.run('plan_flagship', '旗舰版', 1999, 200, 5000, JSON.stringify(['专业版全部', '可视化装修', '服务包履约', '租户自助开通']));
+    const insSub = db.prepare(`INSERT INTO tenant_subscriptions
+      (id,tenant_id,plan_id,start_at,expire_at,status,auto_renew) VALUES (?,?,?,?,?,'active',1)`);
+    insSub.run('sub_t01', 't_01', 'plan_pro', '2026-01-01', '2027-01-01');
+    insSub.run('sub_t02', 't_02', 'plan_basic', '2026-03-01', '2027-03-01');
+    const insCoupon = db.prepare(`INSERT INTO coupons
+      (id,tenant_id,name,type,threshold,amount,total,claimed,used,valid_from,valid_to,scope,status)
+      VALUES (?,?,?,?,?,?,?,0,0,?,?,'all','active')`);
+    insCoupon.run('cp_t01_1', 't_01', '满 50 减 5', 'full_reduce', 50, 5, 100, '2026-01-01', '2027-12-31');
+    insCoupon.run('cp_t02_1', 't_02', '满 30 减 3', 'full_reduce', 30, 3, 100, '2026-01-01', '2027-12-31');
+
+    // ---------- 商品类目树：一级场景 + 二级品类，属性挂类目（评审文档 10.2 / 10.4） ----------
+    const insCat = db.prepare(`INSERT INTO categories
+      (id,tenant_id,parent_id,level,name,code,type,qualification_type,required_certs,delivery_attrs,
+       refund_policy,infection_control,points_rate,sort,status)
+      VALUES (@id,@tenant_id,@parent_id,@level,@name,@code,@type,@qualification_type,@required_certs,
+       @delivery_attrs,@refund_policy,@infection_control,@points_rate,@sort,'active')`);
+    const seedCat = (tid, id, name, code, type, extra = {}) => insCat.run({
+      id, tenant_id: tid, parent_id: extra.parentId || '', level: extra.level || 1,
+      name, code, type, qualification_type: extra.qualificationType || '',
+      required_certs: JSON.stringify(extra.certs || []),
+      delivery_attrs: JSON.stringify(extra.deliveryAttrs || []),
+      refund_policy: extra.refundPolicy || '未拆封可退',
+      infection_control: JSON.stringify(extra.infectionControl || []),
+      points_rate: extra.pointsRate === undefined ? 1 : extra.pointsRate,
+      sort: extra.sort || 1
+    });
+    ['t_01', 't_02'].forEach(tid => {
+      const p = tid === 't_01' ? 't01' : 't02';
+      seedCat(tid, `cat_${p}_1`, '入院必备', `${p}-ADMIT`, 'goods', {
+        qualificationType: '二类医疗器械备案', certs: ['营业执照', '医疗器械经营备案凭证'],
+        deliveryAttrs: ['需当面交接'], refundPolicy: '未拆封可退', sort: 1
+      });
+      seedCat(tid, `cat_${p}_2`, '住院期间', `${p}-STAY`, 'goods', {
+        qualificationType: '食品经营许可', certs: ['营业执照', '食品经营许可证'], sort: 2
+      });
+      seedCat(tid, `cat_${p}_3`, '术后康复', `${p}-REHAB`, 'goods', {
+        qualificationType: '二类医疗器械注册证', certs: ['营业执照', '医疗器械注册证'],
+        deliveryAttrs: ['需当面交接'], sort: 3
+      });
+      seedCat(tid, `cat_${p}_4`, '居家管理', `${p}-HOME`, 'service', {
+        qualificationType: '服务资质备案', certs: ['服务资质证明', '知情同意书模板'],
+        refundPolicy: '按服务进度比例退', sort: 4
+      });
+      seedCat(tid, `cat_${p}_5`, '科室导航', `${p}-DEPT`, 'navigation', {
+        refundPolicy: '不适用', sort: 5
+      });
+      // 二级类目：院感限制必须按类目配置，ICU / 隔离 / 新生儿禁止鲜花
+      seedCat(tid, `cat_${p}_21`, '水果鲜花', `${p}-STAY-FLOWER`, 'goods', {
+        parentId: `cat_${p}_2`, level: 2, qualificationType: '食品经营许可',
+        certs: ['营业执照', '食品经营许可证'],
+        infectionControl: ['icu', 'isolation', 'neonatal'], refundPolicy: '不支持退换', sort: 1
+      });
+      seedCat(tid, `cat_${p}_11`, '护理耗材', `${p}-ADMIT-CARE`, 'goods', {
+        parentId: `cat_${p}_1`, level: 2, qualificationType: '二类医疗器械备案',
+        certs: ['营业执照', '医疗器械经营备案凭证'], deliveryAttrs: ['需当面交接'], sort: 2
+      });
+    });
+
     // ---------- 商品与上架 ----------
     const insProd = db.prepare(`INSERT INTO products
-      (id,tenant_id,sku,name,category,spec,price,initial_stock,stock,sold_count,status) VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+      (id,tenant_id,sku,name,category,spec,price,initial_stock,stock,sold_count,status,category_id,goods_type,qualification_no,merchant_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,'on_sale',?,?,?,?)`);
     const insList = db.prepare('INSERT OR IGNORE INTO product_listings (tenant_id,product_id,campus_id,department_id) VALUES (?,?,?,?)');
     const addProd = (id, tid, sku, name, cat, spec, price, init, stock, sold, listings) => {
-      insProd.run(id, tid, sku, name, cat, spec, price, init, stock, sold, 'on_sale');
+      const prefix = tid === 't_01' ? 't01' : 't02';
+      const catRow = db.prepare('SELECT id,type FROM categories WHERE tenant_id=? AND name=?').get(tid, cat);
+      const categoryId = catRow ? catRow.id : `cat_${prefix}_1`;
+      const goodsType = catRow && catRow.type === 'service' ? 'service' : 'goods';
+      insProd.run(id, tid, sku, name, cat, spec, price, init, stock, sold, categoryId, goodsType, '', 'm_self_' + tid.slice(-2));
       listings.forEach(([c, d]) => insList.run(tid, id, c, d));
     };
     addProd('p_01', 't_01', 'SKU-XH-101', '成人加厚护理垫（60×90cm·10片装）', '临床护理', '10片/包 · 医用级无纺布', 24.00, 120, 46, 74,
@@ -315,6 +817,9 @@ function seed() {
       [['c_03', 'd_06'], ['c_03', 'd_07']]);
     addProd('p_06', 't_02', 'SKU-SL-202', 'PICC置管防水保护套（成人上臂款）', '专科护理', '医用硅胶密封圈 · 可重复使用', 45.00, 50, 11, 39,
       [['c_03', 'd_06']]);
+    // 服务包：无库存，走开通→预约→随访履约链路
+    addProd('p_07', 't_01', 'SKU-XH-301', '居家健康管理包（3个月·6次随访）', '居家管理', '含康复指导与护士随访 · 服务周期90天', 299.00, 0, 0, 0,
+      [['c_01', 'd_01'], ['c_01', 'd_02']]);
 
     // ---------- 库存日志 ----------
     const insLog = db.prepare('INSERT INTO stock_logs (id,tenant_id,product_id,sku,product_name,delta,after_stock,operator,note,time) VALUES (?,?,?,?,?,?,?,?,?,?)');
@@ -367,6 +872,8 @@ function seed() {
   });
 
   tx();
+  // 历史订单归到对应租户的自营店铺，使结算账单有真实数据
+  db.prepare("UPDATE orders SET merchant_id='m_self_' || substr(tenant_id,-2) WHERE merchant_id=''").run();
 }
 
 seed();

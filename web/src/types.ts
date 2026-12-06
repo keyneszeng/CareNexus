@@ -17,13 +17,32 @@ export interface Perms {
   orders: boolean;
   returns: boolean;
   whitelist: boolean;
+  campusManage: boolean;
+  grantManage: boolean;
   config: boolean;
   tenants: boolean;
   deliveries: boolean;
 }
 
-export interface Department { id: string; name: string; }
-export interface Campus { id: string; name: string; departments: Department[]; }
+// 病区四级树：院区 → 楼栋 → 楼层 → 病区；独立字段 + 业务属性 + 版本
+export interface Department {
+  id: string; name: string; code: string; building: string; floor: string;
+  aliases: string[]; isIcu: boolean; isIsolation: boolean; needNurseCollect: boolean;
+  deliveryWindow: string; nursePhone: string; bedCount: number; deliveryNotice: string;
+  deliveryGroup: string; version: number; effectiveFrom: string;
+}
+export interface Campus { id: string; name: string; minOrderAmount: number; departments: Department[]; }
+export interface GrantMatrix {
+  view: 'platform' | 'hospital' | 'ops';
+  scope: string;
+  target: string;
+  modules: { key: string; label: string; readEnabled: boolean; writeEnabled: boolean }[];
+  canManage: boolean;
+}
+export interface CampusManageItem {
+  id: string; name: string; address: string; latitude: number; longitude: number;
+  minOrderAmount: number; departmentCount: number; orderCount: number; deletable: boolean;
+}
 
 export interface TenantConfig {
   id: string;
@@ -35,6 +54,10 @@ export interface TenantConfig {
   serviceHours: string;
   baseFee: number;
   freeThreshold: number;
+  pointsRate: number;
+  rebateUnitPrice: number;
+  audienceEnabled: boolean;
+  paymentAdapters: Record<string, { label: string; enabled: boolean; gateway: string }>;
   uiPreset: string;
   bannerTitle: string;
   bannerSub: string;
@@ -63,6 +86,9 @@ export interface Product {
   stock: number;
   soldCount: number;
   status: 'on_sale' | 'off_shelf';
+  categoryId: string;
+  goodsType: 'goods' | 'service' | 'virtual';
+  qualificationNo: string;
   listings: Scope[];
   createdAt: string;
 }
@@ -114,6 +140,9 @@ export interface ReturnOrder {
   channelRefundId: string;
   receivedAccount: string;
   failReason: string;
+  approveReason: string;
+  approveBy: string;
+  approvedAt: string;
   refundedAt: string;
   createdAt: string;
   location: string;
@@ -170,3 +199,65 @@ export interface PrintData {
   totalAmount: number; createdAt: string; printTime: string;
   items: { name: string; qty: number; price: number }[];
 }
+
+// ===== 评审新增类型 =====
+export interface Category {
+  id: string; tenantId: string; parentId: string; level: number;
+  name: string; code: string; type: 'goods' | 'service' | 'virtual' | 'navigation';
+  qualificationType: string; requiredCerts: string[]; deliveryAttrs: string[];
+  refundPolicy: string; infectionControl: string[]; pointsRate: number;
+  audienceScope: string[]; sort: number; status: string;
+}
+
+export interface DeptPerf {
+  deptId: string; deptName: string; campusId: string; orderCnt: number;
+  gmv: number; refundAmt: number; netGmv: number; points: number;
+  mom: number | null; rebateAmount: number; sealed: boolean;
+}
+
+export interface AuditLog {
+  id: number; tenantId: string; actor: string; actorRole: string;
+  action: string; targetType: string; targetId: string; detail: string; createdAt: string;
+}
+
+// ===== 多商户与结算 =====
+export interface Merchant {
+  id: string; tenantId: string; name: string; type: 'self' | 'partner'; level: string;
+  contactName: string; contactPhone: string; commissionRate: number;
+  settlementCycle: string; status: string; productCount: number; orderCount: number;
+}
+export interface SettlementBill {
+  id: string; tenantId: string; merchantId: string; period: string; orderCnt: number;
+  gmv: number; refundAmt: number; commission: number; settlementAmount: number;
+  status: string; confirmedAt: string; paidAt: string;
+}
+// ===== 供应链 =====
+export interface Supplier {
+  id: string; tenantId: string; name: string; contactName: string;
+  contactPhone: string; qualificationNo: string; status: string;
+}
+export interface PurchaseOrder {
+  id: string; tenantId: string; supplierId: string; supplierName: string; campusId: string;
+  status: string; totalAmount: number; operator: string; note: string; createdAt: string;
+  items: { id: number; productId: string; productName: string; qty: number; unitCost: number; amount: number }[];
+}
+export interface StockCheck {
+  id: string; tenantId: string; productId: string; productName: string;
+  bookStock: number; actualStock: number; difference: number; note: string; operator: string; createdAt: string;
+}
+// ===== 订阅消息 / 装修 / 优惠券 =====
+export interface MessageTemplate { id: string; scene: string; templateId: string; enabled: boolean; }
+export interface MessageLog { id: number; scene: string; openid: string; orderId: string; title: string; content: string; status: string; createdAt: string; }
+export interface PageSchema { id: string; pageKey: string; name: string; components: { type: string; title: string; enabled: boolean }[]; status: string; publishedAt: string; }
+export interface Coupon {
+  id: string; name: string; type: string; threshold: number; amount: number;
+  total: number; claimed: number; used: number; validFrom: string; validTo: string; status: string;
+}
+// ===== 租户计费 =====
+export interface Plan { id: string; name: string; priceMonthly: number; maxDepartments: number; maxProducts: number; features: string[]; }
+export interface Subscription { id: string; planId: string; planName: string; priceMonthly: number; expireAt: string; daysLeft: number; expiring: boolean; features: string[]; }
+export interface BillingRecord { id: string; amount: number; period: string; status: string; paidAt: string; }
+// ===== 服务履约 =====
+export interface ServiceOrder extends Order { serviceStatus: string; bookings: ServiceBooking[]; visitCount: number; agreementSigned: boolean; }
+export interface ServiceBooking { id: string; orderId: string; serviceDate: string; serviceTime: string; staffName: string; address: string; status: string; note: string; }
+export interface ServiceVisit { id: number; orderId: string; visitDate: string; content: string; staffName: string; nextPlan: string; }

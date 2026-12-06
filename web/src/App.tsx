@@ -12,15 +12,43 @@ import Staff from './pages/Staff';
 import Config from './pages/Config';
 import Tenants from './pages/Tenants';
 import Profile from './pages/Profile';
+import DeptPerformance from './pages/DeptPerformance';
+import Categories from './pages/Categories';
+import Audience from './pages/Audience';
+import AuditLog from './pages/AuditLog';
+import Merchants from './pages/Merchants';
+import Supply from './pages/Supply';
+import Messages from './pages/Messages';
+import Decoration from './pages/Decoration';
+import Coupons from './pages/Coupons';
+import Billing from './pages/Billing';
+import ServiceOrders from './pages/ServiceOrders';
+import Campuses from './pages/Campuses';
+import PermissionGrants from './pages/PermissionGrants';
 
-type TabKey = 'dashboard' | 'products' | 'orders' | 'returns' | 'whitelist' | 'config' | 'tenants' | 'profile';
+type TabKey = 'dashboard' | 'products' | 'orders' | 'returns' | 'whitelist' | 'config' | 'tenants' | 'profile'
+  | 'deptPerf' | 'categories' | 'audience' | 'audit' | 'campuses' | 'grantManage'
+  | 'merchants' | 'supply' | 'messages' | 'decoration' | 'coupons' | 'billing' | 'serviceOrders';
 
 const MENU: { key: TabKey; label: string; perm?: keyof Perms }[] = [
   { key: 'dashboard', label: '日常运营数据看板', perm: 'dashboard' },
+  { key: 'deptPerf', label: '科室业绩积分报表', perm: 'dashboard' },
   { key: 'products', label: '商品与库存管理', perm: 'products' },
+  { key: 'categories', label: '商品分类与合规属性', perm: 'config' },
   { key: 'orders', label: '订单履约调度', perm: 'orders' },
   { key: 'returns', label: '退货与售后审核', perm: 'returns' },
+  { key: 'audit', label: '操作审计日志', perm: 'config' },
+  { key: 'merchants', label: '多商户店铺与结算', perm: 'config' },
+  { key: 'supply', label: '供应链与库存台账', perm: 'products' },
+  { key: 'messages', label: '订阅消息与通知', perm: 'config' },
+  { key: 'decoration', label: '小程序可视化装修', perm: 'config' },
+  { key: 'coupons', label: '优惠券与满减营销', perm: 'config' },
+  { key: 'billing', label: '租户套餐与计费', perm: 'config' },
+  { key: 'serviceOrders', label: '服务包履约中心', perm: 'orders' },
   { key: 'whitelist', label: '白名单与角色授权', perm: 'whitelist' },
+  { key: 'audience', label: '人群与职工专区（预留）', perm: 'config' },
+  { key: 'campuses', label: '院区管理', perm: 'campusManage' },
+  { key: 'grantManage', label: '权限下发配置', perm: 'grantManage' },
   { key: 'config', label: '租户配置与组织', perm: 'config' },
   { key: 'tenants', label: '多医院租户管理', perm: 'tenants' },
   { key: 'profile', label: '用户信息' }
@@ -171,10 +199,23 @@ export default function App() {
 
         <main className="flex-1 p-5 overflow-x-auto">
           {current === 'dashboard' && <Dashboard {...common} />}
+          {current === 'deptPerf' && <DeptPerformance {...common} />}
           {current === 'products' && <Products {...common} />}
+          {current === 'categories' && <Categories {...common} />}
+          {current === 'audit' && <AuditLog {...common} />}
+          {current === 'merchants' && <Merchants {...common} />}
+          {current === 'supply' && <Supply {...common} />}
+          {current === 'messages' && <Messages {...common} />}
+          {current === 'decoration' && <Decoration {...common} />}
+          {current === 'coupons' && <Coupons {...common} />}
+          {current === 'billing' && <Billing {...common} />}
+          {current === 'serviceOrders' && <ServiceOrders {...common} />}
+          {current === 'audience' && <Audience />}
           {current === 'orders' && <Orders {...common} />}
           {current === 'returns' && <Returns {...common} />}
           {current === 'whitelist' && <Staff {...common} tenants={tenants} />}
+          {current === 'campuses' && <Campuses {...common} />}
+          {current === 'grantManage' && <PermissionGrants {...common} />}
           {current === 'config' && <Config {...common} />}
           {current === 'tenants' && <Tenants {...common} tenants={tenants} onChanged={bootstrap} />}
           {current === 'profile' && <Profile {...common} />}

@@ -1,7 +1,7 @@
 .page { min-height: 100vh; padding-bottom: 120rpx; }
 
 .topbar {
-  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+  background: #0B4F9E;
   color: #fff;
   padding: 36rpx 32rpx 28rpx;
   display: flex;
@@ -22,7 +22,7 @@
 
 .body { padding: 24rpx 28rpx; display: flex; flex-direction: column; gap: 20rpx; }
 
-.banner-title { font-size: 28rpx; font-weight: 700; color: #0369a1; }
+.banner-title { font-size: 28rpx; font-weight: 700; color: #1768BD; }
 
 .label-row { display: flex; align-items: center; justify-content: space-between; }
 .located {
@@ -55,7 +55,7 @@
   justify-content: space-between;
   align-items: center;
 }
-.link { color: #0284c7; font-size: 24rpx; font-weight: 600; }
+.link { color: #0B4F9E; font-size: 24rpx; font-weight: 600; }
 
 .pickers { display: flex; gap: 20rpx; }
 .picker-col { flex: 1; }
@@ -85,7 +85,7 @@
   font-size: 32rpx;
   color: #475569;
 }
-.qbtn.plus { background: #0284c7; border-color: #0284c7; color: #fff; }
+.qbtn.plus { background: #0B4F9E; border-color: #0B4F9E; color: #fff; }
 .qnum { min-width: 40rpx; text-align: center; font-weight: 700; }
 
 .cartbar {
@@ -129,7 +129,7 @@
   border-radius: 12rpx;
   font-size: 24rpx;
   background: #f0f9ff;
-  color: #0369a1;
+  color: #1768BD;
 }
 
 .period {
@@ -146,11 +146,11 @@
   color: #475569;
   border-radius: 12rpx;
 }
-.period-item.on { background: #fff; color: #0284c7; font-weight: 700; }
+.period-item.on { background: #fff; color: #0B4F9E; font-weight: 700; }
 
 .stats { display: flex; gap: 12rpx; }
 .stat { flex: 1; text-align: center; }
-.stat-v { font-size: 40rpx; font-weight: 700; color: #0284c7; margin-top: 8rpx; }
+.stat-v { font-size: 40rpx; font-weight: 700; color: #0B4F9E; margin-top: 8rpx; }
 
 .stats-grid { display: flex; flex-wrap: wrap; gap: 20rpx; }
 .stat-card { width: calc(50% - 10rpx); box-sizing: border-box; }
@@ -181,7 +181,7 @@
   color: #64748b;
   padding: 10rpx 0;
 }
-.tabitem.on { color: #0284c7; font-weight: 700; }
+.tabitem.on { color: #0B4F9E; font-weight: 700; }
 
 .mask.center { align-items: center; justify-content: center; }
 .dialog {
@@ -202,6 +202,81 @@
   font-size: 24rpx;
   color: #64748b;
 }
-.mode.on { border-color: #38bdf8; background: #f0f9ff; color: #0369a1; font-weight: 600; }
+.mode.on { border-color: #38bdf8; background: #f0f9ff; color: #1768BD; font-weight: 600; }
 
 .btn.mini { padding: 10rpx 20rpx; font-size: 22rpx; border-radius: 12rpx; }
+
+/* ===== 首页重构（评审文档 9 / 15 / 16）：病区栏常驻、5 场景入口、病区推荐、购物车 Bar ===== */
+.wardbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
+  min-height: 112rpx; padding: 16rpx 24rpx; background: #FFFFFF;
+  border-bottom: 1rpx solid #E2E8F0;
+}
+.wardbar-main { flex: 1; min-width: 0; }
+.wardbar-label { font-size: 22rpx; color: #64748B; }
+.wardbar-val {
+  font-size: 28rpx; font-weight: 600; color: #0F172A; margin-top: 4rpx;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.wardpick {
+  display: flex; align-items: center; gap: 16rpx; padding: 16rpx 24rpx;
+  background: #FFFFFF; border-bottom: 1rpx solid #E2E8F0;
+}
+.wardpick .picker-val { font-size: 24rpx; color: #0F172A; }
+.searchbar {
+  margin: 16rpx 24rpx 0; background: #FFFFFF; border: 1rpx solid #E2E8F0;
+  border-radius: 20rpx; padding: 16rpx 24rpx; font-size: 26rpx; color: #0F172A;
+}
+.scenes { display: flex; gap: 12rpx; overflow-x: auto; padding: 16rpx 24rpx; background: #F6F8FB; }
+.scene {
+  flex-shrink: 0; min-height: 64rpx; padding: 12rpx 20rpx; font-size: 26rpx;
+  color: #64748B; border-bottom: 4rpx solid transparent;
+}
+.scene.on { color: #0B4F9E; font-weight: 600; border-bottom-color: #0B4F9E; }
+.reco { padding: 24rpx; }
+.section-title { font-size: 34rpx; font-weight: 500; color: #0F172A; }
+.reco-list { display: flex; flex-wrap: wrap; gap: 12rpx; margin-top: 16rpx; }
+.reco-chip {
+  display: flex; align-items: center; gap: 12rpx; padding: 12rpx 16rpx;
+  background: #F6F8FB; border: 1rpx solid #E2E8F0; border-radius: 12rpx; font-size: 24rpx;
+}
+.reco-name { color: #0F172A; max-width: 320rpx; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tags { display: flex; flex-wrap: wrap; gap: 8rpx; margin: 8rpx 0; }
+.tag.service { background: #E9F5F0; color: #12805C; border-color: #A9D8C5; }
+.item.soldout { opacity: .6; }
+.qbtn.disabled { background: #E2E8F0; color: #94A3B8; }
+.cartbar { padding: 16rpx 24rpx 24rpx; }
+.progress { height: 8rpx; background: #EEF2F7; border-radius: 4rpx; overflow: hidden; margin-bottom: 16rpx; }
+.progress-fill { height: 100%; background: #0B4F9E; }
+.cartbar-row { display: flex; align-items: flex-end; justify-content: space-between; }
+.cartbar-price { font-size: 36rpx; font-weight: 500; color: #0F172A; }
+.bed-row { display: flex; align-items: center; gap: 8rpx; }
+.input.bed { flex: 1; text-align: center; }
+.bed-sep { color: #94A3B8; font-weight: 700; }
+
+/* ===== P1/P2 补齐：领券中心、服务包履约、接单大厅 ===== */
+.coupon-center { padding: 24rpx; }
+.coupon-center .section-title { font-size: 28rpx; }
+.coupon-list { margin-top: 12rpx; }
+.coupon-list.mine { margin-top: 16rpx; padding-top: 16rpx; border-top: 1rpx solid #E2E8F0; }
+.coupon-card {
+  display: flex; align-items: center; gap: 16rpx; padding: 14rpx 16rpx;
+  background: #F6F8FB; border: 1rpx solid #E2E8F0; border-radius: 12rpx; margin-top: 10rpx;
+}
+.coupon-card.on { border-color: #0B4F9E; background: #EEF4FC; }
+.coupon-amt { min-width: 100rpx; text-align: center; font-size: 30rpx; font-weight: 700; color: #B45309; }
+.coupon-info { flex: 1; min-width: 0; }
+.coupon-info .bold { font-size: 26rpx; color: #0F172A; }
+.coupon-info .muted { font-size: 22rpx; }
+.coupon-check { font-size: 22rpx; color: #64748B; }
+.coupon-card.on .coupon-check { color: #0B4F9E; font-weight: 600; }
+.coupon-pick {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14rpx 16rpx; margin-top: 10rpx; border: 1rpx solid #E2E8F0;
+  border-radius: 12rpx; font-size: 24rpx; color: #475569;
+}
+.coupon-pick.on { border-color: #0B4F9E; color: #0B4F9E; background: #EEF4FC; font-weight: 600; }
+.discount { color: #B45309; }
+.svc-block { margin-top: 16rpx; padding: 14rpx 16rpx; background: #F6F8FB; border-radius: 12rpx; }
+.svc-block .bold { font-size: 24rpx; color: #0F172A; }
+.svc-block .muted { font-size: 22rpx; margin-top: 8rpx; line-height: 1.6; }

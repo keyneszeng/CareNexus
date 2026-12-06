@@ -81,10 +81,91 @@ function auth(req, res, next) {
   catch (e) { return res.status(401).json({ code: 401, message: '登录已过期，请重新登录', data: null }); }
 }
 
+// 配置权下发的最小单位：每个模块独立开关，未配置视为开放
+const CONFIG_MODULES = [
+  { key: 'config', label: '租户配置与组织' },
+  { key: 'campusManage', label: '院区管理' },
+  { key: 'products', label: '商品与库存' },
+  { key: 'categories', label: '商品分类与合规' },
+  { key: 'orders', label: '订单履约' },
+  { key: 'returns', label: '退货售后' },
+  { key: 'dashboard', label: '运营看板' },
+  { key: 'deptPerf', label: '科室业绩报表' },
+  { key: 'audit', label: '操作审计' },
+  { key: 'whitelist', label: '白名单与角色授权' },
+  { key: 'merchants', label: '多商户与结算' },
+  { key: 'supply', label: '供应链与库存台账' },
+  { key: 'messages', label: '订阅消息与通知' },
+  { key: 'decoration', label: '可视化装修' },
+  { key: 'coupons', label: '优惠券营销' },
+  { key: 'billing', label: '套餐与计费' },
+  { key: 'serviceOrders', label: '服务包履约' },
+  { key: 'audience', label: '人群与职工专区' },
+  { key: 'grantManage', label: '权限下发配置' }
+];
+const PERM_PATHS = [
+  [/^\/api\/v1\/tenant\/(campuses|departments)/, 'campusManage'],
+  [/^\/api\/v1\/tenant\/(points-config|notice|ui|delivery-fee|print-config|config)/, 'config'],
+  [/^\/api\/v1\/categories/, 'categories'],
+  [/^\/api\/v1\/(products|stock-logs)/, 'products'],
+  [/^\/api\/v1\/returns/, 'returns'],
+  [/^\/api\/v1\/staff/, 'whitelist'],
+  [/^\/api\/v1\/(merchants|settlements)/, 'merchants'],
+  [/^\/api\/v1\/(suppliers|purchase-orders|stock-checks)/, 'supply'],
+  [/^\/api\/v1\/message\//, 'messages'],
+  [/^\/api\/v1\/decoration/, 'decoration'],
+  [/^\/api\/v1\/coupons/, 'coupons'],
+  [/^\/api\/v1\/(plans|subscription|billing-records)/, 'billing'],
+  [/^\/api\/v1\/service\//, 'serviceOrders'],
+  [/^\/api\/v1\/dept-performance/, 'deptPerf'],
+  [/^\/api\/v1\/audit-logs/, 'audit'],
+  [/^\/api\/v1\/dashboard/, 'dashboard'],
+  [/^\/api\/v1\/permissions\/grants/, 'grantManage'],
+  [/^\/api\/v1\/(riders|orders)/, 'orders']
+];
+function permOfPath(p) {
+  const hit = PERM_PATHS.find(([re]) => re.test(String(p || '')));
+  return hit ? hit[1] : 'config';
+}
+// 系统管理员最高权限：读写全开；其余角色默认全关，必须由上级逐项下发
+function hasPerm(user, permKey, mode) {
+  if (!user) return false;
+  if (user.role === R.PLATFORM) return true;
+  if (user.role !== R.HOSPITAL && user.role !== R.OPS) return false;
+  const scope = user.role === R.HOSPITAL ? 'ALL' : (user.tenantId || '');
+  const target = user.role === R.HOSPITAL ? R.HOSPITAL : R.OPS;
+  const g = db.prepare('SELECT read_enabled,enabled FROM permission_grants WHERE scope_tenant_id=? AND target_role=? AND perm_key=?')
+    .get(scope, target, permKey);
+  if (!g) return false;
+  return mode === 'read' ? !!g.read_enabled : !!g.enabled;
+}
+const hasConfigPerm = (user, permKey) => hasPerm(user, permKey, 'write');
+function requireConfigPerm(permKey) {
+  return (req, res, next) => {
+    if (!hasConfigPerm(req.user, permKey)) return fail(res, `该模块写权限未下发（${permKey}）`, 403);
+    next();
+  };
+}
+
 function requireRole(...roles) {
   return (req, res, next) => {
-    if (!req.user || !roles.includes(req.user.role)) return fail(res, '无权限执行该操作', 403);
-    next();
+    const u = req.user;
+    if (!u) return fail(res, '无权限执行该操作', 403);
+    const p = String(req.path || '');
+    const platformOnly = roles.length === 1 && roles[0] === R.PLATFORM;
+    const adminApi = roles.some(r => MANAGERS.includes(r)) && !p.startsWith('/api/v1/mp/');
+    // 系统管理员：最高权限，管理端读写全开（平台专属接口仍只限自身）
+    if (u.role === R.PLATFORM && adminApi) return next();
+    // 其余角色访问管理端接口：读 / 写分别按授权矩阵判定，默认全关
+    if (adminApi && !platformOnly && !p.startsWith('/api/v1/auth/')) {
+      const permKey = permOfPath(p);
+      const mode = ['GET', 'HEAD'].includes(req.method) ? 'read' : 'write';
+      if (!hasPerm(u, permKey, mode)) {
+        return fail(res, `该模块${mode === 'read' ? '读' : '写'}权限未下发（${permKey}）`, 403);
+      }
+    }
+    if (roles.includes(u.role)) return next();
+    return fail(res, '无权限执行该操作', 403);
   };
 }
 
@@ -127,6 +208,42 @@ function calcDeliveryFee(tenant, subtotal, mode) {
 }
 
 function genId(prefix) { return prefix + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); }
+
+// ============ 评审落地：支付渠道 / 床号规范 / 审计 ============
+// 本期仅微信 + 支付宝；现金/饭卡/虚拟卡/支票/预交金只保留适配器接口，不实现、不对账
+const PAYMENT_ADAPTERS = {
+  wechat:      { label: '微信支付', enabled: true,  gateway: 'wechat-jsapi' },
+  alipay:      { label: '支付宝',   enabled: true,  gateway: 'alipay-adapter' },
+  cash:        { label: '现金',     enabled: false, gateway: 'adapter-stub' },
+  meal_card:   { label: '饭卡',     enabled: false, gateway: 'adapter-stub' },
+  virtual_card:{ label: '虚拟卡',   enabled: false, gateway: 'adapter-stub' },
+  check:       { label: '支票',     enabled: false, gateway: 'adapter-stub' },
+  prepay:      { label: '预交金',   enabled: false, gateway: 'adapter-stub' }
+};
+const PAY_CHANNEL_LABEL = { wechat: '微信支付（特约商户）', alipay: '支付宝（适配器）' };
+
+// 床号规范：统一为「楼层-房号-床号」或「房号-床号」，禁止纯自由文本（评审文档 6.2）
+function normalizeBedNo(raw) {
+  const s = String(raw || '').trim().replace(/[\s床号]/g, '');
+  if (!s) return { ok: false, std: '', message: '请填写床号' };
+  let m = s.match(/^(\d{1,2})-(\d{1,4})-(\d{1,3})$/);
+  if (m) return { ok: true, std: `${m[1]}-${m[2]}-${m[3]}` };
+  m = s.match(/^(\d{1,4})-(\d{1,3})$/);
+  if (m) return { ok: true, std: `${m[1]}-${m[2]}` };
+  return { ok: false, std: '', message: '床号格式为「楼层-房号-床号」或「房号-床号」，如 9-17-13' };
+}
+
+// 操作审计：改价、指派、退款、授权全量留痕（P0-5）
+function recordAudit(req, action, targetType, targetId, detail) {
+  try {
+    db.prepare(`INSERT INTO audit_logs
+      (tenant_id,actor,actor_role,action,target_type,target_id,detail,created_at) VALUES (?,?,?,?,?,?,?,?)`)
+      .run(req.tid && req.tid !== 'ALL' ? req.tid : (req.user?.tenantId || ''),
+        req.user?.name || 'system', req.user?.role || '', action, targetType || '', targetId || '',
+        detail || '', fmt(new Date()));
+  } catch (e) { console.error('audit write failed:', e.message); }
+}
+function jsonArray(v) { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } }
 
 // 数据库 snake_case → 接口 camelCase
 function camel(row) {
@@ -289,17 +406,69 @@ app.get('/api/v1/auth/me', auth, (req, res) => {
   const u = req.user;
   let scopes = [];
   if (u.type === 'staff') scopes = db.prepare('SELECT campus_id campusId, department_id departmentId FROM staff_scopes WHERE staff_id=?').all(u.id);
+  // 系统管理员全开；其余角色按「读权限」决定菜单可见性，默认全关。
+  // 患者 / 骑手的小程序业务菜单不受管理端下发影响。
+  const guard = key => hasPerm(u, key, 'read');
   const perms = {
-    dashboard: MANAGERS.includes(u.role),
-    products: MANAGERS.includes(u.role),
-    orders: STAFF_ROLES.includes(u.role) || u.role === R.USER,
-    returns: MANAGERS.includes(u.role) || u.role === R.USER,
-    whitelist: [R.PLATFORM, R.HOSPITAL].includes(u.role),
-    config: MANAGERS.includes(u.role),
+    dashboard: guard('dashboard'),
+    products: guard('products'),
+    orders: guard('orders') || u.role === R.RIDER || u.role === R.USER,
+    returns: guard('returns') || u.role === R.USER,
+    whitelist: guard('whitelist'),
+    campusManage: guard('campusManage'),
+    grantManage: guard('grantManage'),
+    config: guard('config'),
     tenants: u.role === R.PLATFORM,
-    deliveries: STAFF_ROLES.includes(u.role)
+    deliveries: guard('deliveries') || u.role === R.RIDER
   };
   ok(res, { ...u, scopes, perms });
+});
+
+// ==================== 配置权逐级下发：平台→医院、医院→运营 ====================
+app.get('/api/v1/permissions/grants', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const u = req.user;
+  const view = u.role === R.PLATFORM ? 'platform' : u.role === R.HOSPITAL ? 'hospital' : 'ops';
+  const scope = u.role === R.HOSPITAL ? 'ALL' : (u.tenantId || '');
+  const target = u.role === R.OPS ? R.OPS : R.HOSPITAL;
+  const rows = db.prepare('SELECT perm_key,read_enabled,enabled FROM permission_grants WHERE scope_tenant_id=? AND target_role=?')
+    .all(scope, target);
+  const map = Object.fromEntries(rows.map(r => [r.perm_key, { read: !!r.read_enabled, write: !!r.enabled }]));
+  ok(res, {
+    view, scope, target,
+    modules: CONFIG_MODULES.map(m => ({
+      key: m.key, label: m.label,
+      readEnabled: !!map[m.key]?.read, writeEnabled: !!map[m.key]?.write
+    })),
+    canManage: hasConfigPerm(u, 'grantManage')
+  });
+});
+
+app.patch('/api/v1/permissions/grants', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), requireConfigPerm('grantManage'), (req, res) => {
+  const u = req.user;
+  if (u.role === R.OPS) return fail(res, '运营管理员无权配置权限下发', 403);
+  const scope = u.role === R.PLATFORM ? 'ALL' : (u.tenantId || '');
+  if (!scope || (u.role !== R.PLATFORM && scope === 'ALL')) return fail(res, '请先选择具体租户');
+  const target = u.role === R.PLATFORM ? R.HOSPITAL : R.OPS;
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  const tx = db.transaction(() => {
+    items.forEach(it => {
+      const key = String(it?.key || '');
+      if (!CONFIG_MODULES.some(m => m.key === key)) return;
+      const read = it.read ? 1 : 0, write = it.write ? 1 : 0;
+      const exists = db.prepare('SELECT id FROM permission_grants WHERE scope_tenant_id=? AND target_role=? AND perm_key=?')
+        .get(scope, target, key);
+      if (exists) {
+        db.prepare('UPDATE permission_grants SET read_enabled=?,enabled=?,granted_by=?,granted_at=? WHERE id=?')
+          .run(read, write, u.id, fmt(new Date()), exists.id);
+      } else {
+        db.prepare(`INSERT INTO permission_grants (id,scope_tenant_id,target_role,perm_key,read_enabled,enabled,granted_by,granted_at)
+          VALUES (?,?,?,?,?,?,?,?)`).run(genId('pg_'), scope, target, key, read, write, u.id, fmt(new Date()));
+      }
+    });
+  });
+  tx();
+  recordAudit(req, 'permission_grant_update', 'permission', scope + ':' + target, `更新 ${items.length} 项权限下发（读/写）`);
+  ok(res, { updated: items.length });
 });
 
 // ================= 租户 =================
@@ -318,16 +487,40 @@ app.get('/api/v1/tenant/resolve', (req, res) => {
 });
 
 function tenantConfigPayload(t) {
-  const campuses = db.prepare('SELECT id,name FROM campuses WHERE tenant_id=? ORDER BY sort').all(t.id)
-    .map(c => ({ id: c.id, name: c.name, departments: db.prepare('SELECT id,name FROM departments WHERE campus_id=? ORDER BY sort').all(c.id) }));
+  const campuses = db.prepare('SELECT id,name,min_order_amount FROM campuses WHERE tenant_id=? ORDER BY sort').all(t.id)
+    .map(c => ({
+      id: c.id, name: c.name, minOrderAmount: Number(c.min_order_amount) || 0,
+      departments: db.prepare("SELECT * FROM departments WHERE campus_id=? AND status='active' ORDER BY sort").all(c.id)
+        .map(d => ({
+          id: d.id, name: d.name, code: d.code, building: d.building, floor: d.floor,
+          aliases: jsonArray(d.aliases), isIcu: !!d.is_icu, isIsolation: !!d.is_isolation,
+          needNurseCollect: !!d.need_nurse_collect, deliveryWindow: d.delivery_window,
+          nursePhone: d.nurse_phone, bedCount: d.bed_count, deliveryNotice: d.delivery_notice,
+          deliveryGroup: d.delivery_group, version: d.version, effectiveFrom: d.effective_from
+        }))
+    }));
   return {
     id: t.id, name: t.name, code: t.code, appid: t.appid, subMchid: t.sub_mchid,
     contactPhone: t.contact_phone, serviceHours: t.service_hours,
     baseFee: Number(t.base_fee), freeThreshold: Number(t.free_threshold),
+    pointsRate: Number(t.points_rate) || 1,
+    rebateUnitPrice: Number(t.rebate_unit_price) || 0.01,
+    audienceEnabled: !!t.audience_enabled,
+    paymentAdapters: PAYMENT_ADAPTERS,
     uiPreset: t.ui_preset, bannerTitle: t.banner_title, bannerSub: t.banner_sub,
-    notice: { enabled: !!t.notice_enabled, title: t.notice_title, items: JSON.parse(t.notice_items || '[]') },
+    notice: { enabled: !!t.notice_enabled, title: t.notice_title, items: jsonArray(t.notice_items) },
     autoPrint: !!t.auto_print,
     printCopies: Number(t.print_copies) || 1,
+    subscription: (() => {
+      const s = db.prepare(`SELECT s.*, p.name plan_name FROM tenant_subscriptions s
+        JOIN plans p ON p.id=s.plan_id WHERE s.tenant_id=?`).get(t.id);
+      if (!s) return null;
+      const days = Math.ceil((new Date(s.expire_at).getTime() - Date.now()) / 86400000);
+      return { ...camel(s), daysLeft: days, expiring: days <= 30 };
+    })(),
+    // 患者端订阅消息授权只需要模板 ID 与场景，不暴露后台维护字段
+    messageTemplates: db.prepare("SELECT scene,template_id,enabled FROM message_templates WHERE tenant_id=? AND enabled=1").all(t.id)
+      .map(m => ({ scene: m.scene, templateId: m.template_id, enabled: !!m.enabled })),
     campuses
   };
 }
@@ -397,6 +590,18 @@ app.patch('/api/v1/tenant/delivery-fee', auth, tenant, requireRole(...MANAGERS),
   ok(res, { baseFee, freeThreshold });
 });
 
+// 科室业绩积分系数与返还单价：财务配置，不写死在代码中
+app.patch('/api/v1/tenant/points-config', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const rate = Number(req.body?.pointsRate);
+  const unit = Number(req.body?.rebateUnitPrice);
+  if (!Number.isFinite(rate) || rate <= 0) return fail(res, '积分系数必须大于 0');
+  if (!Number.isFinite(unit) || unit < 0) return fail(res, '返还单价必须是非负数字');
+  db.prepare('UPDATE tenants SET points_rate=?,rebate_unit_price=? WHERE id=?').run(rate, unit, req.tid);
+  recordAudit(req, 'points_config_update', 'tenant', req.tid, `积分系数 ${rate}，返还单价 ${unit}`);
+  ok(res, { pointsRate: rate, rebateUnitPrice: unit });
+});
+
 app.patch('/api/v1/tenant/notice', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
   if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
   const title = String(req.body?.title || '').trim();
@@ -429,6 +634,68 @@ app.patch('/api/v1/tenant/print-config', auth, tenant, requireRole(R.PLATFORM, R
   ok(res, { autoPrint: !!autoPrint, printCopies: copies });
 });
 
+// ==================== 院区管理：新增 / 删减（仅系统管理员、医院管理员） ====================
+app.get('/api/v1/tenant/campuses', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const list = db.prepare('SELECT * FROM campuses WHERE tenant_id=? ORDER BY sort,name').all(req.tid);
+  ok(res, list.map(c => {
+    const departmentCount = db.prepare('SELECT COUNT(*) c FROM departments WHERE campus_id=?').get(c.id).c;
+    const orderCount = db.prepare('SELECT COUNT(*) c FROM orders WHERE campus_id=?').get(c.id).c;
+    const perfCount = db.prepare('SELECT COUNT(*) c FROM dept_perf_daily WHERE campus_id=?').get(c.id).c
+      + db.prepare('SELECT COUNT(*) c FROM dept_perf_month WHERE campus_id=?').get(c.id).c;
+    return {
+      id: c.id, name: c.name, address: c.address, latitude: Number(c.latitude) || 0,
+      longitude: Number(c.longitude) || 0, minOrderAmount: Number(c.min_order_amount) || 0,
+      departmentCount, orderCount, deletable: orderCount === 0 && perfCount === 0
+    };
+  }));
+});
+
+app.post('/api/v1/tenant/campuses', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const b = req.body || {};
+  const name = String(b.name || '').trim();
+  if (!name) return fail(res, '请填写院区名称');
+  if (db.prepare('SELECT 1 FROM campuses WHERE tenant_id=? AND name=?').get(req.tid, name)) return fail(res, '该租户已存在同名院区');
+  const lat = Number(b.latitude ?? 0), lng = Number(b.longitude ?? 0), min = Number(b.minOrderAmount ?? 0);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(min) || min < 0) return fail(res, '坐标或起送金额格式不正确');
+  const id = genId('c_');
+  const sort = db.prepare('SELECT COUNT(*) c FROM campuses WHERE tenant_id=?').get(req.tid).c + 1;
+  db.prepare('INSERT INTO campuses (id,tenant_id,name,sort,latitude,longitude,address,min_order_amount) VALUES (?,?,?,?,?,?,?,?)')
+    .run(id, req.tid, name, sort, lat, lng, String(b.address || '').trim(), min);
+  recordAudit(req, 'campus_create', 'campus', id, `新增院区 ${name}`);
+  ok(res, { id, name });
+});
+
+app.delete('/api/v1/tenant/campuses/:id', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const id = req.params.id;
+  const c = db.prepare('SELECT * FROM campuses WHERE id=? AND tenant_id=?').get(id, req.tid);
+  if (!c) return fail(res, '院区不存在', 404);
+  const total = db.prepare('SELECT COUNT(*) c FROM campuses WHERE tenant_id=?').get(req.tid).c;
+  if (total <= 1) return fail(res, '至少保留一个院区，不能删除最后一个院区');
+  const orderCount = db.prepare('SELECT COUNT(*) c FROM orders WHERE campus_id=?').get(id).c;
+  if (orderCount > 0) return fail(res, `该院区存在 ${orderCount} 笔历史订单，不能删除`);
+  const perfCount = db.prepare('SELECT COUNT(*) c FROM dept_perf_daily WHERE campus_id=?').get(id).c
+    + db.prepare('SELECT COUNT(*) c FROM dept_perf_month WHERE campus_id=?').get(id).c;
+  if (perfCount > 0) return fail(res, '该院区已有科室业绩汇总，不能删除');
+  const deptCount = db.prepare('SELECT COUNT(*) c FROM departments WHERE campus_id=?').get(id).c;
+  const tx = db.transaction(() => {
+    db.prepare('DELETE FROM product_listings WHERE department_id IN (SELECT id FROM departments WHERE campus_id=?)').run(id);
+    db.prepare('DELETE FROM staff_scopes WHERE department_id IN (SELECT id FROM departments WHERE campus_id=?)').run(id);
+    db.prepare("UPDATE patients SET campus_id='', department_id='' WHERE campus_id=?").run(id);
+    db.prepare('DELETE FROM departments WHERE campus_id=?').run(id);
+    db.prepare('DELETE FROM product_listings WHERE campus_id=?').run(id);
+    db.prepare('DELETE FROM staff_scopes WHERE campus_id=?').run(id);
+    db.prepare('DELETE FROM shop_pages WHERE campus_id=?').run(id);
+    db.prepare('DELETE FROM splash_screens WHERE campus_id=?').run(id);
+    db.prepare('DELETE FROM campuses WHERE id=?').run(id);
+  });
+  tx();
+  recordAudit(req, 'campus_delete', 'campus', id, `删除院区 ${c.name}（含 ${deptCount} 个病区）`);
+  ok(res, { id, deletedDepartments: deptCount });
+});
+
 app.post('/api/v1/tenant/departments', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
   if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
   const campusId = String(req.body?.campusId || '');
@@ -441,6 +708,129 @@ app.post('/api/v1/tenant/departments', auth, tenant, requireRole(R.PLATFORM, R.H
   const sort = db.prepare('SELECT COUNT(*) c FROM departments WHERE campus_id=?').get(campusId).c + 1;
   db.prepare('INSERT INTO departments (id,tenant_id,campus_id,name,sort) VALUES (?,?,?,?,?)').run(did, req.tid, campusId, name, sort);
   ok(res, { id: did, name, campusId });
+});
+
+// 起送金额：按院区配置，未达不可下单（P1-3）
+app.patch('/api/v1/tenant/campuses/:campusId/min-order', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const c = db.prepare('SELECT * FROM campuses WHERE id=? AND tenant_id=?').get(req.params.campusId, req.tid);
+  if (!c) return fail(res, '院区不存在', 404);
+  const amount = Number(req.body?.minOrderAmount);
+  if (!Number.isFinite(amount) || amount < 0) return fail(res, '起送金额必须是非负数字');
+  db.prepare('UPDATE campuses SET min_order_amount=? WHERE id=?').run(amount, c.id);
+  recordAudit(req, 'campus_min_order_update', 'campus', c.id, `${c.name} 起送金额调整为 ${amount.toFixed(2)} 元`);
+  ok(res, { campusId: c.id, minOrderAmount: amount });
+});
+
+// 病区主数据：四级编码 / 别名 / 业务属性 / 停用不删除 / 版本递增（评审文档 6.2）
+app.patch('/api/v1/tenant/departments/:id', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const d = db.prepare('SELECT * FROM departments WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
+  if (!d) return fail(res, '病区不存在', 404);
+  const b = req.body || {};
+  const code = b.code !== undefined ? String(b.code).trim() : d.code;
+  if (code && db.prepare('SELECT 1 FROM departments WHERE tenant_id=? AND code=? AND id<>?').get(req.tid, code, d.id)) {
+    return fail(res, '病区编码已存在');
+  }
+  const flag = (v, def) => v === undefined ? def : (v ? 1 : 0);
+  const status = b.status && ['active', 'disabled'].includes(b.status) ? b.status : d.status;
+  const nextVersion = (Number(d.version) || 1) + 1;
+  db.prepare(`UPDATE departments SET code=?,building=?,floor=?,aliases=?,is_icu=?,is_isolation=?,
+    need_nurse_collect=?,delivery_window=?,nurse_phone=?,bed_count=?,delivery_notice=?,delivery_group=?,
+    status=?,version=? WHERE id=?`).run(
+    code,
+    b.building !== undefined ? String(b.building) : d.building,
+    b.floor !== undefined ? String(b.floor) : d.floor,
+    b.aliases !== undefined ? JSON.stringify(Array.isArray(b.aliases) ? b.aliases : []) : d.aliases,
+    flag(b.isIcu, d.is_icu), flag(b.isIsolation, d.is_isolation), flag(b.needNurseCollect, d.need_nurse_collect),
+    b.deliveryWindow !== undefined ? String(b.deliveryWindow) : d.delivery_window,
+    b.nursePhone !== undefined ? String(b.nursePhone) : d.nurse_phone,
+    b.bedCount !== undefined ? parseInt(b.bedCount, 10) || 0 : d.bed_count,
+    b.deliveryNotice !== undefined ? String(b.deliveryNotice) : d.delivery_notice,
+    b.deliveryGroup !== undefined ? String(b.deliveryGroup) : d.delivery_group,
+    status, nextVersion, d.id
+  );
+  recordAudit(req, 'department_master_update', 'department', d.id, `${d.name} 主数据更新至 v${nextVersion}`);
+  ok(res, { id: d.id, version: nextVersion });
+});
+
+// ============ 商品类目树：type / 资质 / 配送 / 院感 / 积分系数 ============
+function categoryPayload(c) {
+  return {
+    ...camel(c),
+    requiredCerts: jsonArray(c.required_certs), deliveryAttrs: jsonArray(c.delivery_attrs),
+    infectionControl: jsonArray(c.infection_control), audienceScope: jsonArray(c.audience_scope)
+  };
+}
+function validateCategoryBody(b, tid, excludeId = '') {
+  const name = String(b.name || '').trim();
+  const code = String(b.code || '').trim().toUpperCase();
+  const type = String(b.type || 'goods');
+  if (!name || !code) return { error: '请填写类目名称与编码' };
+  if (!['goods', 'service', 'virtual', 'navigation'].includes(type)) return { error: '类目 type 只能是 goods / service / virtual / navigation' };
+  const level = parseInt(b.level, 10);
+  if (!Number.isInteger(level) || level < 1 || level > 3) return { error: '类目层级不得超过 3 级' };
+  if (db.prepare('SELECT 1 FROM categories WHERE tenant_id=? AND code=? AND id<>?').get(tid, code, excludeId)) {
+    return { error: '类目编码已存在' };
+  }
+  const parentId = String(b.parentId || '');
+  if (parentId) {
+    const parent = db.prepare('SELECT * FROM categories WHERE id=? AND tenant_id=?').get(parentId, tid);
+    if (!parent) return { error: '父类目不存在' };
+    if (parent.level >= level) return { error: '子类目层级必须大于父类目' };
+  }
+  return { name, code, type, level, parentId };
+}
+app.get('/api/v1/categories', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const { sql, args } = tenantClause(req.tid);
+  const rows = db.prepare(`SELECT * FROM categories WHERE 1=1 ${sql} ORDER BY level,sort`).all(...args);
+  ok(res, rows.map(categoryPayload));
+});
+app.post('/api/v1/categories', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const b = req.body || {};
+  const v = validateCategoryBody(b, req.tid);
+  if (v.error) return fail(res, v.error);
+  const id = genId('cat_');
+  db.prepare(`INSERT INTO categories
+    (id,tenant_id,parent_id,level,name,code,type,qualification_type,required_certs,delivery_attrs,
+     refund_policy,infection_control,points_rate,audience_scope,sort,status)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active')`).run(
+    id, req.tid, v.parentId, v.level, v.name, v.code, v.type,
+    String(b.qualificationType || ''), JSON.stringify(Array.isArray(b.requiredCerts) ? b.requiredCerts : []),
+    JSON.stringify(Array.isArray(b.deliveryAttrs) ? b.deliveryAttrs : []),
+    String(b.refundPolicy || '未拆封可退'),
+    JSON.stringify(Array.isArray(b.infectionControl) ? b.infectionControl : []),
+    Number(b.pointsRate === undefined ? 1 : b.pointsRate) || 1,
+    JSON.stringify(Array.isArray(b.audienceScope) ? b.audienceScope : ['patient', 'family']),
+    parseInt(b.sort, 10) || 1
+  );
+  recordAudit(req, 'category_create', 'category', id, `${v.name}（${v.type}）`);
+  ok(res, { id });
+});
+app.patch('/api/v1/categories/:id', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const c = db.prepare('SELECT * FROM categories WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
+  if (!c) return fail(res, '类目不存在', 404);
+  const b = req.body || {};
+  const v = validateCategoryBody({ ...camel(c), ...b }, req.tid, c.id);
+  if (v.error) return fail(res, v.error);
+  db.prepare(`UPDATE categories SET parent_id=?,level=?,name=?,code=?,type=?,qualification_type=?,
+    required_certs=?,delivery_attrs=?,refund_policy=?,infection_control=?,points_rate=?,audience_scope=?,
+    sort=?,status=? WHERE id=?`).run(
+    v.parentId, v.level, v.name, v.code, v.type,
+    b.qualificationType !== undefined ? String(b.qualificationType) : c.qualification_type,
+    b.requiredCerts !== undefined ? JSON.stringify(b.requiredCerts) : c.required_certs,
+    b.deliveryAttrs !== undefined ? JSON.stringify(b.deliveryAttrs) : c.delivery_attrs,
+    b.refundPolicy !== undefined ? String(b.refundPolicy) : c.refund_policy,
+    b.infectionControl !== undefined ? JSON.stringify(b.infectionControl) : c.infection_control,
+    b.pointsRate !== undefined ? Number(b.pointsRate) || 1 : c.points_rate,
+    b.audienceScope !== undefined ? JSON.stringify(b.audienceScope) : c.audience_scope,
+    b.sort !== undefined ? parseInt(b.sort, 10) || 1 : c.sort,
+    b.status !== undefined ? String(b.status) : c.status, c.id
+  );
+  recordAudit(req, 'category_update', 'category', c.id, `${v.name} 类目属性更新`);
+  ok(res, { id: c.id });
 });
 
 // ================= 商品与库存 =================
@@ -491,17 +881,37 @@ app.post('/api/v1/products', auth, tenant, requireRole(...MANAGERS), (req, res) 
   const price = Number(b.price), stock = parseInt(b.stock, 10);
   if (!Number.isFinite(price) || price < 0) return fail(res, '单价必须是非负数字');
   if (!Number.isInteger(stock) || stock < 0) return fail(res, '初始库存必须是非负整数');
+  // 分类绑定合规资质：必填证照未填不允许上架（评审文档 7.2 ②）
+  const categoryId = String(b.categoryId || '');
+  const cat = categoryId ? db.prepare('SELECT * FROM categories WHERE id=? AND tenant_id=?').get(categoryId, req.tid) : null;
+  if (categoryId && !cat) return fail(res, '商品类目不存在', 404);
+  if (cat && cat.type === 'navigation') return fail(res, '科室导航不是商品类目，不能上架商品');
+  const requiredCerts = cat ? jsonArray(cat.required_certs) : [];
+  const qualificationNo = String(b.qualificationNo || '').trim();
+  if (requiredCerts.length && !qualificationNo) return fail(res, `该类目需填写资质证照编号：${requiredCerts.join('、')}`);
+  const goodsType = cat ? cat.type : 'goods';
+  // 服务类商品无库存，按名额/次数控制
+  const finalStock = goodsType === 'service' ? 0 : stock;
   const listings = Array.isArray(b.listings) ? b.listings : [];
   const sc = scopeOf(req);
   if (sc && listings.some(l => !sc.departmentIds.includes(l.departmentId))) return fail(res, '只能上架自己管辖的病区', 403);
   for (const l of listings) {
     const d = db.prepare('SELECT * FROM departments WHERE id=? AND tenant_id=?').get(l.departmentId, req.tid);
     if (!d || d.campus_id !== l.campusId) return fail(res, '上架病区无效');
+    // 院感限制：类目标记禁入 ICU / 隔离 / 新生儿病区时，上架直接拦截（评审文档 9.3）
+    const forbidden = cat ? jsonArray(cat.infection_control) : [];
+    const restricted = d.is_icu || d.is_isolation || /新生儿/.test(d.name);
+    if (restricted && forbidden.some(k => ['icu', 'isolation', 'neonatal'].includes(k))) {
+      return fail(res, `【${cat.name}】受院感限制，不可上架至【${d.name}】`);
+    }
   }
   const id = genId('p_');
   const tx = db.transaction(() => {
-    db.prepare(`INSERT INTO products (id,tenant_id,sku,name,category,spec,price,initial_stock,stock,sold_count,status)
-      VALUES (?,?,?,?,?,?,?,?,?,0,'on_sale')`).run(id, req.tid, sku, name, String(b.category || ''), String(b.spec || ''), price, stock, stock);
+    db.prepare(`INSERT INTO products
+      (id,tenant_id,sku,name,category,spec,price,initial_stock,stock,sold_count,status,category_id,goods_type,qualification_no)
+      VALUES (?,?,?,?,?,?,?,?,?,0,'on_sale',?,?,?)`)
+      .run(id, req.tid, sku, name, cat ? cat.name : String(b.category || ''), String(b.spec || ''), price,
+        finalStock, finalStock, cat ? cat.id : '', goodsType, qualificationNo);
     const ins = db.prepare('INSERT OR IGNORE INTO product_listings (tenant_id,product_id,campus_id,department_id) VALUES (?,?,?,?)');
     listings.forEach(l => ins.run(req.tid, id, l.campusId, l.departmentId));
   });
@@ -522,9 +932,19 @@ app.patch('/api/v1/products/:id', auth, tenant, requireRole(...MANAGERS), (req, 
   if (!Number.isFinite(price) || price < 0) return fail(res, '单价必须是非负数字');
   if (!Number.isInteger(stock) || stock < 0) return fail(res, '库存必须是非负整数');
   const status = b.status && ['on_sale', 'off_shelf'].includes(b.status) ? b.status : p.status;
-  db.prepare('UPDATE products SET name=?,category=?,spec=?,price=?,stock=?,status=? WHERE id=?')
-    .run(b.name ? String(b.name).trim() : p.name, b.category !== undefined ? String(b.category) : p.category,
-      b.spec !== undefined ? String(b.spec) : p.spec, price, stock, status, p.id);
+  const categoryId = b.categoryId !== undefined ? String(b.categoryId) : p.category_id;
+  const qualificationNo = b.qualificationNo !== undefined ? String(b.qualificationNo) : p.qualification_no;
+  const cat = categoryId ? db.prepare('SELECT * FROM categories WHERE id=? AND tenant_id=?').get(categoryId, p.tenant_id) : null;
+  if (categoryId && !cat) return fail(res, '商品类目不存在', 404);
+  const requiredCerts = cat ? jsonArray(cat.required_certs) : [];
+  if (requiredCerts.length && !qualificationNo) return fail(res, `该类目需填写资质证照编号：${requiredCerts.join('、')}`);
+  db.prepare('UPDATE products SET name=?,category=?,spec=?,price=?,stock=?,status=?,category_id=?,qualification_no=? WHERE id=?')
+    .run(b.name ? String(b.name).trim() : p.name,
+      b.category !== undefined ? String(b.category) : (cat ? cat.name : p.category),
+      b.spec !== undefined ? String(b.spec) : p.spec, price, stock, status, categoryId, qualificationNo, p.id);
+  if (b.price !== undefined && Number(b.price) !== Number(p.price)) {
+    recordAudit(req, 'product_price_update', 'product', p.id, `单价 ${Number(p.price).toFixed(2)} → ${price.toFixed(2)}`);
+  }
   ok(res, { id: p.id });
 });
 
@@ -554,9 +974,15 @@ app.put('/api/v1/products/:id/listings', auth, tenant, requireRole(...MANAGERS),
   const p = db.prepare('SELECT * FROM products WHERE id=?').get(req.params.id);
   if (!p || (req.tid !== 'ALL' && p.tenant_id !== req.tid)) return fail(res, '商品不存在', 404);
   const pairs = Array.isArray(req.body?.listings) ? req.body.listings : [];
+  const cat = p.category_id ? db.prepare('SELECT * FROM categories WHERE id=?').get(p.category_id) : null;
+  const forbidden = cat ? jsonArray(cat.infection_control) : [];
   for (const l of pairs) {
     const d = db.prepare('SELECT * FROM departments WHERE id=? AND tenant_id=?').get(l.departmentId, p.tenant_id);
     if (!d || d.campus_id !== l.campusId) return fail(res, '上架病区无效');
+    const restricted = d.is_icu || d.is_isolation || /新生儿/.test(d.name);
+    if (restricted && forbidden.some(k => ['icu', 'isolation', 'neonatal'].includes(k))) {
+      return fail(res, `【${cat.name}】受院感限制，不可上架至【${d.name}】`);
+    }
   }
   const sc = scopeOf(req);
   if (sc && pairs.some(l => !sc.departmentIds.includes(l.departmentId))) return fail(res, '只能上架自己管辖的病区', 403);
@@ -654,13 +1080,18 @@ app.post('/api/v1/orders', auth, tenant, (req, res) => {
   }
   const patientName = String(b.patientName || '').trim();
   const phone = String(b.contactPhone || '').trim();
-  const bedNo = String(b.bedNo || '').trim();
-  if (!patientName || !phone || !bedNo) return fail(res, '请填写姓名、联系电话与床号');
+  const bedRaw = String(b.bedNo || '').trim();
+  if (!patientName || !phone || !bedRaw) return fail(res, '请填写姓名、联系电话与床号');
   if (!/^1\d{10}$/.test(phone)) return fail(res, '联系电话格式不正确');
+  const bed = normalizeBedNo(bedRaw);
+  if (!bed.ok) return fail(res, bed.message);
   const mode = b.deliveryMode === 'pickup' ? 'pickup' : 'delivery';
   const dept = db.prepare('SELECT * FROM departments WHERE id=? AND tenant_id=?').get(b.departmentId, tid);
   if (!dept) return fail(res, '配送病区无效');
+  if (dept.status === 'disabled') return fail(res, '该病区已停用，请选择其他病区');
   const campusId = dept.campus_id;
+  const campus = db.prepare('SELECT * FROM campuses WHERE id=?').get(campusId);
+  const minOrderAmount = Number(campus?.min_order_amount) || 0;
 
   const ids = [...new Set(items.map(i => i.productId))];
   const ph = ids.map(() => '?').join(',');
@@ -676,30 +1107,71 @@ app.post('/api/v1/orders', auth, tenant, (req, res) => {
     }
     merged.set(p.id, (merged.get(p.id) || 0) + it.qty);
   }
+  const allService = [...merged.keys()].every(pid => prods.find(x => x.id === pid)?.goods_type === 'service');
   for (const [pid, qty] of merged) {
     const p = prods.find(x => x.id === pid);
-    if (p.stock < qty) return fail(res, `【${p.name}】库存不足，仅剩 ${p.stock} 件`);
+    // 服务包无库存，按名额 / 服务次数控制
+    if (p.goods_type !== 'service' && p.stock < qty) return fail(res, `【${p.name}】库存不足，仅剩 ${p.stock} 件`);
   }
   let goodsAmount = 0;
   const rows = [];
   for (const [pid, qty] of merged) {
     const p = prods.find(x => x.id === pid);
     goodsAmount += Number(p.price) * qty;
-    rows.push({ pid, name: p.name, qty, price: Number(p.price) });
+    rows.push({ pid, name: p.name, qty, price: Number(p.price), goodsType: p.goods_type, merchantId: p.merchant_id });
   }
   goodsAmount = Math.round(goodsAmount * 100) / 100;
-  const deliveryFee = calcDeliveryFee(t, goodsAmount, mode);
-  const totalAmount = Math.round((goodsAmount + deliveryFee) * 100) / 100;
+  // 起送金额：按院区配置，未达不可下单（会员只保留这一项）
+  if (mode === 'delivery' && !allService && goodsAmount < minOrderAmount) {
+    return fail(res, `未达起送金额 ${minOrderAmount.toFixed(2)} 元，还差 ${(minOrderAmount - goodsAmount).toFixed(2)} 元`);
+  }
+  // 优惠券：简版满减 / 折扣，不做拼团秒杀抽奖
+  const couponId = String(b.couponId || '');
+  let discount = 0, userCouponId = '', templateCouponId = '';
+  if (couponId) {
+    const uc = db.prepare("SELECT * FROM user_coupons WHERE id=? AND status='unused'").get(couponId);
+    if (!uc || uc.tenant_id !== tid) return fail(res, '优惠券不可用');
+    const c = db.prepare("SELECT * FROM coupons WHERE id=? AND tenant_id=? AND status='active'").get(uc.coupon_id, tid);
+    if (!c) return fail(res, '优惠券不可用');
+    discount = couponDiscount(c, goodsAmount);
+    if (!discount) return fail(res, '未达到优惠券使用门槛');
+    userCouponId = uc.id;
+    templateCouponId = uc.coupon_id;
+  }
+  const payableGoods = Math.round((goodsAmount - discount) * 100) / 100;
+  const deliveryFee = allService ? 0 : calcDeliveryFee(t, payableGoods, mode);
+  const totalAmount = Math.round((payableGoods + deliveryFee) * 100) / 100;
+  const orderType = allService ? 'service' : 'goods';
+  const serviceStatus = allService ? 'pending_activate' : '';
+  const merchantId = rows[0]?.merchantId || '';
   const id = orderSeq(tid);
 
   const tx = db.transaction(() => {
-    db.prepare(`INSERT INTO orders (id,tenant_id,campus_id,department_id,bed_no,patient_name,contact_phone,delivery_mode,status,rider_id,pay_channel,transaction_id,received_account_hint,openid,pay_status,prepay_id,pay_time,goods_amount,delivery_fee,total_amount,created_at)
-      VALUES (?,?,?,?,?,?,?,?,'pending_payment','','','','',?, 'unpaid','','',?,?,?,?)`)
-      .run(id, tid, campusId, dept.id, bedNo, patientName, phone, mode, req.user.openid || '',
-        goodsAmount, deliveryFee, totalAmount, fmt(new Date()));
+    db.prepare(`INSERT INTO orders
+      (id,tenant_id,campus_id,department_id,bed_no,patient_name,contact_phone,delivery_mode,status,rider_id,
+       pay_channel,transaction_id,received_account_hint,openid,pay_status,prepay_id,pay_time,
+       goods_amount,delivery_fee,total_amount,dept_snapshot,bed_no_std,audience_type,
+       merchant_id,coupon_id,coupon_discount,order_type,service_status,created_at)
+      VALUES (?,?,?,?,?,?,?,?,'pending_payment','','','','',?, 'unpaid','','',?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, tid, campusId, dept.id, bed.std, patientName, phone, mode, req.user.openid || '',
+        payableGoods, deliveryFee, totalAmount, dept.name, bed.std, 'patient',
+        merchantId, couponId, discount, orderType, serviceStatus, fmt(new Date()));
+    if (userCouponId) {
+      db.prepare("UPDATE user_coupons SET status='used',used_at=?,order_id=? WHERE id=?")
+        .run(fmt(new Date()), id, userCouponId);
+      db.prepare('UPDATE coupons SET used=used+1 WHERE id=?').run(templateCouponId);
+    }
     const ins = db.prepare('INSERT INTO order_items (order_id,product_id,name,qty,price) VALUES (?,?,?,?,?)');
     const dec = db.prepare('UPDATE products SET stock=stock-?, sold_count=sold_count+? WHERE id=?');
-    rows.forEach(r => { ins.run(id, r.pid, r.name, r.qty, r.price); dec.run(r.qty, r.qty, r.pid); });
+    rows.forEach(r => {
+      ins.run(id, r.pid, r.name, r.qty, r.price);
+      if (r.goodsType === 'service') {
+        // 服务类商品无库存，按名额/次数控制（评审文档 12）
+        db.prepare('UPDATE products SET sold_count=sold_count+? WHERE id=?').run(r.qty, r.pid);
+      } else {
+        dec.run(r.qty, r.qty, r.pid);
+      }
+    });
 
     // 首次下单的个人信息自动沉淀到患者档案，后续订单自动带出
     if (req.user.openid) {
@@ -714,11 +1186,11 @@ app.post('/api/v1/orders', auth, tenant, (req, res) => {
           department_id=excluded.department_id,
           campus_id=excluded.campus_id,
           last_login_at=excluded.last_login_at`)
-        .run(req.user.openid, tid, req.user.name || '', patientName, phone, bedNo, dept.id, campusId, fmt(new Date()));
+        .run(req.user.openid, tid, req.user.name || '', patientName, phone, bed.std, dept.id, campusId, fmt(new Date()));
     }
   });
   tx();
-  ok(res, { id, goodsAmount, deliveryFee, totalAmount });
+  ok(res, { id, goodsAmount: payableGoods, discount, deliveryFee, totalAmount, orderType, serviceStatus });
 });
 
 // ================= 支付 =================
@@ -738,15 +1210,26 @@ app.post('/api/v1/orders/:id/pay', auth, tenant, async (req, res) => {
   if (o.pay_status === 'paid') return fail(res, '该订单已支付');
   if (o.status !== 'pending_payment') return fail(res, '当前订单状态不可支付');
 
+  // 支付渠道收敛：仅微信 + 支付宝可用，其余仅保留适配器接口
+  const channel = String(req.body?.payChannel || 'wechat');
+  const adapter = PAYMENT_ADAPTERS[channel];
+  if (!adapter || !adapter.enabled) {
+    return fail(res, `支付渠道【${channel}】本期未开放；仅支持微信支付与支付宝`);
+  }
+  db.prepare('UPDATE orders SET pay_channel=? WHERE id=?').run(PAY_CHANNEL_LABEL[channel], o.id);
+
   const t = getTenantOrFail(o.tenant_id);
   const totalFen = Math.round(Number(o.total_amount) * 100);
   if (totalFen <= 0) return fail(res, '订单金额无效');
 
   if (!WXPAY_ENABLED) {
     return ok(res, {
-      mode: 'demo', orderId: o.id, amountFen: totalFen,
-      message: '未配置微信支付商户凭据，当前为演示模式'
+      mode: 'demo', channel, orderId: o.id, amountFen: totalFen,
+      message: `${adapter.label}未配置商户凭据，当前为演示模式`
     });
+  }
+  if (channel !== 'wechat') {
+    return fail(res, '支付宝适配器已预留，尚未配置商户凭据', 501);
   }
 
   const openid = o.openid || req.user.openid || '';
@@ -800,9 +1283,12 @@ app.post('/api/v1/orders/:id/pay-confirm', auth, tenant, (req, res) => {
   if (!canPayOrder(req, o)) return fail(res, '无权限支付该订单', 403);
   if (o.pay_status === 'paid') return fail(res, '该订单已支付');
   if (o.status !== 'pending_payment') return fail(res, '当前订单状态不可支付');
-  db.prepare("UPDATE orders SET pay_status='paid', pay_time=?, status='pending_print', transaction_id=?, pay_channel=? WHERE id=?")
-    .run(fmt(new Date()), 'DEMO' + Date.now(), '微信支付（演示模式）', o.id);
-  ok(res, { id: o.id, payStatus: 'paid', status: 'pending_print' });
+  const channelLabel = String(o.pay_channel || '').includes('支付宝') ? '支付宝（演示模式）' : '微信支付（演示模式）';
+  const paidStatus = o.order_type === 'service' ? 'pending_activate' : 'pending_print';
+  db.prepare("UPDATE orders SET pay_status='paid', pay_time=?, status=?, transaction_id=?, pay_channel=? WHERE id=?")
+    .run(fmt(new Date()), 'DEMO' + Date.now(), paidStatus, channelLabel, o.id);
+  pushMessage('order_created', o);
+  ok(res, { id: o.id, payStatus: 'paid', status: paidStatus });
 });
 
 // 取消未支付订单并回补库存
@@ -843,8 +1329,10 @@ app.post('/api/v1/payments/notify', (req, res) => {
   if (payload && payload.trade_state === 'SUCCESS') {
     const o = db.prepare('SELECT * FROM orders WHERE id=?').get(payload.out_trade_no);
     if (o && o.pay_status !== 'paid') {
-      db.prepare("UPDATE orders SET pay_status='paid', pay_time=?, status='pending_print', transaction_id=?, pay_channel=? WHERE id=?")
-        .run(fmt(new Date()), payload.transaction_id || '', '微信支付', o.id);
+      const paidStatus = o.order_type === 'service' ? 'pending_activate' : 'pending_print';
+      db.prepare("UPDATE orders SET pay_status='paid', pay_time=?, status=?, transaction_id=?, pay_channel=? WHERE id=?")
+        .run(fmt(new Date()), paidStatus, payload.transaction_id || '', '微信支付', o.id);
+      pushMessage('order_created', o);
     }
   }
   res.json({ code: 'SUCCESS', message: '成功' });
@@ -863,6 +1351,12 @@ app.post('/api/v1/orders/:id/advance', auth, tenant, requireRole(...STAFF_ROLES)
   if (req.user.role === R.RIDER && o.rider_id !== req.user.id) return fail(res, '不是你的配送任务', 403);
   if (next === 'delivering' && !o.rider_id) return fail(res, '尚未指派配送员');
   db.prepare('UPDATE orders SET status=? WHERE id=?').run(next, o.id);
+  if (next === 'delivered') {
+    db.prepare('UPDATE orders SET delivered_at=? WHERE id=?').run(fmt(new Date()), o.id);
+    db.prepare(`INSERT INTO delivery_tracks (tenant_id,order_id,rider_id,location_name,note) VALUES (?,?,?,?,?)`)
+      .run(o.tenant_id, o.id, o.rider_id || '', '已送达病区', '送达确认');
+    pushMessage('order_delivered', o);
+  }
   ok(res, { id: o.id, status: next });
 });
 
@@ -887,6 +1381,7 @@ app.post('/api/v1/orders/:id/assign', auth, tenant, requireRole(...MANAGERS), (r
   const sc = scopeOf(req);
   if (sc && !sc.departmentIds.includes(o.department_id)) return fail(res, '无权限操作该订单', 403);
   db.prepare("UPDATE orders SET rider_id=?, status='assigned' WHERE id=?").run(rider.id, o.id);
+  recordAudit(req, 'order_assign', 'order', o.id, `指派配送员 ${rider.name}（${rider.id}）`);
   ok(res, { id: o.id, riderId: rider.id, riderName: rider.name, status: 'assigned' });
 });
 
@@ -974,15 +1469,23 @@ app.post('/api/v1/returns/:id/approve', auth, tenant, requireRole(...MANAGERS), 
   if (r.status !== 'pending') return fail(res, '该退货单已处理');
   const sc = scopeOf(req);
   if (sc && !sc.departmentIds.includes(r.department_id)) return fail(res, '无权限操作该退货单', 403);
+  // 资金操作：必填审核原因 + 全量留痕（P0-6 / P0-5）
+  const approveReason = String(req.body?.approveReason || '').trim();
+  if (!approveReason) return fail(res, '请填写退款审核原因（必填）');
   const outRefundNo = 'RF' + Date.now();
   const tx = db.transaction(() => {
-    db.prepare("UPDATE returns SET status='refund_processing', out_refund_no=?, fail_reason='' WHERE id=?").run(outRefundNo, r.id);
+    db.prepare("UPDATE returns SET status='refund_processing', out_refund_no=?, fail_reason='', approve_reason=?, approve_by=?, approved_at=? WHERE id=?")
+      .run(outRefundNo, approveReason, req.user.name || '', fmt(new Date()), r.id);
     // 原路退款同时回补库存
     if (r.product_id) {
       db.prepare('UPDATE products SET stock=stock+?, sold_count=MAX(0,sold_count-?) WHERE id=?').run(r.qty, r.qty, r.product_id);
     }
   });
   tx();
+  recordAudit(req, 'refund_approve', 'return', r.id,
+    `同意退款 ${Number(r.refund_amount).toFixed(2)} 元；原因：${approveReason}；退款单号 ${outRefundNo}`);
+  const refundOrder = db.prepare('SELECT * FROM orders WHERE id=?').get(r.order_id);
+  if (refundOrder) pushMessage('refund_success', refundOrder, { amount: Number(r.refund_amount).toFixed(2) });
   ok(res, { id: r.id, status: 'refund_processing', outRefundNo });
 });
 
@@ -992,7 +1495,9 @@ app.post('/api/v1/returns/:id/reject', auth, tenant, requireRole(...MANAGERS), (
   if (r.status !== 'pending') return fail(res, '该退货单已处理');
   const sc = scopeOf(req);
   if (sc && !sc.departmentIds.includes(r.department_id)) return fail(res, '无权限操作该退货单', 403);
-  db.prepare("UPDATE returns SET status='rejected' WHERE id=?").run(r.id);
+  const rejectReason = String(req.body?.rejectReason || '').trim();
+  db.prepare("UPDATE returns SET status='rejected', approve_reason=? WHERE id=?").run(rejectReason, r.id);
+  recordAudit(req, 'refund_reject', 'return', r.id, `驳回退货申请 ${r.id}${rejectReason ? '；原因：' + rejectReason : ''}`);
   ok(res, { id: r.id, status: 'rejected' });
 });
 
@@ -1167,6 +1672,121 @@ app.get('/api/v1/dashboard/inventory-ledger', auth, tenant, requireRole(...MANAG
   ok(res, { products, logs });
 });
 
+// ============ 科室销售业绩报表（替代消费者积分，评审文档 6.3） ============
+// 口径：归属按收货病区；金额按商品实付（不含配送费）；跨月退款冲减退款发生月；积分按月封账
+app.get('/api/v1/dept-performance', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const month = String(req.query.month || '').trim() || new Date().toISOString().slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(month)) return fail(res, '月份格式应为 YYYY-MM');
+  const campusId = String(req.query.campusId || '');
+  const tc = tenantClause(req.tid);
+  const extra = campusId ? ' AND campus_id=?' : '';
+  const args = [...tc.args, month, ...(campusId ? [campusId] : [])];
+  const sc = scopeOf(req);
+  const scopeSql = sc ? (sc.departmentIds.length ? ` AND department_id IN (${sc.departmentIds.map(() => '?').join(',')})` : ' AND 1=0') : '';
+  const scopeArgs = sc ? [...sc.departmentIds] : [];
+
+  const gmvRows = db.prepare(`SELECT department_id deptId, dept_snapshot deptName, campus_id campusId,
+      COUNT(*) orderCnt, COALESCE(SUM(goods_amount),0) gmv
+    FROM orders WHERE 1=1 ${tc.sql}${extra}${scopeSql}
+      AND strftime('%Y-%m',created_at)=? AND pay_status='paid' AND status<>'cancelled'
+    GROUP BY department_id`).all(...tc.args, ...(campusId ? [campusId] : []), ...scopeArgs, month);
+  const refundScopeSql = sc ? (sc.departmentIds.length
+    ? ` AND r.department_id IN (${sc.departmentIds.map(() => '?').join(',')})` : ' AND 1=0') : '';
+  const refundRows = db.prepare(`SELECT r.department_id deptId,
+      COALESCE(SUM(r.refund_amount - CASE WHEN r.include_delivery_fee=1 THEN COALESCE(o.delivery_fee,0) ELSE 0 END),0) refundAmt
+    FROM returns r JOIN orders o ON o.id=r.order_id
+    WHERE 1=1 ${tc.sql.replace(/tenant_id/g, 'r.tenant_id')}
+      AND strftime('%Y-%m',r.created_at)=? ${campusId ? ' AND r.campus_id=?' : ''}${refundScopeSql}
+      AND r.status IN ('refund_processing','refund_succeeded')
+    GROUP BY r.department_id`)
+    .all(...tc.args, month, ...(campusId ? [campusId] : []), ...(sc ? sc.departmentIds : []));
+  const refundMap = new Map(refundRows.map(r => [r.deptId, Number(r.refundAmt) || 0]));
+
+  // 上月 GMV 用于环比
+  const prev = month.replace(/(\d{4})-(\d{2})/, (_, y, m) => m === '01' ? `${Number(y)-1}-12` : `${y}-${String(Number(m)-1).padStart(2,'0')}`);
+  const prevRows = db.prepare(`SELECT department_id deptId, COALESCE(SUM(goods_amount),0) gmv
+    FROM orders WHERE 1=1 ${tc.sql}${extra}${scopeSql} AND strftime('%Y-%m',created_at)=?
+      AND pay_status='paid' AND status<>'cancelled' GROUP BY department_id`)
+    .all(...tc.args, ...(campusId ? [campusId] : []), ...scopeArgs, prev);
+  const prevMap = new Map(prevRows.map(r => [r.deptId, Number(r.gmv) || 0]));
+
+  const list = gmvRows.map(r => {
+    const t = db.prepare('SELECT points_rate,rebate_unit_price FROM tenants WHERE id=?').get(r.campusId ? (db.prepare('SELECT tenant_id FROM campuses WHERE id=?').get(r.campusId) || {}).tenant_id : '');
+    const rate = Number(t?.points_rate) || 1;
+    const rebateUnit = Number(t?.rebate_unit_price) || 0.01;
+    const gmv = Math.round((Number(r.gmv) || 0) * 100) / 100;
+    const refund = Math.round((refundMap.get(r.deptId) || 0) * 100) / 100;
+    const net = Math.round((gmv - refund) * 100) / 100;
+    const points = Math.round(net * rate * 100) / 100;
+    const prevGmv = prevMap.get(r.deptId) || 0;
+    const sealed = db.prepare('SELECT sealed FROM dept_perf_month WHERE tenant_id=? AND dept_id=? AND stat_month=?')
+      .get(req.tid === 'ALL' ? '' : req.tid, r.deptId, month);
+    return {
+      deptId: r.deptId, deptName: r.deptName || r.deptId, campusId: r.campusId,
+      orderCnt: r.orderCnt, gmv, refundAmt: refund, netGmv: net, points,
+      mom: prevGmv > 0 ? Math.round(((gmv - prevGmv) / prevGmv) * 10000) / 100 : null,
+      rebateAmount: Math.round(points * rebateUnit * 100) / 100,
+      sealed: !!(sealed && sealed.sealed)
+    };
+  }).sort((a, b) => b.points - a.points);
+  ok(res, { month, list, pointsRate: 1, note: '归属按收货病区；金额为商品实付不含配送费；退款冲减发生月；返还对象为科室活动经费，不是个人' });
+});
+
+// 操作审计日志（P0-5）
+app.get('/api/v1/audit-logs', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const tc = tenantClause(req.tid);
+  const limit = Math.min(parseInt(req.query.limit, 10) || 200, 1000);
+  const rows = db.prepare(`SELECT * FROM audit_logs WHERE 1=1 ${tc.sql} ORDER BY created_at DESC, id DESC LIMIT ${limit}`).all(...tc.args);
+  ok(res, rows.map(camel));
+});
+
+// ============ 职工专区：本期只预留接口与字段，前台不开放（评审文档 10.5） ============
+app.get('/api/v1/audience/list', auth, (req, res) => {
+  ok(res, { enabled: false, items: [
+    { code: 'patient', name: '患者' }, { code: 'family', name: '家属' },
+    { code: 'staff', name: '职工', enabled: false }, { code: 'medical', name: '医护', enabled: false }
+  ], message: '职工专区已预留，本期不开放' });
+});
+app.post('/api/v1/audience/bind', auth, (req, res) => fail(res, '职工身份绑定接口已预留，本期未开放', 501));
+app.get('/api/v1/audience/verify', auth, (req, res) => ok(res, { enabled: false, isStaff: false, message: '职工身份校验接口已预留，本期未开放' }));
+
+// ============ 病区自动推荐：优先级命中即返回（评审文档 11.1） ============
+function recommendForDept(t, dept) {
+  const restricted = !!(dept.is_icu || dept.is_isolation || /新生儿/.test(dept.name));
+  const rows = db.prepare(`SELECT p.id,p.name,p.spec,p.price,p.stock,p.category,p.sold_count,c.infection_control
+    FROM products p JOIN product_listings l ON l.product_id=p.id
+    LEFT JOIN categories c ON c.id=p.category_id
+    WHERE p.tenant_id=? AND p.status='on_sale' AND l.campus_id=? AND l.department_id=?`)
+    .all(t.id, dept.campus_id, dept.id);
+  const allowed = rows.filter(p => !restricted || !jsonArray(p.infection_control).some(k => ['icu', 'isolation', 'neonatal'].includes(k)));
+  const slim = p => ({ id: p.id, name: p.name, spec: p.spec, price: Number(p.price), stock: p.stock, category: p.category });
+  // 1) 病区专属配置：运营手工指定（本期通过 delivery_notice 之外的映射规则预留，返回空交由下一级）
+  // 2) 科室映射：病区名称关键词 → 关联品类
+  const rules = [
+    { kw: '骨科', cat: '术后康复' }, { kw: '康复', cat: '术后康复' },
+    { kw: '产科', cat: '妇幼专护' }, { kw: '儿科', cat: '住院日用' },
+    { kw: '肿瘤', cat: '临床营养' }, { kw: '心血管', cat: '临床护理' }
+  ];
+  const hit = rules.find(r => dept.name.includes(r.kw));
+  if (hit) {
+    const matched = allowed.filter(p => p.category === hit.cat).sort((a, b) => b.sold_count - a.sold_count);
+    if (matched.length) return { source: 'dept_mapping', rule: hit.cat, products: matched.slice(0, 8).map(slim) };
+  }
+  // 3) 病区可售范围内按销量补充（院感限制已过滤）
+  if (allowed.length) {
+    return { source: 'campus_hot', products: allowed.sort((a, b) => b.sold_count - a.sold_count).slice(0, 8).map(slim) };
+  }
+  // 4) 兜底：入院必备通用清单
+  return { source: 'fallback', products: [] };
+}
+app.get('/api/v1/mp/recommendations', (req, res) => {
+  const t = db.prepare('SELECT * FROM tenants WHERE appid=? AND status=1').get(req.query.appid);
+  if (!t) return fail(res, '未知租户', 404);
+  const dept = db.prepare('SELECT * FROM departments WHERE id=? AND tenant_id=?').get(req.query.departmentId, t.id);
+  if (!dept) return fail(res, '病区无效', 404);
+  ok(res, { departmentId: dept.id, departmentName: dept.name, ...recommendForDept(t, dept) });
+});
+
 // ================= 小程序端 =================
 app.get('/api/v1/mp/products', (req, res) => {
   const t = db.prepare('SELECT * FROM tenants WHERE appid=? AND status=1').get(req.query.appid);
@@ -1175,12 +1795,22 @@ app.get('/api/v1/mp/products', (req, res) => {
   if (!deptId) return fail(res, '请选择病区');
   const d = db.prepare('SELECT * FROM departments WHERE id=? AND tenant_id=?').get(deptId, t.id);
   if (!d) return fail(res, '病区无效', 404);
+  const minOrderAmount = Number(db.prepare('SELECT min_order_amount FROM campuses WHERE id=?').get(d.campus_id)?.min_order_amount) || 0;
   const list = db.prepare(`SELECT p.* FROM products p
     JOIN product_listings l ON l.product_id=p.id
     WHERE p.tenant_id=? AND p.status='on_sale' AND l.campus_id=? AND l.department_id=?
     ORDER BY p.category, p.name`).all(t.id, d.campus_id, d.id)
-    .map(p => ({ id: p.id, sku: p.sku, name: p.name, category: p.category, spec: p.spec, price: Number(p.price), stock: p.stock }));
-  ok(res, { tenantId: t.id, campusId: d.campus_id, departmentId: d.id, products: list });
+    .map(p => {
+      const cat = p.category_id ? db.prepare('SELECT * FROM categories WHERE id=?').get(p.category_id) : null;
+      return {
+        id: p.id, sku: p.sku, name: p.name, category: p.category, spec: p.spec,
+        price: Number(p.price), stock: p.stock,
+        goodsType: p.goods_type || 'goods', categoryType: cat ? cat.type : 'goods',
+        deliveryAttrs: jsonArray(cat?.delivery_attrs), refundPolicy: cat?.refund_policy || '未拆封可退',
+        infectionControl: jsonArray(cat?.infection_control)
+      };
+    });
+  ok(res, { tenantId: t.id, campusId: d.campus_id, departmentId: d.id, minOrderAmount, products: list });
 });
 
 // 患者档案：首次下单的姓名/手机号/床号自动落库，前端据此自动填充
@@ -1210,6 +1840,544 @@ app.get('/api/v1/mp/orders', auth, (req, res) => {
   const list = db.prepare(`SELECT * FROM orders WHERE tenant_id=? AND ${byOpenid ? 'openid' : 'contact_phone'}=? ORDER BY created_at DESC LIMIT 100`)
     .all(req.user.tenantId, byOpenid ? req.user.openid : req.user.phone).map(orderPayload);
   ok(res, list);
+});
+
+// ==================== 多商户与结算（P1-1） ====================
+app.get('/api/v1/merchants', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const tc = tenantClause(req.tid);
+  const list = db.prepare(`SELECT * FROM merchants WHERE 1=1 ${tc.sql} ORDER BY type,created_at`).all(...tc.args);
+  ok(res, list.map(m => ({ ...camel(m),
+    productCount: db.prepare('SELECT COUNT(*) c FROM products WHERE merchant_id=?').get(m.id).c,
+    orderCount: db.prepare('SELECT COUNT(*) c FROM orders WHERE merchant_id=?').get(m.id).c
+  })));
+});
+app.post('/api/v1/merchants', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const b = req.body || {};
+  const name = String(b.name || '').trim();
+  if (!name) return fail(res, '请填写店铺名称');
+  const type = b.type === 'partner' ? 'partner' : 'self';
+  if (type === 'self' && db.prepare("SELECT 1 FROM merchants WHERE tenant_id=? AND type='self'").get(req.tid)) {
+    return fail(res, '每个租户只能有一个自营店铺');
+  }
+  const rate = Number(b.commissionRate) || 0;
+  if (rate < 0 || rate > 100) return fail(res, '分成比例应在 0-100 之间');
+  const id = genId('m_');
+  db.prepare(`INSERT INTO merchants (id,tenant_id,name,type,level,contact_name,contact_phone,commission_rate,settlement_cycle,status)
+    VALUES (?,?,?,?,?,?,?,?,?,'active')`).run(id, req.tid, name, type,
+    String(b.level || 'standard'), String(b.contactName || ''), String(b.contactPhone || ''), rate,
+    b.settlementCycle === 'weekly' ? 'weekly' : 'monthly');
+  recordAudit(req, 'merchant_create', 'merchant', id, `${name}（${type === 'self' ? '自营' : '入驻'}）`);
+  ok(res, { id });
+});
+app.patch('/api/v1/merchants/:id', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  const m = db.prepare('SELECT * FROM merchants WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
+  if (!m) return fail(res, '店铺不存在', 404);
+  const b = req.body || {};
+  const rate = b.commissionRate === undefined ? Number(m.commission_rate) : Number(b.commissionRate);
+  if (!Number.isFinite(rate) || rate < 0 || rate > 100) return fail(res, '分成比例应在 0-100 之间');
+  db.prepare(`UPDATE merchants SET name=?,level=?,contact_name=?,contact_phone=?,commission_rate=?,settlement_cycle=?,status=? WHERE id=?`)
+    .run(b.name ? String(b.name).trim() : m.name, b.level || m.level,
+      b.contactName !== undefined ? String(b.contactName) : m.contact_name,
+      b.contactPhone !== undefined ? String(b.contactPhone) : m.contact_phone,
+      rate, b.settlementCycle || m.settlement_cycle, b.status || m.status, m.id);
+  recordAudit(req, 'merchant_update', 'merchant', m.id, `店铺 ${m.name} 配置更新`);
+  ok(res, { id: m.id });
+});
+
+app.get('/api/v1/settlements', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const tc = tenantClause(req.tid);
+  const period = String(req.query.period || '').trim();
+  const rows = db.prepare(`SELECT * FROM settlement_bills WHERE 1=1 ${tc.sql}${period ? ' AND period=?' : ''} ORDER BY period DESC`).all(...tc.args, ...(period ? [period] : []));
+  ok(res, rows.map(camel));
+});
+// 生成月结账单：按店铺汇总订单商品实付与退款，扣除平台分成（自营分成 0）
+app.post('/api/v1/settlements/generate', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const period = String(req.body?.period || '').trim();
+  if (!/^\d{4}-\d{2}$/.test(period)) return fail(res, '账期格式应为 YYYY-MM');
+  const merchants = db.prepare("SELECT * FROM merchants WHERE tenant_id=? AND status='active'").all(req.tid);
+  let created = 0;
+  const tx = db.transaction(() => {
+    for (const m of merchants) {
+      const o = db.prepare(`SELECT COUNT(*) c, COALESCE(SUM(goods_amount),0) g
+        FROM orders WHERE tenant_id=? AND merchant_id=? AND pay_status='paid' AND status<>'cancelled'
+          AND strftime('%Y-%m',created_at)=?`).get(req.tid, m.id, period);
+      const r = db.prepare(`SELECT COALESCE(SUM(refund_amount),0) a FROM returns
+        WHERE tenant_id=? AND status IN ('refund_processing','refund_succeeded')
+          AND strftime('%Y-%m',created_at)=? AND order_id IN (SELECT id FROM orders WHERE merchant_id=?)`)
+        .get(req.tid, period, m.id);
+      const gmv = Math.round(Number(o.g) * 100) / 100;
+      const refundAmt = Math.round(Number(r.a) * 100) / 100;
+      const commission = Math.round(gmv * (Number(m.commission_rate) || 0) / 100 * 100) / 100;
+      const net = Math.round((gmv - refundAmt - commission) * 100) / 100;
+      db.prepare(`INSERT INTO settlement_bills
+        (id,tenant_id,merchant_id,period,order_cnt,gmv,refund_amt,commission,settlement_amount,status)
+        VALUES (?,?,?,?,?,?,?,?,?,'pending')
+        ON CONFLICT(tenant_id,merchant_id,period) DO UPDATE SET
+          order_cnt=excluded.order_cnt,gmv=excluded.gmv,refund_amt=excluded.refund_amt,
+          commission=excluded.commission,settlement_amount=excluded.settlement_amount`)
+        .run(genId('st_'), req.tid, m.id, period, o.c, gmv, refundAmt, commission, net);
+      created++;
+    }
+  });
+  tx();
+  recordAudit(req, 'settlement_generate', 'tenant', req.tid, `${period} 账期生成 ${created} 张结算单`);
+  ok(res, { period, created });
+});
+app.patch('/api/v1/settlements/:id/confirm', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  const b = db.prepare('SELECT * FROM settlement_bills WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
+  if (!b) return fail(res, '结算单不存在', 404);
+  db.prepare("UPDATE settlement_bills SET status='confirmed', confirmed_at=? WHERE id=?").run(fmt(new Date()), b.id);
+  recordAudit(req, 'settlement_confirm', 'settlement', b.id, `确认账期 ${b.period} 结算金额 ${b.settlement_amount}`);
+  ok(res, { id: b.id, status: 'confirmed' });
+});
+app.patch('/api/v1/settlements/:id/pay', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  const b = db.prepare("SELECT * FROM settlement_bills WHERE id=? AND tenant_id=? AND status='confirmed'").get(req.params.id, req.tid);
+  if (!b) return fail(res, '仅已确认结算单可打款', 404);
+  db.prepare("UPDATE settlement_bills SET status='paid', paid_at=? WHERE id=?").run(fmt(new Date()), b.id);
+  recordAudit(req, 'settlement_pay', 'settlement', b.id, `账期 ${b.period} 打款 ${b.settlement_amount}`);
+  ok(res, { id: b.id, status: 'paid' });
+});
+
+// ==================== 供应链：供应商 / 入库单 / 盘点（P1-2） ====================
+app.get('/api/v1/suppliers', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const tc = tenantClause(req.tid);
+  ok(res, db.prepare(`SELECT * FROM suppliers WHERE 1=1 ${tc.sql} ORDER BY created_at`).all(...tc.args).map(camel));
+});
+app.post('/api/v1/suppliers', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const name = String(req.body?.name || '').trim();
+  if (!name) return fail(res, '请填写供应商名称');
+  const id = genId('sup_');
+  const b = req.body || {};
+  db.prepare(`INSERT INTO suppliers (id,tenant_id,name,contact_name,contact_phone,qualification_no,status)
+    VALUES (?,?,?,?,?,?,'active')`).run(id, req.tid, name, String(b.contactName || ''),
+    String(b.contactPhone || ''), String(b.qualificationNo || ''));
+  recordAudit(req, 'supplier_create', 'supplier', id, name);
+  ok(res, { id });
+});
+app.get('/api/v1/purchase-orders', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const tc = tenantClause(req.tid);
+  const list = db.prepare(`SELECT * FROM purchase_orders WHERE 1=1 ${tc.sql} ORDER BY created_at DESC`).all(...tc.args);
+  ok(res, list.map(p => ({ ...camel(p),
+    items: db.prepare('SELECT * FROM purchase_order_items WHERE purchase_order_id=?').all(p.id).map(camel),
+    supplierName: db.prepare('SELECT name FROM suppliers WHERE id=?').get(p.supplier_id)?.name || ''
+  })));
+});
+app.post('/api/v1/purchase-orders', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const b = req.body || {};
+  const supplier = db.prepare('SELECT * FROM suppliers WHERE id=? AND tenant_id=?').get(b.supplierId, req.tid);
+  if (!supplier) return fail(res, '供应商不存在', 404);
+  const items = Array.isArray(b.items) ? b.items : [];
+  if (!items.length) return fail(res, '请至少添加一条入库明细');
+  let total = 0;
+  const pairs = [];
+  for (const it of items) {
+    const p = db.prepare('SELECT * FROM products WHERE id=? AND tenant_id=?').get(it.productId, req.tid);
+    if (!p) return fail(res, '部分商品不存在', 404);
+    const qty = parseInt(it.qty, 10), cost = Number(it.unitCost);
+    if (!Number.isInteger(qty) || qty <= 0 || !Number.isFinite(cost) || cost < 0) return fail(res, '入库数量或单价不合法');
+    total += qty * cost;
+    pairs.push({ productId: p.id, productName: p.name, qty, unitCost: cost, amount: Math.round(qty * cost * 100) / 100 });
+  }
+  const id = genId('po_');
+  const tx = db.transaction(() => {
+    db.prepare(`INSERT INTO purchase_orders (id,tenant_id,supplier_id,campus_id,status,total_amount,operator,note)
+      VALUES (?,?,?,?,'draft',?,?,?)`).run(id, req.tid, supplier.id, String(b.campusId || ''),
+      Math.round(total * 100) / 100, req.user.name || '', String(b.note || ''));
+    const ins = db.prepare(`INSERT INTO purchase_order_items (purchase_order_id,product_id,product_name,qty,unit_cost,amount) VALUES (?,?,?,?,?,?)`);
+    pairs.forEach(x => ins.run(id, x.productId, x.productName, x.qty, x.unitCost, x.amount));
+    // 三维库存：在途库存增加
+    pairs.forEach(x => db.prepare('UPDATE products SET transit_stock=transit_stock+? WHERE id=?').run(x.qty, x.productId));
+  });
+  tx();
+  ok(res, { id, totalAmount: Math.round(total * 100) / 100 });
+});
+app.post('/api/v1/purchase-orders/:id/receive', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const po = db.prepare('SELECT * FROM purchase_orders WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
+  if (!po) return fail(res, '入库单不存在', 404);
+  if (po.status !== 'draft') return fail(res, '该入库单已处理');
+  const tx = db.transaction(() => {
+    db.prepare("UPDATE purchase_orders SET status='received', received_at=? WHERE id=?").run(fmt(new Date()), po.id);
+    const items = db.prepare('SELECT * FROM purchase_order_items WHERE purchase_order_id=?').all(po.id);
+    for (const it of items) {
+      db.prepare('UPDATE products SET stock=stock+?, transit_stock=MAX(0,transit_stock-?) WHERE id=?').run(it.qty, it.qty, it.product_id);
+      db.prepare(`INSERT INTO stock_logs (id,tenant_id,product_id,sku,product_name,delta,after_stock,operator,note,time)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`).run(genId('sl_'), po.tenant_id, it.product_id, '', it.product_name, it.qty,
+        db.prepare('SELECT stock FROM products WHERE id=?').get(it.product_id).stock,
+        req.user.name || '系统', '供应商入库单 ' + po.id, fmt(new Date()));
+    }
+  });
+  tx();
+  recordAudit(req, 'purchase_receive', 'purchase_order', po.id, `入库单 ${po.id} 确认收货`);
+  ok(res, { id: po.id, status: 'received' });
+});
+app.get('/api/v1/stock-checks', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const tc = tenantClause(req.tid);
+  ok(res, db.prepare(`SELECT * FROM stock_checks WHERE 1=1 ${tc.sql} ORDER BY created_at DESC`).all(...tc.args).map(camel));
+});
+app.post('/api/v1/stock-checks', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const b = req.body || {};
+  const p = db.prepare('SELECT * FROM products WHERE id=? AND tenant_id=?').get(b.productId, req.tid);
+  if (!p) return fail(res, '商品不存在', 404);
+  const actual = parseInt(b.actualStock, 10);
+  if (!Number.isInteger(actual) || actual < 0) return fail(res, '实盘数量必须是非负整数');
+  const diff = actual - Number(p.stock);
+  const id = genId('sc_');
+  const tx = db.transaction(() => {
+    db.prepare(`INSERT INTO stock_checks (id,tenant_id,campus_id,product_id,product_name,book_stock,actual_stock,difference,note,operator)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id, req.tid, String(b.campusId || ''), p.id, p.name, p.stock, actual, diff,
+      String(b.note || ''), req.user.name || '');
+    db.prepare('UPDATE products SET stock=? WHERE id=?').run(actual, p.id);
+  });
+  tx();
+  recordAudit(req, 'stock_check', 'product', p.id, `盘点 ${p.name}：账面 ${p.stock}，实盘 ${actual}，差异 ${diff}`);
+  ok(res, { id, difference: diff });
+});
+
+// ==================== 订阅消息推送（P0-4） ====================
+function pushMessage(scene, order, extra = {}) {
+  try {
+    const tpl = db.prepare('SELECT * FROM message_templates WHERE tenant_id=? AND scene=?').get(order.tenant_id, scene);
+    const titles = { order_created: '下单成功通知', order_accepted: '配送员已接单', order_delivered: '物资已送达', refund_success: '退款到账通知' };
+    const contents = {
+      order_created: `订单 ${order.id} 已支付，预计 30 分钟内送达`,
+      order_accepted: `订单 ${order.id} 已由 ${extra.riderName || '配送员'} 接单`,
+      order_delivered: `订单 ${order.id} 已送达 ${order.bed_no || ''}，请查收`,
+      refund_success: `退款 ${extra.amount || ''} 元已原路退回原支付账户`
+    };
+    db.prepare(`INSERT INTO message_logs (tenant_id,scene,openid,order_id,title,content,status) VALUES (?,?,?,?,?,?,?)`)
+      .run(order.tenant_id, scene, order.openid || '', order.id, titles[scene] || scene, contents[scene] || '',
+        tpl && tpl.enabled ? 'enabled' : 'mock');
+    return true;
+  } catch (e) { console.error('pushMessage error:', e.message); return false; }
+}
+app.get('/api/v1/message/templates', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const tc = tenantClause(req.tid);
+  ok(res, db.prepare(`SELECT * FROM message_templates WHERE 1=1 ${tc.sql} ORDER BY scene`).all(...tc.args).map(camel));
+});
+app.patch('/api/v1/message/templates/:id', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  const t = db.prepare('SELECT * FROM message_templates WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
+  if (!t) return fail(res, '消息模板不存在', 404);
+  db.prepare('UPDATE message_templates SET template_id=?,enabled=? WHERE id=?')
+    .run(req.body?.templateId !== undefined ? String(req.body.templateId) : t.template_id,
+      req.body?.enabled ? 1 : 0, t.id);
+  ok(res, { id: t.id });
+});
+app.get('/api/v1/message/logs', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const tc = tenantClause(req.tid);
+  const list = db.prepare(`SELECT * FROM message_logs WHERE 1=1 ${tc.sql} ORDER BY created_at DESC LIMIT 200`).all(...tc.args);
+  ok(res, list.map(camel));
+});
+
+// ==================== 可视化装修（P2-1） ====================
+app.get('/api/v1/decoration/schemas', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const tc = tenantClause(req.tid);
+  ok(res, db.prepare(`SELECT * FROM page_schemas WHERE 1=1 ${tc.sql} ORDER BY created_at DESC`).all(...tc.args).map(c => ({
+    ...camel(c), components: jsonArray(c.schema_json)
+  })));
+});
+app.post('/api/v1/decoration/schemas', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const b = req.body || {};
+  const name = String(b.name || '未命名页面').trim();
+  const id = genId('ps_');
+  db.prepare(`INSERT INTO page_schemas (id,tenant_id,page_key,name,schema_json,status) VALUES (?,?,?,?,?,'draft')`)
+    .run(id, req.tid, String(b.pageKey || 'home'), name, JSON.stringify(Array.isArray(b.components) ? b.components : []));
+  ok(res, { id });
+});
+app.patch('/api/v1/decoration/schemas/:id', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  const s = db.prepare('SELECT * FROM page_schemas WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
+  if (!s) return fail(res, '页面方案不存在', 404);
+  const b = req.body || {};
+  db.prepare('UPDATE page_schemas SET name=?,schema_json=?,page_key=? WHERE id=?')
+    .run(b.name !== undefined ? String(b.name) : s.name,
+      b.components !== undefined ? JSON.stringify(b.components) : s.schema_json,
+      b.pageKey !== undefined ? String(b.pageKey) : s.page_key, s.id);
+  ok(res, { id: s.id });
+});
+app.post('/api/v1/decoration/schemas/:id/publish', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  const s = db.prepare('SELECT * FROM page_schemas WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
+  if (!s) return fail(res, '页面方案不存在', 404);
+  const tx = db.transaction(() => {
+    db.prepare("UPDATE page_schemas SET status='published', published_at=? WHERE id=?").run(fmt(new Date()), s.id);
+    db.prepare("UPDATE page_schemas SET status='draft' WHERE tenant_id=? AND page_key=? AND id<>? AND status='published'").run(s.tenant_id, s.page_key, s.id);
+    // 按院区投放：未指定则投放全院
+    const campusId = String(req.body?.campusId || '');
+    db.prepare(`INSERT INTO shop_pages (id,tenant_id,campus_id,page_key,schema_id,status) VALUES (?,?,?,?,?,'active')
+      ON CONFLICT(tenant_id,campus_id,page_key) DO UPDATE SET schema_id=excluded.schema_id,status='active'`)
+      .run(genId('sp_'), s.tenant_id, campusId, s.page_key, s.id);
+  });
+  tx();
+  recordAudit(req, 'decoration_publish', 'page_schema', s.id, `发布 ${s.page_key} 页面${req.body?.campusId ? '（指定院区）' : '（全院）'}`);
+  ok(res, { id: s.id, status: 'published' });
+});
+app.post('/api/v1/decoration/schemas/:id/copy', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  const s = db.prepare('SELECT * FROM page_schemas WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
+  if (!s) return fail(res, '页面方案不存在', 404);
+  const id = genId('ps_');
+  db.prepare(`INSERT INTO page_schemas (id,tenant_id,page_key,name,schema_json,status) VALUES (?,?,?,?,?,'draft')`)
+    .run(id, s.tenant_id, s.page_key, s.name + '（副本）', s.schema_json);
+  ok(res, { id });
+});
+app.get('/api/v1/mp/decoration', (req, res) => {
+  const t = db.prepare('SELECT * FROM tenants WHERE appid=? AND status=1').get(req.query.appid);
+  if (!t) return fail(res, '未知租户', 404);
+  const campusId = String(req.query.campusId || '');
+  let sp = db.prepare("SELECT * FROM shop_pages WHERE tenant_id=? AND campus_id=? AND status='active'").get(t.id, campusId);
+  if (!sp) sp = db.prepare("SELECT * FROM shop_pages WHERE tenant_id=? AND campus_id='' AND status='active'").get(t.id);
+  if (!sp) return ok(res, { components: [], source: 'none' });
+  const s = db.prepare("SELECT * FROM page_schemas WHERE id=? AND status='published'").get(sp.schema_id);
+  if (!s) return ok(res, { components: [], source: 'none' });
+  ok(res, { pageKey: s.page_key, name: s.name, components: jsonArray(s.schema_json), source: 'published' });
+});
+
+// ==================== 优惠券营销（P2-2） ====================
+function couponDiscount(coupon, goodsAmount) {
+  if (!coupon || Number(coupon.threshold) > goodsAmount) return 0;
+  const type = coupon.type === 'discount' ? 'discount' : 'full_reduce';
+  const val = type === 'discount' ? Number(coupon.amount) : Number(coupon.amount);
+  return Math.round((type === 'discount' ? goodsAmount * (1 - val) : val) * 100) / 100;
+}
+app.get('/api/v1/coupons', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const tc = tenantClause(req.tid);
+  ok(res, db.prepare(`SELECT * FROM coupons WHERE 1=1 ${tc.sql} ORDER BY created_at DESC`).all(...tc.args).map(camel));
+});
+app.post('/api/v1/coupons', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const b = req.body || {};
+  const name = String(b.name || '').trim();
+  const threshold = Number(b.threshold), amount = Number(b.amount);
+  if (!name) return fail(res, '请填写优惠券名称');
+  if (!Number.isFinite(threshold) || threshold < 0 || !Number.isFinite(amount) || amount < 0) return fail(res, '门槛与优惠金额必须是非负数字');
+  const id = genId('cp_');
+  db.prepare(`INSERT INTO coupons (id,tenant_id,name,type,threshold,amount,total,valid_from,valid_to,scope,scope_value,status)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,'active')`).run(id, req.tid, name,
+    b.type === 'discount' ? 'discount' : 'full_reduce', threshold, amount, parseInt(b.total, 10) || 100,
+    String(b.validFrom || ''), String(b.validTo || ''), String(b.scope || 'all'), String(b.scopeValue || ''));
+  recordAudit(req, 'coupon_create', 'coupon', id, `${name}，门槛 ${threshold}，优惠 ${amount}`);
+  ok(res, { id });
+});
+app.patch('/api/v1/coupons/:id', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  const c = db.prepare('SELECT * FROM coupons WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
+  if (!c) return fail(res, '优惠券不存在', 404);
+  const b = req.body || {};
+  db.prepare('UPDATE coupons SET name=?,threshold=?,amount=?,total=?,valid_from=?,valid_to=?,status=? WHERE id=?')
+    .run(b.name !== undefined ? String(b.name) : c.name,
+      b.threshold !== undefined ? Number(b.threshold) : c.threshold,
+      b.amount !== undefined ? Number(b.amount) : c.amount,
+      b.total !== undefined ? parseInt(b.total, 10) || c.total : c.total,
+      b.validFrom !== undefined ? String(b.validFrom) : c.valid_from,
+      b.validTo !== undefined ? String(b.validTo) : c.valid_to,
+      b.status || c.status, c.id);
+  ok(res, { id: c.id });
+});
+app.get('/api/v1/mp/coupons', auth, requireRole(R.USER), (req, res) => {
+  const tid = req.user.tenantId;
+  const list = db.prepare("SELECT * FROM coupons WHERE tenant_id=? AND status='active' ORDER BY threshold").all(tid);
+  // claimed 保留为「已领取总数」，是否领过用独立字段，避免前端展示剩余张数时把布尔当数字
+  ok(res, list.map(c => ({ ...camel(c), claimedByMe: db.prepare('SELECT 1 FROM user_coupons WHERE coupon_id=? AND openid=?').get(c.id, req.user.openid) ? true : false })));
+});
+app.post('/api/v1/mp/coupons/:id/claim', auth, requireRole(R.USER), (req, res) => {
+  const c = db.prepare("SELECT * FROM coupons WHERE id=? AND tenant_id=? AND status='active'").get(req.params.id, req.user.tenantId);
+  if (!c) return fail(res, '优惠券不存在', 404);
+  if (db.prepare('SELECT 1 FROM user_coupons WHERE coupon_id=? AND openid=?').get(c.id, req.user.openid)) return fail(res, '已领取该优惠券');
+  if (Number(c.claimed) >= Number(c.total)) return fail(res, '优惠券已领完');
+  const tx = db.transaction(() => {
+    db.prepare('INSERT INTO user_coupons (id,coupon_id,tenant_id,openid) VALUES (?,?,?,?)')
+      .run(genId('uc_'), c.id, c.tenant_id, req.user.openid);
+    db.prepare('UPDATE coupons SET claimed=claimed+1 WHERE id=?').run(c.id);
+  });
+  tx();
+  ok(res, { couponId: c.id });
+});
+app.get('/api/v1/mp/my-coupons', auth, requireRole(R.USER), (req, res) => {
+  const list = db.prepare(`SELECT uc.*, c.name, c.type, c.threshold, c.amount, c.valid_from, c.valid_to
+    FROM user_coupons uc JOIN coupons c ON c.id=uc.coupon_id
+    WHERE uc.openid=? ORDER BY uc.claimed_at DESC`).all(req.user.openid);
+  ok(res, list.map(camel));
+});
+
+// ==================== 租户自助计费（P2-4） ====================
+app.get('/api/v1/plans', auth, (req, res) => {
+  ok(res, db.prepare("SELECT * FROM plans WHERE status='active' ORDER BY price_monthly").all().map(p => ({ ...camel(p), features: jsonArray(p.features) })));
+});
+app.get('/api/v1/subscription', auth, tenant, (req, res) => {
+  if (req.tid === 'ALL' || !req.tid) return fail(res, '请先选择具体租户');
+  const sub = db.prepare(`SELECT s.*, p.name plan_name, p.price_monthly, p.features
+    FROM tenant_subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.tenant_id=?`).get(req.tid);
+  if (!sub) return ok(res, null);
+  const days = Math.ceil((new Date(sub.expire_at).getTime() - Date.now()) / 86400000);
+  ok(res, { ...camel(sub), features: jsonArray(sub.features), daysLeft: days, expiring: days <= 30 });
+});
+app.post('/api/v1/subscription/subscribe', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  if (req.tid === 'ALL' || !req.tid) return fail(res, '请先选择具体租户');
+  const p = db.prepare("SELECT * FROM plans WHERE id=? AND status='active'").get(req.body?.planId);
+  if (!p) return fail(res, '套餐不存在', 404);
+  const start = fmt(new Date()).slice(0, 10);
+  const d = new Date(); d.setFullYear(d.getFullYear() + 1);
+  const expire = fmt(d).slice(0, 10);
+  const tx = db.transaction(() => {
+    const exists = db.prepare('SELECT 1 FROM tenant_subscriptions WHERE tenant_id=?').get(req.tid);
+    if (exists) {
+      db.prepare("UPDATE tenant_subscriptions SET plan_id=?,start_at=?,expire_at=?,status='active' WHERE tenant_id=?")
+        .run(p.id, start, expire, req.tid);
+    } else {
+      db.prepare(`INSERT INTO tenant_subscriptions (id,tenant_id,plan_id,start_at,expire_at,status,auto_renew)
+        VALUES (?,?,?,?,?,'active',1)`).run(genId('sub_'), req.tid, p.id, start, expire);
+    }
+    db.prepare(`INSERT INTO billing_records (id,tenant_id,subscription_id,amount,period,status,paid_at)
+      VALUES (?,?,?,?,?,'paid',?)`).run(genId('br_'), req.tid, p.id, Number(p.price_monthly), start.slice(0, 7), fmt(new Date()));
+  });
+  tx();
+  recordAudit(req, 'subscription_change', 'tenant', req.tid, `订阅套餐 ${p.name}`);
+  ok(res, { planId: p.id, expireAt: expire });
+});
+app.get('/api/v1/billing-records', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  const tc = tenantClause(req.tid);
+  ok(res, db.prepare(`SELECT * FROM billing_records WHERE 1=1 ${tc.sql} ORDER BY created_at DESC`).all(...tc.args).map(camel));
+});
+
+// ==================== 服务包履约：开通 / 预约 / 随访 / 协议 ====================
+const SERVICE_FLOW = ['pending_payment', 'pending_activate', 'pending_booking', 'in_service', 'completed'];
+app.get('/api/v1/service/orders', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const tc = tenantClause(req.tid);
+  const list = db.prepare(`SELECT o.* FROM orders o WHERE 1=1 ${tc.sql} AND o.order_type='service' ORDER BY o.created_at DESC`).all(...tc.args);
+  ok(res, list.map(o => ({ ...orderPayload(o),
+    bookings: db.prepare('SELECT * FROM service_bookings WHERE order_id=?').all(o.id).map(camel),
+    visitCount: db.prepare('SELECT COUNT(*) c FROM service_visits WHERE order_id=?').get(o.id).c,
+    agreementSigned: !!db.prepare('SELECT 1 FROM service_agreements WHERE order_id=? AND signed_at<>?').get(o.id, '')
+  })));
+});
+app.post('/api/v1/service/orders/:id/activate', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const o = db.prepare("SELECT * FROM orders WHERE id=? AND order_type='service' AND pay_status='paid'").get(req.params.id);
+  if (!o) return fail(res, '服务订单不存在或未支付', 404);
+  if (o.service_status !== 'pending_activate') return fail(res, '当前状态不可开通');
+  db.prepare("UPDATE orders SET service_status='pending_booking' WHERE id=?").run(o.id);
+  recordAudit(req, 'service_activate', 'order', o.id, `服务订单 ${o.id} 已开通`);
+  pushMessage('order_accepted', o, { riderName: '服务专员' });
+  ok(res, { id: o.id, serviceStatus: 'pending_booking' });
+});
+app.get('/api/v1/service/bookings', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const tc = tenantClause(req.tid);
+  ok(res, db.prepare(`SELECT b.*, o.patient_name, o.contact_phone, o.bed_no FROM service_bookings b
+    JOIN orders o ON o.id=b.order_id WHERE 1=1 ${tc.sql.replace(/tenant_id/g, 'b.tenant_id')} ORDER BY b.service_date`).all(...tc.args).map(camel));
+});
+app.post('/api/v1/service/bookings', auth, (req, res) => {
+  const b = req.body || {};
+  const o = db.prepare("SELECT * FROM orders WHERE id=? AND order_type='service'").get(b.orderId);
+  if (!o) return fail(res, '服务订单不存在', 404);
+  if (req.user.role === R.USER) {
+    if (o.openid !== req.user.openid) return fail(res, '无权限预约该订单', 403);
+  }
+  if (!b.serviceDate || !b.serviceTime) return fail(res, '请选择服务日期与时间');
+  const id = genId('bk_');
+  const tx = db.transaction(() => {
+    db.prepare(`INSERT INTO service_bookings (id,tenant_id,order_id,openid,service_date,service_time,staff_name,address,note)
+      VALUES (?,?,?,?,?,?,?,?,?)`).run(id, o.tenant_id, o.id, o.openid, String(b.serviceDate), String(b.serviceTime),
+      String(b.staffName || ''), String(b.address || ''), String(b.note || ''));
+    db.prepare("UPDATE orders SET service_status='in_service' WHERE id=?").run(o.id);
+  });
+  tx();
+  ok(res, { id });
+});
+app.patch('/api/v1/service/bookings/:id', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const bk = db.prepare('SELECT * FROM service_bookings WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
+  if (!bk) return fail(res, '预约不存在', 404);
+  db.prepare('UPDATE service_bookings SET staff_name=?,status=?,note=? WHERE id=?')
+    .run(req.body?.staffName !== undefined ? String(req.body.staffName) : bk.staff_name,
+      req.body?.status || bk.status, req.body?.note !== undefined ? String(req.body.note) : bk.note, bk.id);
+  ok(res, { id: bk.id });
+});
+app.get('/api/v1/service/visits', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  const tc = tenantClause(req.tid);
+  ok(res, db.prepare(`SELECT * FROM service_visits WHERE 1=1 ${tc.sql} ORDER BY visit_date DESC`).all(...tc.args).map(camel));
+});
+app.post('/api/v1/service/visits', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const b = req.body || {};
+  const o = db.prepare("SELECT * FROM orders WHERE id=? AND order_type='service'").get(b.orderId);
+  if (!o) return fail(res, '服务订单不存在', 404);
+  const content = String(b.content || '').trim();
+  if (!content) return fail(res, '请填写随访记录');
+  const tx = db.transaction(() => {
+    db.prepare(`INSERT INTO service_visits (tenant_id,order_id,booking_id,visit_date,content,staff_name,next_plan)
+      VALUES (?,?,?,?,?,?,?)`).run(req.tid, o.id, String(b.bookingId || ''), String(b.visitDate || fmt(new Date()).slice(0, 10)),
+      content, req.user.name || '', String(b.nextPlan || ''));
+    if (b.complete) db.prepare("UPDATE orders SET service_status='completed', status='completed' WHERE id=?").run(o.id);
+  });
+  tx();
+  recordAudit(req, 'service_visit', 'order', o.id, `新增随访记录${b.complete ? '，服务已完成' : ''}`);
+  ok(res, { orderId: o.id });
+});
+app.post('/api/v1/service/agreements', auth, (req, res) => {
+  const b = req.body || {};
+  const o = db.prepare("SELECT * FROM orders WHERE id=? AND order_type='service'").get(b.orderId);
+  if (!o) return fail(res, '服务订单不存在', 404);
+  if (req.user.role === R.USER && o.openid !== req.user.openid) return fail(res, '无权限签署该协议', 403);
+  const text = String(b.agreementText || '本人已知悉：本服务包为健康管理服务，不替代诊疗；服务按约定次数与周期提供。');
+  db.prepare(`INSERT INTO service_agreements (id,tenant_id,order_id,openid,agreement_text,signed_at)
+    VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`)
+    .run(genId('sa_'), o.tenant_id, o.id, o.openid, text, fmt(new Date()));
+  ok(res, { orderId: o.id, signedAt: fmt(new Date()) });
+});
+app.get('/api/v1/mp/service/orders', auth, requireRole(R.USER), (req, res) => {
+  const list = db.prepare(`SELECT * FROM orders WHERE tenant_id=? AND openid=? AND order_type='service' ORDER BY created_at DESC`)
+    .all(req.user.tenantId, req.user.openid);
+  ok(res, list.map(o => ({ ...orderPayload(o),
+    bookings: db.prepare('SELECT * FROM service_bookings WHERE order_id=?').all(o.id).map(camel),
+    visits: db.prepare('SELECT * FROM service_visits WHERE order_id=? ORDER BY visit_date').all(o.id).map(camel),
+    agreement: db.prepare('SELECT signed_at FROM service_agreements WHERE order_id=?').get(o.id) || null
+  })));
+});
+app.get('/api/v1/mp/service/visits', auth, requireRole(R.USER), (req, res) => {
+  ok(res, db.prepare(`SELECT v.* FROM service_visits v JOIN orders o ON o.id=v.order_id
+    WHERE o.openid=? ORDER BY v.visit_date DESC`).all(req.user.openid).map(camel));
+});
+
+// ==================== 独立骑手端：接单 / 轨迹 / 送达 ====================
+app.get('/api/v1/rider/available-orders', auth, tenant, requireRole(R.RIDER), (req, res) => {
+  const deptIds = db.prepare('SELECT department_id FROM staff_scopes WHERE staff_id=?').all(req.user.id).map(r => r.department_id);
+  const rows = db.prepare(`SELECT o.* FROM orders o WHERE o.tenant_id=? AND o.status='prepared'
+    AND o.rider_id='' AND o.delivery_mode='delivery' ORDER BY o.created_at`).all(req.user.tenantId);
+  ok(res, rows.filter(o => !deptIds.length || deptIds.includes(o.department_id)).map(orderPayload));
+});
+app.post('/api/v1/orders/:id/accept', auth, tenant, requireRole(R.RIDER), (req, res) => {
+  const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
+  if (!o || o.tenant_id !== req.user.tenantId) return fail(res, '订单不存在', 404);
+  if (o.status !== 'prepared') return fail(res, '当前订单不可接单');
+  const deptIds = db.prepare('SELECT department_id FROM staff_scopes WHERE staff_id=?').all(req.user.id).map(r => r.department_id);
+  if (deptIds.length && !deptIds.includes(o.department_id)) return fail(res, '不在您的管辖范围内', 403);
+  const riderName = db.prepare('SELECT name FROM staff WHERE id=?').get(req.user.id)?.name || req.user.name || '配送员';
+  const tx = db.transaction(() => {
+    db.prepare("UPDATE orders SET rider_id=?,status='assigned',accepted_at=? WHERE id=?").run(req.user.id, fmt(new Date()), o.id);
+    db.prepare(`INSERT INTO delivery_tracks (tenant_id,order_id,rider_id,location_name,note) VALUES (?,?,?,?,?)`)
+      .run(o.tenant_id, o.id, req.user.id, '配送员已接单', '接单');
+  });
+  tx();
+  recordAudit(req, 'order_accept', 'order', o.id, `配送员 ${riderName} 抢单成功`);
+  pushMessage('order_accepted', o, { riderName });
+  ok(res, { id: o.id, status: 'assigned' });
+});
+app.post('/api/v1/orders/:id/track', auth, tenant, requireRole(R.RIDER), (req, res) => {
+  const o = db.prepare('SELECT * FROM orders WHERE id=? AND rider_id=?').get(req.params.id, req.user.id);
+  if (!o) return fail(res, '订单不存在或不属于您', 404);
+  const b = req.body || {};
+  db.prepare(`INSERT INTO delivery_tracks (tenant_id,order_id,rider_id,latitude,longitude,location_name,note)
+    VALUES (?,?,?,?,?,?,?)`).run(o.tenant_id, o.id, req.user.id, Number(b.latitude) || 0, Number(b.longitude) || 0,
+    String(b.locationName || ''), String(b.note || ''));
+  ok(res, { id: o.id });
+});
+app.get('/api/v1/orders/:id/tracks', auth, tenant, (req, res) => {
+  const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
+  if (!o) return fail(res, '订单不存在', 404);
+  const { sql, args } = orderScopeSql(req);
+  const visible = db.prepare(`SELECT 1 x FROM orders o WHERE o.id=? ${sql}`).get(o.id, ...args);
+  if (!visible) return fail(res, '无权限查看该订单轨迹', 403);
+  ok(res, db.prepare('SELECT * FROM delivery_tracks WHERE order_id=? ORDER BY created_at').all(o.id).map(camel));
 });
 
 // ================= 错误处理 =================

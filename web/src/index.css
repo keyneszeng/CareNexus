@@ -22,3 +22,49 @@
   to { opacity: 1; transform: translateY(0); }
 }
 .animate-fade-in { animation: fadeIn 0.18s ease-out forwards; }
+
+/* ===== 设计令牌（评审文档第 14 章）：冷静、可信、有秩序 ===== */
+:root {
+  --brand-primary: #0B4F9E;
+  --brand-secondary: #1768BD;
+  --brand-soft: #E6F1FB;
+  --brand-border: #B9D5F0;
+  --brand-deep: #0A4385;
+  --color-success: #12805C;
+  --color-warning: #B45309;
+  --color-danger: #B91C1C;
+  --page-bg: #F6F8FB;
+  --radius-card: 12px;
+  --radius-control: 10px;
+  --radius-tag: 6px;
+}
+body { background: var(--page-bg); }
+/* 只换主色与 10% 浅底 / 20% 描边，语义色与中性色不变 */
+.bg-sky-50 { background-color: var(--brand-soft) !important; }
+.bg-sky-100 { background-color: #D3E6F7 !important; }
+.bg-sky-500 { background-color: var(--brand-secondary) !important; }
+.bg-sky-600 { background-color: var(--brand-primary) !important; }
+.hover\:bg-sky-700:hover { background-color: var(--brand-deep) !important; }
+.text-sky-600 { color: var(--brand-secondary) !important; }
+.text-sky-700 { color: var(--brand-primary) !important; }
+.border-sky-200 { border-color: var(--brand-border) !important; }
+.border-sky-300 { border-color: #7FAEDC !important; }
+.border-sky-400 { border-color: var(--brand-secondary) !important; }
+.ring-sky-100 { --tw-ring-color: rgba(11, 79, 158, .12) !important; }
+/* 语义色固定映射，危险色不用于普通价格 */
+.text-emerald-600, .text-emerald-700, .text-emerald-800 { color: var(--color-success) !important; }
+.bg-emerald-50 { background-color: #E9F5F0 !important; }
+.border-emerald-200 { border-color: #A9D8C5 !important; }
+.bg-emerald-600 { background-color: var(--color-success) !important; }
+.text-amber-600, .text-amber-700, .text-amber-800 { color: var(--color-warning) !important; }
+.bg-amber-50 { background-color: #FDF3E5 !important; }
+.border-amber-200 { border-color: #F0D3A4 !important; }
+.text-rose-600, .text-rose-700, .text-rose-800 { color: var(--color-danger) !important; }
+.bg-rose-50 { background-color: #FBEBEB !important; }
+.border-rose-200 { border-color: #E9B9B9 !important; }
+/* 圆角三档、阴影一种：卡片用 0.5px 边框，不用阴影 */
+.rounded-xl { border-radius: var(--radius-card) !important; }
+.shadow-sm { box-shadow: none !important; }
+/* 适老化：表单错误放字段下方；点击热区不小于 44px */
+.field-error { display: block; color: var(--color-danger); font-size: 12px; margin-top: 4px; }
+.tap-44 { min-height: 44px; min-width: 44px; }

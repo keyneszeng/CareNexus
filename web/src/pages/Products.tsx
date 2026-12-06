@@ -1,20 +1,21 @@
 import { useEffect, useState } from 'react';
 import { api, money } from '../api';
-import { Product, Scope, TenantConfig } from '../types';
+import { Category, Product, Scope, TenantConfig } from '../types';
 import { BTN, Empty, INPUT, LABEL, Modal, ScopePicker, Tag, toast } from '../ui';
 
 interface FormState {
   id?: string;
-  name: string; sku: string; category: string; spec: string;
+  name: string; sku: string; category: string; categoryId: string; qualificationNo: string; spec: string;
   price: string; stock: string; listings: Scope[];
 }
 
-const emptyForm = (): FormState => ({ name: '', sku: '', category: '', spec: '', price: '20', stock: '50', listings: [] });
+const emptyForm = (): FormState => ({ name: '', sku: '', category: '', categoryId: '', qualificationNo: '', spec: '', price: '20', stock: '50', listings: [] });
 
 export default function Products({ config, tick, refresh }: {
   user: { role: string }; config: TenantConfig | null; tick: number; refresh: () => void;
 }) {
   const [list, setList] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [q, setQ] = useState('');
   const [form, setForm] = useState<FormState | null>(null);
   const [restock, setRestock] = useState<Product | null>(null);
@@ -25,8 +26,9 @@ export default function Products({ config, tick, refresh }: {
 
   useEffect(() => {
     (async () => {
-      const j = await api<Product[]>('/products');
-      if (j.code === 0) setList(j.data);
+      const [p, c] = await Promise.all([api<Product[]>('/products'), api<Category[]>('/categories')]);
+      if (p.code === 0) setList(p.data);
+      if (c.code === 0) setCategories(c.data);
     })();
   }, [tick]);
 
@@ -40,7 +42,7 @@ export default function Products({ config, tick, refresh }: {
     if (form.id) {
       const j = await api(`/products/${form.id}`, {
         method: 'PATCH',
-        body: { name: form.name, sku: form.sku, category: form.category, spec: form.spec, price, stock }
+        body: { name: form.name, sku: form.sku, category: form.category, categoryId: form.categoryId, qualificationNo: form.qualificationNo, spec: form.spec, price, stock }
       });
       if (j.code !== 0) { toast(j.message, 'error'); return; }
       toast('商品信息已更新', 'success');
@@ -48,7 +50,7 @@ export default function Products({ config, tick, refresh }: {
       if (!form.listings.length) { toast('请至少选择一个上架病区', 'warning'); return; }
       const j = await api('/products', {
         method: 'POST',
-        body: { name: form.name, sku: form.sku, category: form.category, spec: form.spec, price, stock, listings: form.listings }
+        body: { name: form.name, sku: form.sku, category: form.category, categoryId: form.categoryId, qualificationNo: form.qualificationNo, spec: form.spec, price, stock, listings: form.listings }
       });
       if (j.code !== 0) { toast(j.message, 'error'); return; }
       toast(`商品【${form.name}】已创建并上架 ${form.listings.length} 个病区`, 'success');
@@ -126,6 +128,12 @@ export default function Products({ config, tick, refresh }: {
                 <td className="py-3 px-3.5 max-w-[240px]">
                   <div className="font-semibold text-slate-800">{p.name}</div>
                   <div className="text-[11px] text-slate-400 mt-0.5 font-mono">{p.sku} · {p.category || '未分类'} · {p.spec}</div>
+                  <div className="flex flex-wrap items-center gap-1 mt-1">
+                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">
+                      {p.goodsType === 'service' ? '服务' : p.goodsType === 'virtual' ? '虚拟' : '实物'}
+                    </span>
+                    {p.qualificationNo && <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px]">资质已填</span>}
+                  </div>
                 </td>
                 <td className="py-3 px-3 font-bold text-slate-900 tabular-nums">{money(p.price)}</td>
                 <td className="py-3 px-3 tabular-nums">
@@ -153,8 +161,9 @@ export default function Products({ config, tick, refresh }: {
                   </button>
                   <button
                     onClick={() => setForm({
-                      id: p.id, name: p.name, sku: p.sku, category: p.category, spec: p.spec,
-                      price: String(p.price), stock: String(p.stock), listings: p.listings
+                      id: p.id, name: p.name, sku: p.sku, category: p.category,
+                      categoryId: p.categoryId || '', qualificationNo: p.qualificationNo || '',
+                      spec: p.spec, price: String(p.price), stock: String(p.stock), listings: p.listings
                     })}
                     className="px-2.5 py-1 text-[11px] font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded"
                   >
@@ -190,8 +199,24 @@ export default function Products({ config, tick, refresh }: {
               <input value={form.sku} onChange={e => setForm({ ...form, sku: e.target.value })} disabled={!!form.id} placeholder="如：SKU-XH-199" className={`${INPUT} font-mono disabled:bg-slate-50`} />
             </div>
             <div>
-              <label className={LABEL}>分类</label>
-              <input value={form.category} onChange={e => setForm({ ...form, category: e.target.value })} placeholder="如：临床护理" className={INPUT} />
+              <label className={LABEL}>商品类目（属性与资质由类目决定）</label>
+              <select
+                value={form.categoryId}
+                onChange={e => {
+                  const c = categories.find(x => x.id === e.target.value);
+                  setForm({ ...form, categoryId: e.target.value, category: c ? c.name : '' });
+                }}
+                className={INPUT}
+              >
+                <option value="">不指定类目</option>
+                {categories.filter(c => c.type !== 'navigation').map(c => (
+                  <option key={c.id} value={c.id}>{c.level > 1 ? '　└ ' : ''}{c.name}（{c.type === 'goods' ? '实物' : c.type === 'service' ? '服务' : '虚拟'}）</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={LABEL}>资质证照编号（类目要求时必填）</label>
+              <input value={form.qualificationNo} onChange={e => setForm({ ...form, qualificationNo: e.target.value })} placeholder="如 医疗器械经营备案凭证编号" className={INPUT} />
             </div>
             <div>
               <label className={LABEL}>规格</label>

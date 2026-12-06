@@ -10,58 +10,107 @@
 
   <view wx:if="{{loading}}" class="loading">加载中…</view>
 
-  <!-- ============ 患者：病区商城 ============ -->
+  <!-- ============ 患者：病区商城（首页重构：病区栏常驻 → 场景入口 → 病区推荐 → 商品） ============ -->
   <view wx:elif="{{tab === 'mall'}}" class="body">
-    <view class="card">
-      <view class="banner-title">{{config.bannerTitle}}</view>
-      <view class="muted">{{config.bannerSub}}</view>
-      <view class="banner-foot">
-        <text class="muted">配送费 ¥{{config.baseFee}}（满 ¥{{config.freeThreshold}} 免）</text>
-        <text class="link" bindtap="showNoticeTip">配送说明 ›</text>
+    <!-- 病区栏常驻：随时确认「送到哪个病区哪张床」 -->
+    <view class="wardbar">
+      <view class="wardbar-main">
+        <view class="wardbar-label">配送至</view>
+        <view class="wardbar-val">{{config.name}} · {{departments[deptIdx].name}} · {{ckFloor}}-{{ckRoom}}-{{ckBedNo}}</view>
+      </view>
+      <picker mode="selector" range="{{departments}}" range-key="name" value="{{deptIdx}}" bindchange="onDept">
+        <view class="link">切换 ›</view>
+      </picker>
+    </view>
+    <view class="wardpick">
+      <picker mode="selector" range="{{campuses}}" range-key="name" value="{{campusIdx}}" bindchange="onCampus">
+        <view class="picker-val">{{campuses[campusIdx].name || '请选择院区'}}</view>
+      </picker>
+      <text wx:if="{{matchedCampus && campuses[campusIdx].id === matchedCampus.id}}" class="located">已定位 {{matchedCampus.distanceKm}} km</text>
+      <text class="link" bindtap="showNoticeTip">配送说明 ›</text>
+    </view>
+
+    <!-- 搜索：整条可点，不做独立搜索按钮 -->
+    <input class="searchbar" placeholder="搜索院内商品 / 护理用品" bindinput="onSearchInput" confirm-type="search" />
+
+    <!-- 场景入口：单一维度 = 患者旅程阶段，从 10 个 icon 收敛 -->
+    <view class="scenes">
+      <view wx:for="{{scenes}}" wx:key="*this" class="scene {{scene === item ? 'on' : ''}}" data-scene="{{item}}" bindtap="switchScene">{{item}}</view>
+    </view>
+
+    <!-- 病区自动推荐：命中即返回，不做个人画像 -->
+    <view wx:if="{{recommend && recommend.products.length > 0}}" class="card reco">
+      <view class="section-title">为你推荐（按病区）</view>
+      <view class="muted">{{recommend.departmentName}} · {{recommend.source === 'dept_mapping' ? '科室映射' : recommend.source === 'campus_hot' ? '院内热销' : '通用兜底'}}</view>
+      <view class="reco-list">
+        <view wx:for="{{recommend.products}}" wx:for-item="rp" wx:key="id" class="reco-chip">
+          <text class="reco-name">{{rp.name}}</text>
+          <text class="price">¥{{rp.price}}</text>
+        </view>
       </view>
     </view>
 
-    <view class="card pickers">
-      <view class="picker-col">
-        <view class="label-row">
-          <text class="label">当前所在院区</text>
-          <text wx:if="{{matchedCampus && campuses[campusIdx].id === matchedCampus.id}}" class="located">已定位</text>
-        </view>
-        <picker mode="selector" range="{{campuses}}" range-key="name" value="{{campusIdx}}" bindchange="onCampus">
-          <view class="picker-val">{{campuses[campusIdx].name || '请选择'}}</view>
-        </picker>
-        <view wx:if="{{matchedCampus && campuses[campusIdx].id === matchedCampus.id}}" class="located-tip">
-          已按定位匹配 · 距您 {{matchedCampus.distanceKm}} km
+    <!-- 简版营销：领券中心 + 我的券（不做拼团 / 秒杀 / 抽奖） -->
+    <view wx:if="{{coupons.length > 0 || myCoupons.length > 0}}" class="card coupon-center">
+      <view class="row">
+        <text class="section-title">优惠券</text>
+        <text class="muted">满减 / 折扣 · 仅抵扣货款</text>
+      </view>
+      <view wx:if="{{coupons.length > 0}}" class="coupon-list">
+        <view wx:for="{{coupons}}" wx:key="id" class="coupon-card">
+          <view class="coupon-amt">{{item.type === 'discount' ? (item.amount * 10) + '折' : '¥' + item.amount}}</view>
+          <view class="coupon-info">
+            <view class="bold">{{item.name}}</view>
+            <view class="muted">满 ¥{{item.threshold}} 可用 · 剩余 {{item.total - item.claimed}} 张</view>
+          </view>
+          <view class="btn mini" data-id="{{item.id}}" bindtap="claimCoupon">领取</view>
         </view>
       </view>
-      <view class="picker-col">
-        <text class="label">配送病区 / 科室</text>
-        <picker mode="selector" range="{{departments}}" range-key="name" value="{{deptIdx}}" bindchange="onDept">
-          <view class="picker-val">{{departments[deptIdx].name || '请选择'}}</view>
-        </picker>
+      <view wx:if="{{myCoupons.length > 0}}" class="coupon-list mine">
+        <view wx:for="{{myCoupons}}" wx:key="id" class="coupon-card {{selectedCoupon === item.id ? 'on' : ''}}" data-id="{{item.id}}" bindtap="selectCoupon">
+          <view class="coupon-amt">{{item.type === 'discount' ? (item.amount * 10) + '折' : '¥' + item.amount}}</view>
+          <view class="coupon-info">
+            <view class="bold">{{item.name}}</view>
+            <view class="muted">满 ¥{{item.threshold}} 可用 · 结算时抵扣</view>
+          </view>
+          <view class="coupon-check">{{selectedCoupon === item.id ? '已选' : '选用'}}</view>
+        </view>
       </view>
     </view>
 
-    <view wx:for="{{products}}" wx:key="id" class="card item">
+    <view wx:for="{{products}}" wx:key="id" class="card item {{item.soldOut ? 'soldout' : ''}}">
       <view class="item-main">
         <view class="bold">{{item.name}}</view>
-        <view class="muted">{{item.spec}} · 余量 {{item.stock}}</view>
+        <view class="muted">{{item.spec}}</view>
+        <view class="muted">余量 {{item.stock}} 件 · {{item.refundPolicy || '未拆封可退'}}</view>
+        <view class="tags">
+          <text wx:if="{{item.serviceTag}}" class="tag service">服务</text>
+          <text wx:if="{{item.soldOut}}" class="tag">售罄</text>
+          <text wx:for="{{item.deliveryAttrs}}" wx:for-item="attr" wx:key="*this" class="tag">{{attr}}</text>
+        </view>
         <view class="price">¥{{item.priceText}}</view>
       </view>
       <view class="qty">
         <view wx:if="{{item.qty > 0}}" class="qbtn" data-id="{{item.id}}" data-delta="-1" bindtap="changeQty">−</view>
         <view wx:if="{{item.qty > 0}}" class="qnum">{{item.qty}}</view>
-        <view id="plus-{{item.id}}" class="qbtn plus" data-id="{{item.id}}" data-delta="1" bindtap="changeQty">+</view>
+        <view wx:if="{{!item.soldOut}}" id="plus-{{item.id}}" class="qbtn plus" data-id="{{item.id}}" data-delta="1" bindtap="changeQty">+</view>
+        <view wx:else class="qbtn disabled">×</view>
       </view>
     </view>
-    <view wx:if="{{products.length === 0}}" class="empty">该病区暂未上架商品</view>
+    <view wx:if="{{products.length === 0}}" class="empty">该病区暂无匹配商品（可切换场景入口查看）</view>
 
+    <!-- 购物车 Bar：两行 + 进度条，配送费只在结算页出现 -->
     <view wx:if="{{cartCount > 0}}" class="cartbar">
-      <view>
-        <view class="bold">已选 {{cartCount}} 件 · 小计 ¥{{cartSubtotal}}</view>
-        <view class="muted">满 ¥{{config.freeThreshold}} 免配送费</view>
+      <view class="progress"><view class="progress-fill" style="width:{{progressPct}}%;"></view></view>
+      <view class="cartbar-row">
+        <view>
+          <view class="muted">已选 {{cartCount}} 件 · 小计</view>
+          <view class="cartbar-price">¥{{cartSubtotal}}</view>
+        </view>
+        <view id="btn-checkout" class="btn" bindtap="openCheckout">去结算</view>
       </view>
-      <view id="btn-checkout" class="btn" bindtap="openCheckout">去结算</view>
+      <view wx:if="{{freeGap > 0}}" class="muted">再买 ¥{{freeGap}} 免配送费{{minOrderAmount > 0 ? ' · 起送 ¥' + minOrderAmount : ''}}</view>
+      <view wx:else class="muted">已满足免配送费条件{{minOrderAmount > 0 ? ' · 起送 ¥' + minOrderAmount : ''}}</view>
     </view>
   </view>
 
@@ -119,6 +168,62 @@
     <view wx:if="{{myOrders.length === 0}}" class="empty">暂无订单</view>
   </view>
 
+  <!-- ============ 患者：服务包履约（开通 → 预约 → 随访） ============ -->
+  <view wx:elif="{{tab === 'service' && role === 'user'}}" class="body">
+    <view class="card">
+      <view class="section-title">我的服务包</view>
+      <view class="muted">支付后由服务专员开通，开通后可选择日期与时段预约</view>
+    </view>
+    <view wx:for="{{serviceOrders}}" wx:key="id" class="card order">
+      <view class="row">
+        <text class="mono bold">{{item.id}}</text>
+        <text class="tag service">{{item.serviceLabel}}</text>
+      </view>
+      <view class="order-items">
+        <view wx:for="{{item.items}}" wx:for-item="it" wx:key="name">{{it.name}} × {{it.qty}}</view>
+      </view>
+      <view wx:if="{{item.bookings.length > 0}}" class="svc-block">
+        <view class="bold">预约排期</view>
+        <view wx:for="{{item.bookings}}" wx:for-item="bk" wx:key="id" class="muted">
+          {{bk.serviceDate}} {{bk.serviceTime}} · {{bk.staffName || '待分配服务专员'}}{{bk.address ? ' · ' + bk.address : ''}}
+        </view>
+      </view>
+      <view wx:if="{{item.visits.length > 0}}" class="svc-block">
+        <view class="bold">随访记录</view>
+        <view wx:for="{{item.visits}}" wx:for-item="vt" wx:key="id" class="muted">
+          {{vt.visitDate}} · {{vt.note || '服务回访'}}
+        </view>
+      </view>
+      <view wx:if="{{item.serviceStatus === 'pending_booking' || item.serviceStatus === 'in_service'}}" class="row" style="margin-top: 12rpx;">
+        <text class="muted">{{item.createdAt}}</text>
+        <view class="btn mini" data-id="{{item.id}}" bindtap="openBooking">预约 / 改约</view>
+      </view>
+    </view>
+    <view wx:if="{{serviceOrders.length === 0}}" class="empty">暂无服务包订单，可在病区商城购买服务类商品</view>
+  </view>
+
+  <!-- ============ 配送员：接单大厅 ============ -->
+  <view wx:elif="{{tab === 'grab' && role === 'rider'}}" class="body">
+    <view class="card">
+      <view class="bold">接单大厅</view>
+      <view class="muted">仅显示您管辖病区、已配货待取货的订单</view>
+    </view>
+    <view wx:for="{{grabOrders}}" wx:key="id" class="card order">
+      <view class="row">
+        <text class="mono bold">{{item.id}}</text>
+        <text class="tag amber">待取货</text>
+      </view>
+      <view class="bold" style="margin-top: 12rpx;">{{item.location}} · {{item.bedNo}}</view>
+      <view class="muted">收货人：{{item.patientName}} · {{item.contactPhone}}</view>
+      <view class="order-items">{{item.itemsText}}</view>
+      <view class="row" style="margin-top: 12rpx;">
+        <text class="muted">{{item.createdAt}}</text>
+        <view class="btn mini" data-id="{{item.id}}" bindtap="grabOrder">抢单</view>
+      </view>
+    </view>
+    <view wx:if="{{grabOrders.length === 0}}" class="empty">当前暂无可抢订单</view>
+  </view>
+
   <!-- ============ 配送员：任务 ============ -->
   <view wx:elif="{{tab === 'tasks'}}" class="body">
     <view class="card">
@@ -136,6 +241,10 @@
       <view wx:if="{{item.status === 'assigned'}}" class="btn" data-id="{{item.id}}" data-next="delivering" bindtap="advance">④ 确认取货并开始配送</view>
       <view wx:if="{{item.status === 'delivering'}}" class="btn success" data-id="{{item.id}}" data-next="delivered" bindtap="advance">⑤ 确认送达病区/床旁</view>
       <view wx:if="{{item.status === 'delivered'}}" class="btn ghost" data-id="{{item.id}}" data-next="completed" bindtap="advance">⑥ 确认订单完成</view>
+      <view wx:if="{{item.status === 'assigned' || item.status === 'delivering'}}" class="row" style="margin-top: 12rpx;">
+        <view class="btn ghost mini" data-id="{{item.id}}" data-note="已取货，配送途中" bindtap="reportTrack">上报配送中</view>
+        <view class="btn ghost mini" data-id="{{item.id}}" data-note="已到达病区，准备交接" bindtap="reportTrack">上报到达</view>
+      </view>
     </view>
     <view wx:if="{{tasks.length === 0}}" class="empty">当前暂无配送任务</view>
   </view>
@@ -284,6 +393,8 @@
         <view class="muted">就诊院区：{{patientProfile.campusName || '未定位'}}</view>
         <view class="muted">配送病区：{{patientProfile.departmentName || '未选择'}}</view>
         <view class="profile-tip">首次下单填写的信息会自动保存，下次结算自动带出</view>
+        <view class="btn ghost mini" style="margin-top: 16rpx;" bindtap="subscribeMessage">{{subscribed ? '已开启配送 / 服务通知' : '开启配送 / 服务通知'}}</view>
+        <view class="muted">下单、接单、送达、退款四类提醒；未配置模板时使用演练日志</view>
       </block>
       <view wx:else class="muted">手机号：{{user.phone}}</view>
     </view>
@@ -341,24 +452,79 @@
         <input id="ck-phone" class="input" type="number" maxlength="11" placeholder="配送员联系您需要" value="{{ckPhone}}" bindinput="onCkPhone" />
       </view>
       <view style="margin-top: 16rpx;">
-        <text class="label">床号 <text class="req">*</text></text>
-        <input id="ck-bed" class="input" placeholder="如：16床" value="{{ckBed}}" bindinput="onCkBed" />
+        <text class="label">床号（楼层 - 房号 - 床号）<text class="req">*</text></text>
+        <view class="bed-row">
+          <input class="input bed" placeholder="楼层" value="{{ckFloor}}" bindinput="onCkFloor" />
+          <text class="bed-sep">-</text>
+          <input class="input bed" placeholder="房号" value="{{ckRoom}}" bindinput="onCkRoom" />
+          <text class="bed-sep">-</text>
+          <input class="input bed" placeholder="床号" value="{{ckBedNo}}" bindinput="onCkBedNo" />
+        </view>
+        <view class="muted">如 9-17-13；禁止纯自由文本，便于配送员准确找床</view>
       </view>
       <view class="row" style="margin-top: 20rpx;">
         <view class="mode {{ckMode === 'delivery' ? 'on' : ''}}" data-mode="delivery" bindtap="setMode">配送到病区</view>
         <view class="mode {{ckMode === 'pickup' ? 'on' : ''}}" data-mode="pickup" bindtap="setMode">到店自取</view>
       </view>
+      <view wx:if="{{ckMode === 'delivery' && minOrderAmount > 0}}" class="muted" style="margin-top: 8rpx;">本病区起送金额 ¥{{minOrderAmount}}，未达不可下单</view>
       <view class="muted" style="margin-top: 12rpx;">配送至：{{departments[deptIdx].name}}（{{campuses[campusIdx].name}}）</view>
+
+      <view wx:if="{{myCoupons.length > 0}}" style="margin-top: 16rpx;">
+        <text class="label">使用优惠券（仅抵扣货款）</text>
+        <view class="coupon-pick {{selectedCoupon === '' ? 'on' : ''}}" data-id="" bindtap="selectCoupon">不使用优惠券</view>
+        <view wx:for="{{myCoupons}}" wx:key="id" class="coupon-pick {{selectedCoupon === item.id ? 'on' : ''}}" data-id="{{item.id}}" bindtap="selectCoupon">
+          <text>{{item.name}}（满 ¥{{item.threshold}}）</text>
+          <text class="price">{{item.type === 'discount' ? (item.amount * 10) + '折' : '-¥' + item.amount}}</text>
+        </view>
+      </view>
+
+      <view style="margin-top: 16rpx;">
+        <text class="label">支付方式</text>
+        <view class="row">
+          <view class="mode {{ckPayChannel === 'wechat' ? 'on' : ''}}" data-channel="wechat" bindtap="setPayChannel">微信支付</view>
+          <view class="mode {{ckPayChannel === 'alipay' ? 'on' : ''}}" data-channel="alipay" bindtap="setPayChannel">支付宝</view>
+        </view>
+        <view class="muted">现金 / 饭卡 / 虚拟卡 / 支票 / 预交金仅预留适配器接口，本期不开放</view>
+      </view>
+
       <view class="row" style="margin-top: 16rpx;">
         <text class="muted">商品小计</text><text class="mono">¥{{cartSubtotal}}</text>
       </view>
       <view class="row">
         <text class="muted">院内配送费</text><text class="mono">¥{{ckFee}}</text>
       </view>
+      <view wx:if="{{couponDiscount !== '0.00'}}" class="row">
+        <text class="muted">优惠券抵扣</text><text class="mono discount">-¥{{couponDiscount}}</text>
+      </view>
       <view class="row">
         <text class="bold">实付合计</text><text class="price">¥{{ckTotal}}</text>
       </view>
-      <view id="btn-pay" class="btn" style="margin-top: 28rpx;" bindtap="submitOrder">微信支付并提交订单</view>
+      <view id="btn-pay" class="btn" style="margin-top: 28rpx;" bindtap="submitOrder">{{ckPayChannel === 'alipay' ? '支付宝支付并提交订单' : '微信支付并提交订单'}}</view>
+    </view>
+  </view>
+
+  <!-- ============ 弹窗：服务预约 ============ -->
+  <view wx:if="{{bookingOrderId}}" class="mask center">
+    <view class="dialog">
+      <view class="row">
+        <text class="bold">预约服务</text>
+        <text class="close" bindtap="closeBooking">×</text>
+      </view>
+      <view class="muted" style="margin-top: 8rpx;">服务订单 {{bookingOrderId}}</view>
+      <view style="margin-top: 20rpx;">
+        <text class="label">服务日期 <text class="req">*</text></text>
+        <picker mode="date" bindchange="onBookingDate">
+          <view class="picker-val">{{bookingDate || '请选择日期'}}</view>
+        </picker>
+      </view>
+      <view style="margin-top: 16rpx;">
+        <text class="label">服务时段 <text class="req">*</text></text>
+        <picker mode="time" value="{{bookingTime}}" bindchange="onBookingTime">
+          <view class="picker-val">{{bookingTime || '请选择时间'}}</view>
+        </picker>
+      </view>
+      <view class="muted" style="margin-top: 12rpx;">服务地点默认为结算时填写的床号，如需变更请联系服务专员</view>
+      <view class="btn" style="margin-top: 28rpx;" bindtap="submitBooking">确认预约</view>
     </view>
   </view>
 
