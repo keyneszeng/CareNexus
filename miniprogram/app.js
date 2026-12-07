@@ -1,7 +1,11 @@
+// WorkBuddy 发布的应用需要带分享码访问；正式发布换成自己的 HTTPS 域名后可移除
+const SHARE_CODE = 'T4ACGK5OAJ';
+const withShare = url => url + (url.indexOf('?') === -1 ? '?' : '&') + 'sharecode=' + SHARE_CODE;
+
 App({
   globalData: {
-    // 真机调试用 HTTPS 隧道；正式发布需换自己的 HTTPS 域名并在微信后台配置 request 合法域名
-    apiBase: 'https://8a4020d3acacc4.app.lhr.life/api/v1',
+    // 真机调试用固定 HTTPS 应用地址；正式发布需换自己的 HTTPS 域名并在微信后台配置 request 合法域名
+    apiBase: 'https://wbapp-vjxq5tu1s2dllhqf2ycywu.apps.workbuddy.host/api/v1',
     // 演示用 AppID → 租户映射；真实 SaaS 由服务端按小程序自身 appid 解析
     appidMap: { wxc21090f69a556c5f: 'wx_yixian_demo' },
     appid: 'wx_yixian_demo',
@@ -27,7 +31,7 @@ App({
   resolveTenant(cb) {
     const that = this;
     wx.request({
-      url: that.globalData.apiBase + '/tenant/resolve?appid=' + that.globalData.appid,
+      url: withShare(that.globalData.apiBase + '/tenant/resolve?appid=' + that.globalData.appid),
       success(res) {
         const d = res.data && res.data.data;
         if (d) {
@@ -45,7 +49,7 @@ App({
   api(path, method, data, cb) {
     const g = this.globalData;
     wx.request({
-      url: g.apiBase + path,
+      url: withShare(g.apiBase + path),
       method: method || 'GET',
       data: data || {},
       header: {
@@ -66,7 +70,7 @@ App({
   loginStaff(phone, password, cb) {
     const that = this;
     wx.request({
-      url: that.globalData.apiBase + '/auth/login',
+      url: withShare(that.globalData.apiBase + '/auth/login'),
       method: 'POST',
       data: { phone, password },
       success(res) {
@@ -91,7 +95,7 @@ App({
   loginPatient(phone, name, cb) {
     const that = this;
     wx.request({
-      url: that.globalData.apiBase + '/auth/patient-login',
+      url: withShare(that.globalData.apiBase + '/auth/patient-login'),
       method: 'POST',
       data: { phone, name, appid: that.globalData.appid },
       success(res) {
@@ -153,7 +157,7 @@ App({
         return;
       }
       wx.request({
-        url: g.apiBase + '/auth/wx-login',
+        url: withShare(g.apiBase + '/auth/wx-login'),
         method: 'POST',
         data: {
           code: code,
