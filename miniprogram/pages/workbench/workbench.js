@@ -189,7 +189,7 @@ Page({
         config: cfg, campuses, campusIdx, departments, deptIdx: 0,
         matchedCampus: matched && matched.id ? matched : null,
         feeBase: String(cfg.baseFee), feeFree: String(cfg.freeThreshold),
-        minOrderAmount: Number(cfg.minOrderAmount) || 0,
+        minOrderAmount: Number((campuses[campusIdx] || {}).minOrderAmount) || 0,
         // FR-OPS-004：主题由租户配置下发，四套预设只换主色与浅底描边
         themeClass: cfg.uiPreset && cfg.uiPreset !== 'medical_blue' ? 'theme_' + cfg.uiPreset : '',
         loading: false

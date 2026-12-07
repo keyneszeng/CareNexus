@@ -164,7 +164,12 @@ const processed = new Set();
 const failed = new Map();
 
 async function scanOnce(cfg) {
-  const tenantCfg = await api('/tenant/config', 'GET', undefined, cfg);
+  let tenantCfg = await api('/tenant/config', 'GET', undefined, cfg);
+  if (tenantCfg.code === 401) {
+    log('登录态已过期，正在自动重新登录…', cfg);
+    await login(cfg);
+    tenantCfg = await api('/tenant/config', 'GET', undefined, cfg);
+  }
   if (tenantCfg.code !== 0) { log('读取租户配置失败：' + tenantCfg.message, cfg); return; }
   if (!tenantCfg.data.autoPrint) {
     log('自动打印未开启（在 Web 后台启用后本服务开始工作）', cfg);
@@ -191,8 +196,12 @@ async function scanOnce(cfg) {
       if (dryRun) {
         log(`[DRY-RUN] 跳过实际打印，PDF：${pdf}`, cfg);
       } else {
-        sendToPrinter(pdf, cfg, tenantCfg.data.printCopies || 1);
-        log(`订单 ${o.id} 已发送到打印机${cfg.printer ? ' ' + cfg.printer : '（系统默认）'}`, cfg);
+        try {
+          sendToPrinter(pdf, cfg, tenantCfg.data.printCopies || 1);
+          log(`订单 ${o.id} 已发送到打印机${cfg.printer ? ' ' + cfg.printer : '（系统默认）'}`, cfg);
+        } finally {
+          try { fs.unlinkSync(pdf); } catch {}
+        }
       }
 
       const adv = await api(`/orders/${o.id}/print-and-advance`, 'POST', {}, cfg);

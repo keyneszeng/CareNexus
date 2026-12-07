@@ -15,20 +15,23 @@
 | 微信小程序 | 微信原生（WXML/WXSS/JS） | 已用接口测试号在开发者工具编译通过 |
 | 认证 | JWT + scrypt 密码哈希 | 白名单手机号登录；患者微信授权登录 |
 
-## 启动
+## 安装与启动
+
+首次使用时分别安装后端和 Web 依赖：
 
 ```bash
-# 后端（端口 8090）
-cd saas-mall/server
-env -u NODE_OPTIONS node index.js
-
-# Web 管理端（端口 5173，已配置 /api 代理到 8090）
-cd saas-mall/web
-env -u NODE_OPTIONS npx vite --host 127.0.0.1 --port 5173
-
-# 小程序：用微信开发者工具导入 saas-mall/miniprogram
-# （project.config.json 已配 urlCheck:false，测试号 AppID wxc21090f69a556c5f）
+npm --prefix server install
+npm --prefix web install
 ```
+
+在两个终端分别启动 API 和 Web 开发服务器：
+
+```bash
+npm run dev:server
+npm run dev:web
+```
+
+小程序使用微信开发者工具导入 `miniprogram/`；静默打印服务的配置和启动方式见 `printer-service/README.md`。
 
 删除 `server/saas-mall.db` 后重启会自动重建演示数据。
 
@@ -42,7 +45,7 @@ env -u NODE_OPTIONS npx vite --host 127.0.0.1 --port 5173
 | 配送员（东院） | 13910002001 | 仅指派给自己的订单 |
 | 医院管理员（省立） | 13920001001 | 省立肿瘤与康复医院 |
 
-患者端：微信授权登录（`wx.login` + 定位），或手机号 + 姓名登录。
+患者端优先使用微信授权登录（`wx.login` + 定位）。手机号 + 姓名仅供本地演示，需设置 `DEMO_PATIENT_LOGIN=true`；生产环境禁用该免验证入口。
 
 ## 核心能力
 
@@ -89,7 +92,8 @@ export WECHAT_PLATFORM_PUBLIC_KEY="$(cat platform_pub.pem)"  # 可选，用于�
 ## 目录
 
 ```
-saas-mall/
+./
+├── package.json # 根目录开发与验证命令
 ├── server/
 │   ├── db.js        # 表结构 + 种子数据（密码 scrypt 哈希）
 │   ├── index.js     # 50+ 接口：认证/租户/商品/订单/支付/退货/白名单/看板
@@ -107,6 +111,12 @@ saas-mall/
     └── README.md    # 配置与运行说明
 ```
 
-## 验证
+## 验证与构建
 
-后端接口黑盒 **126 项全部通过**（见 `验证报告.md`）。Web 端五角色浏览器实测、小程序开发者工具编译与自动化实测均通过。
+```bash
+npm run test:server
+npm run build:web
+npm run check
+```
+
+自动化测试位于 `server/test/`；小程序需在微信开发者工具中编译验证。既有验收结果见 `验证报告.md`，其中数据反映报告生成时的状态。

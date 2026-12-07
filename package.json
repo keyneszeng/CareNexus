@@ -1,0 +1,12 @@
+{
+  "name": "carenexus",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev:server": "npm --prefix server run dev",
+    "dev:web": "npm --prefix web run dev",
+    "build:web": "npm --prefix web run build",
+    "test:server": "npm --prefix server test",
+    "check": "npm run test:server && npm run build:web"
+  }
+}

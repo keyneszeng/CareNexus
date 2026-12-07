@@ -13,10 +13,21 @@ export interface User {
 
 export interface Perms {
   dashboard: boolean;
+  deptPerf: boolean;
   products: boolean;
+  categories: boolean;
   orders: boolean;
   returns: boolean;
+  audit: boolean;
   whitelist: boolean;
+  merchants: boolean;
+  supply: boolean;
+  messages: boolean;
+  decoration: boolean;
+  coupons: boolean;
+  billing: boolean;
+  serviceOrders: boolean;
+  audience: boolean;
   campusManage: boolean;
   grantManage: boolean;
   config: boolean;

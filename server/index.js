@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { db, hashPassword, verifyPassword, fmt } = require('./db');
 const {
-  ERROR_CODES, error:DeliveryError, ok:DeliveryOk, maskPhone, makeLogger,
+  ERROR_CODES, ERROR_MESSAGES, error:DeliveryError, ok:DeliveryOk, maskPhone, makeLogger,
   buildAuthHeaders, verifyCallback, requestWithRetry
 } = require('./external-delivery');
 const deliveryCallbackNonces = new Set();
@@ -88,8 +88,17 @@ function sign(payload) { return jwt.sign(payload, SECRET, { expiresIn: '7d' }); 
 function auth(req, res, next) {
   const h = req.headers.authorization || '';
   if (!h.startsWith('Bearer ')) return res.status(401).json({ code: 401, message: '未登录', data: null });
-  try { req.user = jwt.verify(h.slice(7), SECRET); next(); }
-  catch (e) { return res.status(401).json({ code: 401, message: '登录已过期，请重新登录', data: null }); }
+  try {
+    const decoded = jwt.verify(h.slice(7), SECRET);
+    if (decoded.type === 'staff') {
+      const s = db.prepare('SELECT status,role,tenant_id FROM staff WHERE id=?').get(decoded.id);
+      if (!s || s.status !== 'active') {
+        return res.status(401).json({ code: 401, message: '账号已停用或已移除，请重新登录', data: null });
+      }
+    }
+    req.user = decoded;
+    next();
+  } catch (e) { return res.status(401).json({ code: 401, message: '登录已过期，请重新登录', data: null }); }
 }
 
 // 配置权下发的最小单位：每个模块独立开关，未配置视为开放
@@ -118,7 +127,8 @@ const PERM_PATHS = [
   [/^\/api\/v1\/tenant\/(campuses|departments)/, 'campusManage'],
   [/^\/api\/v1\/tenant\/(points-config|notice|delivery-notice|ui|delivery-fee|print-config|config)/, 'config'],
   [/^\/api\/v1\/categories/, 'categories'],
-  [/^\/api\/v1\/(products|stock-logs)/, 'products'],
+  [/^\/api\/v1\/(products|stock-logs|upload\/image)/, 'products'],
+  [/^\/api\/v1\/delivery\//, 'orders'],
   [/^\/api\/v1\/returns/, 'returns'],
   [/^\/api\/v1\/staff/, 'whitelist'],
   [/^\/api\/v1\/(merchants|settlements)/, 'merchants'],
@@ -148,9 +158,6 @@ function permOfPath(p) {
 function hasPerm(user, permKey, mode) {
   if (!user) return false;
   if (user.role === R.PLATFORM) return true;
-  // 骑手与患者不在「模块读写下发」模型内，是否可用由 requireRole 的角色白名单决定；
-  // 否则骑手推进配送状态会被模块权限矩阵误拦
-  if (user.role === R.RIDER || user.role === R.USER) return true;
   if (user.role !== R.HOSPITAL && user.role !== R.OPS) return false;
   const scope = user.role === R.HOSPITAL ? 'ALL' : (user.tenantId || '');
   const target = user.role === R.HOSPITAL ? R.HOSPITAL : R.OPS;
@@ -176,16 +183,17 @@ function requireRole(...roles) {
     const adminApi = roles.some(r => MANAGERS.includes(r)) && !p.startsWith('/api/v1/mp/');
     // 系统管理员：最高权限，管理端读写全开（平台专属接口仍只限自身）
     if (u.role === R.PLATFORM && adminApi) return next();
-    // 其余角色访问管理端接口：读 / 写分别按授权矩阵判定，默认全关
-    if (adminApi && !platformOnly && !p.startsWith('/api/v1/auth/')) {
+    if (!roles.includes(u.role)) return fail(res, '无权限执行该操作', 403);
+    // 医院管理员与运营管理员访问管理端接口：读 / 写分别按授权矩阵判定，默认全关
+    // 配送员与患者不受管理端权限下发矩阵约束
+    if (adminApi && !platformOnly && !p.startsWith('/api/v1/auth/') && (u.role === R.HOSPITAL || u.role === R.OPS)) {
       const permKey = permOfPath(p);
       const mode = ['GET', 'HEAD'].includes(req.method) ? 'read' : 'write';
       if (!hasPerm(u, permKey, mode)) {
         return fail(res, `该模块${mode === 'read' ? '读' : '写'}权限未下发（${permKey}）`, 403);
       }
     }
-    if (roles.includes(u.role)) return next();
-    return fail(res, '无权限执行该操作', 403);
+    return next();
   };
 }
 
@@ -367,11 +375,20 @@ function closeExpiredOrders() {
       AND created_at <= datetime('now','+8 hours','-15 minutes')`).all();
     for (const o of expired) {
       const tx = db.transaction(() => {
-        db.prepare("UPDATE orders SET status='cancelled',auto_closed_at=? WHERE id=? AND status='pending_payment'").run(fmt(new Date()), o.id);
+        const upd = db.prepare("UPDATE orders SET status='cancelled',auto_closed_at=? WHERE id=? AND status='pending_payment'").run(fmt(new Date()), o.id);
+        if (!upd.changes) return;
+        if (o.coupon_id) {
+          const uc = db.prepare("SELECT id,coupon_id FROM user_coupons WHERE id=? AND order_id=? AND status='used'").get(o.coupon_id, o.id);
+          if (uc) {
+            db.prepare("UPDATE user_coupons SET status='unused',used_at='',order_id='' WHERE id=?").run(uc.id);
+            db.prepare('UPDATE coupons SET used=MAX(0,used-1) WHERE id=?').run(uc.coupon_id);
+          }
+        }
         const items = db.prepare('SELECT product_id,qty FROM order_items WHERE order_id=?').all(o.id);
         items.forEach(it => {
-          const p = db.prepare('SELECT merchant_id FROM products WHERE id=?').get(it.product_id) || {};
-          invRelease(o.tenant_id, o.campus_id, it.product_id, p.merchant_id, it.qty, o.id, 'timeout_job');
+          const p = db.prepare('SELECT merchant_id,goods_type FROM products WHERE id=?').get(it.product_id) || {};
+          if (p.goods_type === 'service') db.prepare('UPDATE products SET sold_count=MAX(0,sold_count-?) WHERE id=?').run(it.qty, it.product_id);
+          else invRelease(o.tenant_id, o.campus_id, it.product_id, p.merchant_id, it.qty, o.id, 'timeout_job');
         });
         payTxWrite(o, String(o.pay_channel || '').includes('支付宝') ? 'alipay' : 'wechat', 'closed', '', o.total_amount);
       });
@@ -452,6 +469,9 @@ app.post('/api/v1/auth/login', (req, res) => {
 
 // 患者/家属：手机号 + 姓名即可（无需密码），订单按手机号归属
 app.post('/api/v1/auth/patient-login', (req, res) => {
+  if (process.env.DEMO_PATIENT_LOGIN !== 'true') {
+    return fail(res, '生产环境已禁用免验证手机号登录，请使用微信授权登录', 403);
+  }
   const { phone, name, appid } = req.body || {};
   if (!phone || !/^1\d{10}$/.test(String(phone))) return fail(res, '请输入正确的 11 位手机号');
   if (!name || String(name).trim().length < 1) return fail(res, '请输入姓名');
@@ -523,8 +543,10 @@ app.post('/api/v1/auth/wx-login', async (req, res) => {
     openid = 'wx_demo_patient';
   }
 
-  const lat = Number(latitude), lng = Number(longitude);
-  const hasGeo = Number.isFinite(lat) && Number.isFinite(lng);
+  const rawLat = latitude !== undefined && latitude !== null && String(latitude).trim() !== '';
+  const rawLng = longitude !== undefined && longitude !== null && String(longitude).trim() !== '';
+  const lat = rawLat ? Number(latitude) : NaN, lng = rawLng ? Number(longitude) : NaN;
+  const hasGeo = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
   const matched = hasGeo ? nearestCampus(t.id, lat, lng) : null;
   const nick = String(nickname || '').trim() || '微信用户';
 
@@ -575,18 +597,11 @@ app.get('/api/v1/auth/me', auth, (req, res) => {
   // 系统管理员全开；其余角色按「读权限」决定菜单可见性，默认全关。
   // 患者 / 骑手的小程序业务菜单不受管理端下发影响。
   const guard = key => hasPerm(u, key, 'read');
-  const perms = {
-    dashboard: guard('dashboard'),
-    products: guard('products'),
-    orders: guard('orders') || u.role === R.RIDER || u.role === R.USER,
-    returns: guard('returns') || u.role === R.USER,
-    whitelist: guard('whitelist'),
-    campusManage: guard('campusManage'),
-    grantManage: guard('grantManage'),
-    config: guard('config'),
-    tenants: u.role === R.PLATFORM,
-    deliveries: guard('deliveries') || u.role === R.RIDER
-  };
+  const perms = Object.fromEntries(CONFIG_MODULES.map(m => [m.key, guard(m.key)]));
+  perms.orders = perms.orders || u.role === R.RIDER || u.role === R.USER;
+  perms.returns = perms.returns || u.role === R.USER;
+  perms.tenants = u.role === R.PLATFORM;
+  perms.deliveries = perms.orders || u.role === R.RIDER;
   ok(res, { ...u, scopes, perms });
 });
 
@@ -594,8 +609,8 @@ app.get('/api/v1/auth/me', auth, (req, res) => {
 app.get('/api/v1/permissions/grants', auth, tenant, requireRole(...MANAGERS), (req, res) => {
   const u = req.user;
   const view = u.role === R.PLATFORM ? 'platform' : u.role === R.HOSPITAL ? 'hospital' : 'ops';
-  const scope = u.role === R.HOSPITAL ? 'ALL' : (u.tenantId || '');
-  const target = u.role === R.OPS ? R.OPS : R.HOSPITAL;
+  const scope = u.role === R.PLATFORM ? 'ALL' : (u.tenantId || '');
+  const target = u.role === R.PLATFORM ? R.HOSPITAL : R.OPS;
   const rows = db.prepare('SELECT perm_key,read_enabled,enabled FROM permission_grants WHERE scope_tenant_id=? AND target_role=?')
     .all(scope, target);
   const map = Object.fromEntries(rows.map(r => [r.perm_key, { read: !!r.read_enabled, write: !!r.enabled }]));
@@ -1099,8 +1114,9 @@ app.post('/api/v1/products', auth, tenant, requireRole(...MANAGERS), (req, res) 
     if (!d || d.campus_id !== l.campusId) return fail(res, '上架病区无效');
     // 院感限制：类目标记禁入 ICU / 隔离 / 新生儿病区时，上架直接拦截（评审文档 9.3）
     const forbidden = cat ? jsonArray(cat.infection_control) : [];
-    const restricted = d.is_icu || d.is_isolation || /新生儿/.test(d.name);
-    if (restricted && forbidden.some(k => ['icu', 'isolation', 'neonatal'].includes(k))) {
+    const blocked = forbidden.some(k =>
+      (!!d.is_icu && k === 'icu') || (!!d.is_isolation && k === 'isolation') || (/新生儿/.test(d.name) && k === 'neonatal'));
+    if (blocked) {
       return fail(res, `【${cat.name}】受院感限制，不可上架至【${d.name}】`);
     }
   }
@@ -1158,7 +1174,7 @@ app.patch('/api/v1/products/:id', auth, tenant, requireRole(...MANAGERS), (req, 
     return fail(res, `该类目需填写资质证照编号：${requiredCerts.join('、')}`);
   // 商品编辑改库存：先校验不能低于已预占，再同步三维库存账（否则下单仍按旧账）
   let stockSync = null;
-  if (b.stock !== undefined && Number(stock) !== Number(p.stock)) {
+  if (b.stock !== undefined && Number(stock) !== Number(p.stock) && p.goods_type !== 'service') {
     const campusId = db.prepare('SELECT campus_id FROM product_listings WHERE product_id=? ORDER BY campus_id LIMIT 1').get(p.id)?.campus_id
       || db.prepare('SELECT id FROM campuses WHERE tenant_id=? ORDER BY sort LIMIT 1').get(p.tenant_id)?.id || '';
     if (campusId) {
@@ -1205,6 +1221,10 @@ app.patch('/api/v1/products/:id', auth, tenant, requireRole(...MANAGERS), (req, 
 app.post('/api/v1/products/:id/restock', auth, tenant, requireRole(...MANAGERS), (req, res) => {
   const p = db.prepare('SELECT * FROM products WHERE id=?').get(req.params.id);
   if (!p || (req.tid !== 'ALL' && p.tenant_id !== req.tid)) return fail(res, '商品不存在', 404);
+  const sc = scopeOf(req);
+  if (sc && (!sc.departmentIds.length || !db.prepare(`SELECT 1 FROM product_listings WHERE product_id=? AND department_id IN (${sc.departmentIds.map(() => '?').join(',')})`).get(p.id, ...sc.departmentIds))) {
+    return fail(res, '无权限操作该商品', 403);
+  }
   const qty = parseInt(req.body?.qty, 10);
   if (!Number.isInteger(qty) || qty <= 0) return fail(res, '补货数量必须为正整数');
   const note = String(req.body?.note || '').trim() || '常规入库';
@@ -1220,6 +1240,10 @@ app.post('/api/v1/products/:id/restock', auth, tenant, requireRole(...MANAGERS),
 app.get('/api/v1/products/:id/listings', auth, tenant, requireRole(...MANAGERS), (req, res) => {
   const p = db.prepare('SELECT * FROM products WHERE id=?').get(req.params.id);
   if (!p || (req.tid !== 'ALL' && p.tenant_id !== req.tid)) return fail(res, '商品不存在', 404);
+  const sc = scopeOf(req);
+  if (sc && (!sc.departmentIds.length || !db.prepare(`SELECT 1 FROM product_listings WHERE product_id=? AND department_id IN (${sc.departmentIds.map(() => '?').join(',')})`).get(p.id, ...sc.departmentIds))) {
+    return fail(res, '无权限查看该商品', 403);
+  }
   ok(res, db.prepare('SELECT campus_id campusId, department_id departmentId FROM product_listings WHERE product_id=?').all(p.id));
 });
 
@@ -1232,8 +1256,9 @@ app.put('/api/v1/products/:id/listings', auth, tenant, requireRole(...MANAGERS),
   for (const l of pairs) {
     const d = db.prepare('SELECT * FROM departments WHERE id=? AND tenant_id=?').get(l.departmentId, p.tenant_id);
     if (!d || d.campus_id !== l.campusId) return fail(res, '上架病区无效');
-    const restricted = d.is_icu || d.is_isolation || /新生儿/.test(d.name);
-    if (restricted && forbidden.some(k => ['icu', 'isolation', 'neonatal'].includes(k))) {
+    const blocked = forbidden.some(k =>
+      (!!d.is_icu && k === 'icu') || (!!d.is_isolation && k === 'isolation') || (/新生儿/.test(d.name) && k === 'neonatal'));
+    if (blocked) {
       return fail(res, `【${cat.name}】受院感限制，不可上架至【${d.name}】`);
     }
   }
@@ -1243,6 +1268,10 @@ app.put('/api/v1/products/:id/listings', auth, tenant, requireRole(...MANAGERS),
     db.prepare('DELETE FROM product_listings WHERE product_id=?').run(p.id);
     const ins = db.prepare('INSERT OR IGNORE INTO product_listings (tenant_id,product_id,campus_id,department_id) VALUES (?,?,?,?)');
     pairs.forEach(l => ins.run(p.tenant_id, p.id, l.campusId, l.departmentId));
+    if (p.goods_type !== 'service') {
+      const camps = [...new Set(pairs.map(l => l.campusId))];
+      camps.forEach(cid => invEnsure(p.tenant_id, cid, p.id, p.merchant_id));
+    }
   });
   tx();
   ok(res, { id: p.id, count: pairs.length });
@@ -1301,7 +1330,7 @@ function locationName(tenantId, campusId, deptId) {
   return d ? `${c.name} · ${d.name}` : c.name;
 }
 
-app.get('/api/v1/orders', auth, tenant, (req, res) => {
+app.get('/api/v1/orders', auth, tenant, requireRole(...STAFF_ROLES, R.USER), (req, res) => {
   if (req.user.role === R.USER && !req.tid) req.tid = req.user.tenantId;
   const { sql, args } = orderScopeSql(req);
   let list = db.prepare(`SELECT o.* FROM orders o WHERE 1=1 ${sql} ORDER BY o.created_at DESC LIMIT 300`).all(...args);
@@ -1313,7 +1342,7 @@ app.get('/api/v1/orders', auth, tenant, (req, res) => {
   ok(res, list.map(orderPayload));
 });
 
-app.get('/api/v1/orders/:id', auth, tenant, (req, res) => {
+app.get('/api/v1/orders/:id', auth, tenant, requireRole(...STAFF_ROLES, R.USER), (req, res) => {
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!o) return fail(res, '订单不存在', 404);
   const { sql, args } = orderScopeSql(req);
@@ -1414,14 +1443,17 @@ app.post('/api/v1/orders', auth, tenant, (req, res) => {
   if (couponId) {
     const uc = db.prepare("SELECT * FROM user_coupons WHERE id=? AND status='unused'").get(couponId);
     if (!uc || uc.tenant_id !== tid) return fail(res, '优惠券不可用');
+    if (req.user.role === R.USER && uc.openid && uc.openid !== req.user.openid) return fail(res, '无权使用他人优惠券', 403);
     const c = db.prepare("SELECT * FROM coupons WHERE id=? AND tenant_id=? AND status='active'").get(uc.coupon_id, tid);
     if (!c) return fail(res, '优惠券不可用');
+    const todayStr = fmt(new Date()).slice(0, 10);
+    if ((c.valid_from && todayStr < c.valid_from) || (c.valid_to && todayStr > c.valid_to)) return fail(res, '优惠券不在有效期内');
     discount = couponDiscount(c, goodsAmount);
     if (!discount) return fail(res, '未达到优惠券使用门槛');
     userCouponId = uc.id;
     templateCouponId = uc.coupon_id;
   }
-  const payableGoods = Math.round((goodsAmount - discount) * 100) / 100;
+  const payableGoods = Math.max(0, Math.round((goodsAmount - discount) * 100) / 100);
   const deliveryFee = allService ? 0 : calcDeliveryFee(t, payableGoods, mode);
   const totalAmount = Math.round((payableGoods + deliveryFee) * 100) / 100;
   const orderType = allService ? 'service' : 'goods';
@@ -1486,6 +1518,12 @@ function canPayOrder(req, o) {
   if (req.user.role === R.USER) {
     const own = req.user.openid ? o.openid === req.user.openid : o.contact_phone === req.user.phone;
     return own && o.tenant_id === req.user.tenantId;
+  }
+  if (req.user.role === R.RIDER) return false;
+  if ((req.user.role === R.HOSPITAL || req.user.role === R.OPS) && !hasPerm(req.user, 'orders', 'write')) return false;
+  if (req.user.role === R.OPS) {
+    const sc = scopeOf(req);
+    if (!sc || !sc.departmentIds.includes(o.department_id)) return false;
   }
   return req.tid === 'ALL' || o.tenant_id === req.tid;
 }
@@ -1608,10 +1646,18 @@ app.post('/api/v1/orders/:id/cancel', auth, tenant, (req, res) => {
   if (o.status !== 'pending_payment') return fail(res, '当前订单状态不可取消');
   const tx = db.transaction(() => {
     db.prepare("UPDATE orders SET status='cancelled', auto_closed_at=? WHERE id=?").run(fmt(new Date()), o.id);
+    if (o.coupon_id) {
+      const uc = db.prepare("SELECT id,coupon_id FROM user_coupons WHERE id=? AND order_id=? AND status='used'").get(o.coupon_id, o.id);
+      if (uc) {
+        db.prepare("UPDATE user_coupons SET status='unused',used_at='',order_id='' WHERE id=?").run(uc.id);
+        db.prepare('UPDATE coupons SET used=MAX(0,used-1) WHERE id=?').run(uc.coupon_id);
+      }
+    }
     const items = db.prepare('SELECT product_id, qty FROM order_items WHERE order_id=?').all(o.id);
     items.forEach(it => {
-      const p = db.prepare('SELECT merchant_id FROM products WHERE id=?').get(it.product_id) || {};
-      invRelease(o.tenant_id, o.campus_id, it.product_id, p.merchant_id, it.qty, o.id, req.user.name || 'system');
+      const p = db.prepare('SELECT merchant_id,goods_type FROM products WHERE id=?').get(it.product_id) || {};
+      if (p.goods_type === 'service') db.prepare('UPDATE products SET sold_count=MAX(0,sold_count-?) WHERE id=?').run(it.qty, it.product_id);
+      else invRelease(o.tenant_id, o.campus_id, it.product_id, p.merchant_id, it.qty, o.id, req.user.name || 'system');
     });
     payTxWrite(o, String(o.pay_channel || '').includes('支付宝') ? 'alipay' : 'wechat', 'closed', '', o.total_amount);
   });
@@ -1669,8 +1715,13 @@ app.post('/api/v1/orders/:id/advance', auth, tenant, requireRole(...STAFF_ROLES)
   if (nextIdx === -1) return fail(res, '目标状态无效');
   if (nextIdx !== curIdx + 1) return fail(res, `请按履约顺序操作，当前状态：${o.status}`);
   if (next === 'assigned') return fail(res, '请通过指派配送员接口进入该状态');
-  // 配送员只能推进自己负责的订单
-  if (req.user.role === R.RIDER && o.rider_id !== req.user.id) return fail(res, '不是你的配送任务', 403);
+  const sc = scopeOf(req);
+  if (sc && !sc.departmentIds.includes(o.department_id)) return fail(res, '无权限操作该订单', 403);
+  // 配送员只能推进自己负责的订单，且仅限取货配送与送达环节
+  if (req.user.role === R.RIDER) {
+    if (o.rider_id !== req.user.id) return fail(res, '不是你的配送任务', 403);
+    if (!['delivering', 'delivered'].includes(next)) return fail(res, '配送员无权推进该状态', 403);
+  }
   if (next === 'delivering' && !o.rider_id) return fail(res, '尚未指派配送员');
   db.prepare('UPDATE orders SET status=? WHERE id=?').run(next, o.id);
   if (next === 'delivered') {
@@ -1688,6 +1739,8 @@ app.post('/api/v1/orders/:id/advance', auth, tenant, requireRole(...STAFF_ROLES)
 app.post('/api/v1/orders/:id/print-and-advance', auth, tenant, requireRole(...MANAGERS), (req, res) => {
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!o || (req.tid !== 'ALL' && o.tenant_id !== req.tid)) return fail(res, '订单不存在', 404);
+  const sc = scopeOf(req);
+  if (sc && !sc.departmentIds.includes(o.department_id)) return fail(res, '无权限操作该订单', 403);
   if (o.pay_status !== 'paid') return fail(res, '订单尚未支付，无法履约');
   // FR-TRD-004：首次打印流转到待配货；后续状态允许补打，但不再改状态
   const first = o.status === 'pending_print';
@@ -1747,6 +1800,9 @@ app.post('/api/v1/orders/:id/reject', auth, tenant, (req, res) => {
 app.get('/api/v1/orders/:id/print', auth, tenant, requireRole(...STAFF_ROLES), (req, res) => {
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!o || (req.tid !== 'ALL' && o.tenant_id !== req.tid)) return fail(res, '订单不存在', 404);
+  if (req.user.role === R.RIDER && o.rider_id !== req.user.id) return fail(res, '无权限查看该配货单', 403);
+  const sc = scopeOf(req);
+  if (sc && !sc.departmentIds.includes(o.department_id)) return fail(res, '无权限查看该配货单', 403);
   const t = getTenantOrFail(o.tenant_id);
   ok(res, {
     brand: t ? t.name : '', orderNo: o.id, bedNo: o.bed_no, patientName: o.patient_name,
@@ -1786,12 +1842,12 @@ function returnPayload(r) {
   return { ...camel(r), refundAmount: Number(r.refund_amount), includeDeliveryFee: !!r.include_delivery_fee, location: locationName(r.tenant_id, r.campus_id, r.department_id) };
 }
 
-app.get('/api/v1/returns', auth, tenant, (req, res) => {
+app.get('/api/v1/returns', auth, tenant, requireRole(...MANAGERS, R.USER), (req, res) => {
   const { sql, args } = returnScopeSql(req);
   ok(res, db.prepare(`SELECT r.* FROM returns r WHERE 1=1 ${sql} ORDER BY r.created_at DESC LIMIT 200`).all(...args).map(returnPayload));
 });
 
-app.post('/api/v1/returns', auth, tenant, (req, res) => {
+app.post('/api/v1/returns', auth, tenant, requireRole(...MANAGERS, R.USER), (req, res) => {
   const b = req.body || {};
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(b.orderId);
   if (!o) return fail(res, '订单不存在', 404);
@@ -1800,6 +1856,8 @@ app.post('/api/v1/returns', auth, tenant, (req, res) => {
     if (!own || o.tenant_id !== req.user.tenantId) return fail(res, '无权限申请该订单退货', 403);
   }
   if (req.tid !== 'ALL' && o.tenant_id !== req.tid) return fail(res, '订单不存在', 404);
+  const sc = scopeOf(req);
+  if (sc && !sc.departmentIds.includes(o.department_id)) return fail(res, '无权限操作该订单', 403);
   if (db.prepare('SELECT 1 FROM returns WHERE order_id=?').get(o.id)) return fail(res, '该订单已提交过退货申请');
   if (!['delivered', 'completed'].includes(o.status)) return fail(res, '订单送达后才能申请退货');
   const item = db.prepare('SELECT * FROM order_items WHERE order_id=? AND product_id=?').get(o.id, b.productId);
@@ -1870,6 +1928,8 @@ app.post('/api/v1/returns/:id/reject', auth, tenant, requireRole(...MANAGERS), (
 app.post('/api/v1/returns/:id/callback-success', auth, tenant, requireRole(...MANAGERS), (req, res) => {
   const r = db.prepare('SELECT * FROM returns WHERE id=?').get(req.params.id);
   if (!r || (req.tid !== 'ALL' && r.tenant_id !== req.tid)) return fail(res, '退货单不存在', 404);
+  const sc = scopeOf(req);
+  if (sc && !sc.departmentIds.includes(r.department_id)) return fail(res, '无权限操作该退货单', 403);
   if (r.status !== 'refund_processing') return fail(res, '当前状态不可接收渠道回调');
   db.prepare("UPDATE returns SET status='refund_succeeded', channel_refund_id=?, refunded_at=? WHERE id=?")
     .run('503' + Date.now(), fmt(new Date()), r.id);
@@ -1879,6 +1939,8 @@ app.post('/api/v1/returns/:id/callback-success', auth, tenant, requireRole(...MA
 app.post('/api/v1/returns/:id/retry', auth, tenant, requireRole(...MANAGERS), (req, res) => {
   const r = db.prepare('SELECT * FROM returns WHERE id=?').get(req.params.id);
   if (!r || (req.tid !== 'ALL' && r.tenant_id !== req.tid)) return fail(res, '退货单不存在', 404);
+  const sc = scopeOf(req);
+  if (sc && !sc.departmentIds.includes(r.department_id)) return fail(res, '无权限操作该退货单', 403);
   if (r.status !== 'refund_failed') return fail(res, '当前无需重试');
   db.prepare("UPDATE returns SET status='refund_processing', fail_reason='' WHERE id=?").run(r.id);
   ok(res, { id: r.id, status: 'refund_processing', outRefundNo: r.out_refund_no });
@@ -1978,14 +2040,14 @@ function dashboardScope(req) {
 
 app.get('/api/v1/dashboard', auth, tenant, requireRole(...MANAGERS), (req, res) => {
   const s = dashboardScope(req);
-  const gross = db.prepare(`SELECT COALESCE(SUM(o.total_amount),0) s FROM orders o WHERE 1=1 ${s.osql}`).get(...s.oargs).s;
+  const gross = db.prepare(`SELECT COALESCE(SUM(o.total_amount),0) s FROM orders o WHERE o.status!='cancelled' ${s.osql}`).get(...s.oargs).s;
   const refunded = db.prepare(`SELECT COALESCE(SUM(r.refund_amount),0) s FROM returns r WHERE r.status='refund_succeeded' ${s.rsql}`).get(...s.rargs).s;
-  const orders = db.prepare(`SELECT COUNT(*) c FROM orders o WHERE 1=1 ${s.osql}`).get(...s.oargs).c;
-  const pending = db.prepare(`SELECT COUNT(*) c FROM orders o WHERE o.status!='completed' ${s.osql}`).get(...s.oargs).c;
+  const orders = db.prepare(`SELECT COUNT(*) c FROM orders o WHERE o.status!='cancelled' ${s.osql}`).get(...s.oargs).c;
+  const pending = db.prepare(`SELECT COUNT(*) c FROM orders o WHERE o.status NOT IN ('completed','cancelled') ${s.osql}`).get(...s.oargs).c;
   const products = db.prepare(`SELECT COUNT(*) c FROM products p WHERE p.status='on_sale' ${s.psql}`).get(...s.pargs).c;
   const lowStock = db.prepare(`SELECT COUNT(*) c FROM products p WHERE p.status='on_sale' AND p.stock<=15 ${s.psql}`).get(...s.pargs).c;
   const pendingReturns = db.prepare(`SELECT COUNT(*) c FROM returns r WHERE r.status IN ('pending','refund_failed') ${s.rsql}`).get(...s.rargs).c;
-  const today = db.prepare(`SELECT COALESCE(SUM(o.total_amount),0) s, COUNT(*) c FROM orders o WHERE date(o.created_at)=date('now','+8 hours') ${s.osql}`).get(...s.oargs);
+  const today = db.prepare(`SELECT COALESCE(SUM(o.total_amount),0) s, COUNT(*) c FROM orders o WHERE o.status!='cancelled' AND date(o.created_at)=date('now','+8 hours') ${s.osql}`).get(...s.oargs);
   ok(res, {
     netRevenue: Math.max(0, Math.round((gross - refunded) * 100) / 100),
     grossRevenue: Math.round(gross * 100) / 100,
@@ -2000,7 +2062,7 @@ app.get('/api/v1/dashboard', auth, tenant, requireRole(...MANAGERS), (req, res) 
 
 app.get('/api/v1/dashboard/revenue', auth, tenant, requireRole(...MANAGERS), (req, res) => {
   const s = dashboardScope(req);
-  const base = `FROM orders o WHERE 1=1 ${s.osql}`;
+  const base = `FROM orders o WHERE o.status!='cancelled' ${s.osql}`;
   const today = db.prepare(`SELECT COALESCE(SUM(o.total_amount),0) s ${base} AND date(o.created_at)=date('now','+8 hours')`).get(...s.oargs).s;
   const month = db.prepare(`SELECT COALESCE(SUM(o.total_amount),0) s ${base} AND strftime('%Y-%m',o.created_at)=strftime('%Y-%m','now','+8 hours')`).get(...s.oargs).s;
   const year = db.prepare(`SELECT COALESCE(SUM(o.total_amount),0) s ${base} AND strftime('%Y',o.created_at)=strftime('%Y','now','+8 hours')`).get(...s.oargs).s;
@@ -2028,7 +2090,7 @@ app.get('/api/v1/dashboard/inventory-ledger', auth, tenant, requireRole(...MANAG
   const products = db.prepare(sql + ' ORDER BY created_at DESC').all(...args).map(p => ({
     id: p.id, sku: p.sku, name: p.name, category: p.category,
     initialStock: p.initial_stock, soldCount: p.sold_count, stock: p.stock, price: Number(p.price),
-    addedTotal: db.prepare('SELECT COALESCE(SUM(delta),0) s FROM stock_logs WHERE product_id=?').get(p.id).s
+    addedTotal: db.prepare('SELECT COALESCE(SUM(delta),0) s FROM stock_logs WHERE product_id=? AND delta>0').get(p.id).s
   }));
   const ids = products.map(p => p.id);
   const logs = ids.length
@@ -2274,9 +2336,11 @@ app.post('/api/v1/rebate-bills/generate', auth, tenant, requireRole(...MANAGERS)
     WHERE o.tenant_id=? AND o.pay_status='paid' AND o.status<>'cancelled'
       AND strftime('%Y-%m',o.created_at)=?
     GROUP BY o.department_id`).all(req.tid, month);
-  const refunds = db.prepare(`SELECT department_id deptId,COALESCE(SUM(refund_amount),0) amt FROM returns
-    WHERE tenant_id=? AND strftime('%Y-%m',created_at)=? AND status IN ('refund_processing','refund_succeeded')
-    GROUP BY department_id`).all(req.tid, month);
+  const refunds = db.prepare(`SELECT r.department_id deptId,
+      COALESCE(SUM(r.refund_amount - CASE WHEN r.include_delivery_fee=1 THEN COALESCE(o.delivery_fee,0) ELSE 0 END),0) amt
+    FROM returns r LEFT JOIN orders o ON o.id=r.order_id
+    WHERE r.tenant_id=? AND strftime('%Y-%m',r.created_at)=? AND r.status IN ('refund_processing','refund_succeeded')
+    GROUP BY r.department_id`).all(req.tid, month);
   const refundMap = new Map(refunds.map(r => [r.deptId, Number(r.amt) || 0]));
   const rate = Number(t.points_rate) || 1, unit = Number(t.rebate_unit_price) || 0.01;
   const created = [];
@@ -2313,13 +2377,15 @@ app.patch('/api/v1/rebate-bills/:id/pay', auth, tenant, requireRole(...MANAGERS)
   const b = db.prepare('SELECT * FROM rebate_bills WHERE id=?').get(req.params.id);
   if (!b || (req.tid !== 'ALL' && b.tenant_id !== req.tid)) return fail(res, '返还单不存在', 404);
   if (b.status !== 'approved') return fail(res, '请先完成财务审核');
+  if (b.payment_status !== 'unpaid') return fail(res, '该返还单已完成打款或挂账');
   const mode = String(req.body?.mode || 'paid');
   if (!['paid', 'on_account', '挂在账'].includes(mode)) return fail(res, '处理方式无效');
+  const normMode = mode === 'on_account' || mode === '挂在账' ? 'on_account' : 'paid';
   db.prepare("UPDATE rebate_bills SET payment_status=?,paid_at=? WHERE id=?")
-    .run(mode === 'on_account' || mode === '挂在账' ? 'on_account' : 'paid', fmt(new Date()), b.id);
-  recordAudit(req, 'rebate_pay', 'rebate_bill', b.id, `返还处理：${mode}`,
-    { before: { paymentStatus: b.payment_status }, after: { paymentStatus: mode } });
-  ok(res, { id: b.id, paymentStatus: mode });
+    .run(normMode, fmt(new Date()), b.id);
+  recordAudit(req, 'rebate_pay', 'rebate_bill', b.id, `返还处理：${normMode}`,
+    { before: { paymentStatus: b.payment_status }, after: { paymentStatus: normMode } });
+  ok(res, { id: b.id, paymentStatus: normMode });
 });
 
 app.patch('/api/v1/rebate-bills/:id/usage', auth, tenant, requireRole(...MANAGERS), (req, res) => {
@@ -2353,7 +2419,7 @@ app.get('/api/v1/analytics/events', auth, tenant, requireRole(...MANAGERS), (req
   const args = [...tc.args];
   if (req.query.event) { sql += ' AND event=?'; args.push(req.query.event); }
   const rows = db.prepare(sql + ' ORDER BY created_at DESC,id DESC LIMIT ' + limit).all(...args)
-    .map(r => ({ ...camel(r), params: jsonArray(r.params) }));
+    .map(r => { let params = {}; try { params = JSON.parse(r.params || '{}'); } catch {} return { ...camel(r), params }; });
   ok(res, rows);
 });
 
@@ -2537,8 +2603,8 @@ app.post('/api/v1/merchants', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL),
   ok(res, { id });
 });
 app.patch('/api/v1/merchants/:id', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
-  const m = db.prepare('SELECT * FROM merchants WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
-  if (!m) return fail(res, '店铺不存在', 404);
+  const m = db.prepare('SELECT * FROM merchants WHERE id=?').get(req.params.id);
+  if (!m || (req.tid !== 'ALL' && m.tenant_id !== req.tid)) return fail(res, '店铺不存在', 404);
   const b = req.body || {};
   const rate = b.commissionRate === undefined ? Number(m.commission_rate) : Number(b.commissionRate);
   if (!Number.isFinite(rate) || rate < 0 || rate > 100) return fail(res, '分成比例应在 0-100 之间');
@@ -2592,15 +2658,16 @@ app.post('/api/v1/settlements/generate', auth, tenant, requireRole(R.PLATFORM, R
   ok(res, { period, created });
 });
 app.patch('/api/v1/settlements/:id/confirm', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
-  const b = db.prepare('SELECT * FROM settlement_bills WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
-  if (!b) return fail(res, '结算单不存在', 404);
+  const b = db.prepare('SELECT * FROM settlement_bills WHERE id=?').get(req.params.id);
+  if (!b || (req.tid !== 'ALL' && b.tenant_id !== req.tid)) return fail(res, '结算单不存在', 404);
+  if (b.status !== 'pending') return fail(res, '仅待确认结算单可确认');
   db.prepare("UPDATE settlement_bills SET status='confirmed', confirmed_at=? WHERE id=?").run(fmt(new Date()), b.id);
   recordAudit(req, 'settlement_confirm', 'settlement', b.id, `确认账期 ${b.period} 结算金额 ${b.settlement_amount}`);
   ok(res, { id: b.id, status: 'confirmed' });
 });
 app.patch('/api/v1/settlements/:id/pay', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
-  const b = db.prepare("SELECT * FROM settlement_bills WHERE id=? AND tenant_id=? AND status='confirmed'").get(req.params.id, req.tid);
-  if (!b) return fail(res, '仅已确认结算单可打款', 404);
+  const b = db.prepare("SELECT * FROM settlement_bills WHERE id=? AND status='confirmed'").get(req.params.id);
+  if (!b || (req.tid !== 'ALL' && b.tenant_id !== req.tid)) return fail(res, '仅已确认结算单可打款', 404);
   db.prepare("UPDATE settlement_bills SET status='paid', paid_at=? WHERE id=?").run(fmt(new Date()), b.id);
   recordAudit(req, 'settlement_pay', 'settlement', b.id, `账期 ${b.period} 打款 ${b.settlement_amount}`);
   ok(res, { id: b.id, status: 'paid' });
@@ -2662,8 +2729,8 @@ app.post('/api/v1/purchase-orders', auth, tenant, requireRole(...MANAGERS), (req
   ok(res, { id, totalAmount: Math.round(total * 100) / 100 });
 });
 app.post('/api/v1/purchase-orders/:id/receive', auth, tenant, requireRole(...MANAGERS), (req, res) => {
-  const po = db.prepare('SELECT * FROM purchase_orders WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
-  if (!po) return fail(res, '入库单不存在', 404);
+  const po = db.prepare('SELECT * FROM purchase_orders WHERE id=?').get(req.params.id);
+  if (!po || (req.tid !== 'ALL' && po.tenant_id !== req.tid)) return fail(res, '入库单不存在', 404);
   if (po.status !== 'draft') return fail(res, '该入库单已处理');
   const tx = db.transaction(() => {
     db.prepare("UPDATE purchase_orders SET status='received', received_at=? WHERE id=?").run(fmt(new Date()), po.id);
@@ -2733,8 +2800,8 @@ app.get('/api/v1/message/templates', auth, tenant, requireRole(...MANAGERS), (re
   ok(res, db.prepare(`SELECT * FROM message_templates WHERE 1=1 ${tc.sql} ORDER BY scene`).all(...tc.args).map(camel));
 });
 app.patch('/api/v1/message/templates/:id', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
-  const t = db.prepare('SELECT * FROM message_templates WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
-  if (!t) return fail(res, '消息模板不存在', 404);
+  const t = db.prepare('SELECT * FROM message_templates WHERE id=?').get(req.params.id);
+  if (!t || (req.tid !== 'ALL' && t.tenant_id !== req.tid)) return fail(res, '消息模板不存在', 404);
   db.prepare('UPDATE message_templates SET template_id=?,enabled=? WHERE id=?')
     .run(req.body?.templateId !== undefined ? String(req.body.templateId) : t.template_id,
       req.body?.enabled ? 1 : 0, t.id);
@@ -2763,8 +2830,8 @@ app.post('/api/v1/decoration/schemas', auth, tenant, requireRole(R.PLATFORM, R.H
   ok(res, { id });
 });
 app.patch('/api/v1/decoration/schemas/:id', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
-  const s = db.prepare('SELECT * FROM page_schemas WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
-  if (!s) return fail(res, '页面方案不存在', 404);
+  const s = db.prepare('SELECT * FROM page_schemas WHERE id=?').get(req.params.id);
+  if (!s || (req.tid !== 'ALL' && s.tenant_id !== req.tid)) return fail(res, '页面方案不存在', 404);
   const b = req.body || {};
   db.prepare('UPDATE page_schemas SET name=?,schema_json=?,page_key=? WHERE id=?')
     .run(b.name !== undefined ? String(b.name) : s.name,
@@ -2773,8 +2840,8 @@ app.patch('/api/v1/decoration/schemas/:id', auth, tenant, requireRole(R.PLATFORM
   ok(res, { id: s.id });
 });
 app.post('/api/v1/decoration/schemas/:id/publish', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
-  const s = db.prepare('SELECT * FROM page_schemas WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
-  if (!s) return fail(res, '页面方案不存在', 404);
+  const s = db.prepare('SELECT * FROM page_schemas WHERE id=?').get(req.params.id);
+  if (!s || (req.tid !== 'ALL' && s.tenant_id !== req.tid)) return fail(res, '页面方案不存在', 404);
   const tx = db.transaction(() => {
     db.prepare("UPDATE page_schemas SET status='published', published_at=? WHERE id=?").run(fmt(new Date()), s.id);
     db.prepare("UPDATE page_schemas SET status='draft' WHERE tenant_id=? AND page_key=? AND id<>? AND status='published'").run(s.tenant_id, s.page_key, s.id);
@@ -2789,8 +2856,8 @@ app.post('/api/v1/decoration/schemas/:id/publish', auth, tenant, requireRole(R.P
   ok(res, { id: s.id, status: 'published' });
 });
 app.post('/api/v1/decoration/schemas/:id/copy', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
-  const s = db.prepare('SELECT * FROM page_schemas WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
-  if (!s) return fail(res, '页面方案不存在', 404);
+  const s = db.prepare('SELECT * FROM page_schemas WHERE id=?').get(req.params.id);
+  if (!s || (req.tid !== 'ALL' && s.tenant_id !== req.tid)) return fail(res, '页面方案不存在', 404);
   const id = genId('ps_');
   db.prepare(`INSERT INTO page_schemas (id,tenant_id,page_key,name,schema_json,status) VALUES (?,?,?,?,?,'draft')`)
     .run(id, s.tenant_id, s.page_key, s.name + '（副本）', s.schema_json);
@@ -2939,8 +3006,9 @@ app.get('/api/v1/mp/storefront', (req, res) => {
 function couponDiscount(coupon, goodsAmount) {
   if (!coupon || Number(coupon.threshold) > goodsAmount) return 0;
   const type = coupon.type === 'discount' ? 'discount' : 'full_reduce';
-  const val = type === 'discount' ? Number(coupon.amount) : Number(coupon.amount);
-  return Math.round((type === 'discount' ? goodsAmount * (1 - val) : val) * 100) / 100;
+  const val = Number(coupon.amount);
+  const raw = type === 'discount' ? (val > 0 && val < 1 ? goodsAmount * (1 - val) : 0) : Math.max(0, val);
+  return Math.min(goodsAmount, Math.round(raw * 100) / 100);
 }
 app.get('/api/v1/coupons', auth, tenant, requireRole(...MANAGERS), (req, res) => {
   const tc = tenantClause(req.tid);
@@ -2953,6 +3021,7 @@ app.post('/api/v1/coupons', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (
   const threshold = Number(b.threshold), amount = Number(b.amount);
   if (!name) return fail(res, '请填写优惠券名称');
   if (!Number.isFinite(threshold) || threshold < 0 || !Number.isFinite(amount) || amount < 0) return fail(res, '门槛与优惠金额必须是非负数字');
+  if (b.type === 'discount' && (amount <= 0 || amount >= 1)) return fail(res, '折扣券折扣率需在 0 到 1 之间（如 0.85 表示 85 折）');
   const id = genId('cp_');
   db.prepare(`INSERT INTO coupons (id,tenant_id,name,type,threshold,amount,total,valid_from,valid_to,scope,scope_value,status)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,'active')`).run(id, req.tid, name,
@@ -2962,8 +3031,8 @@ app.post('/api/v1/coupons', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (
   ok(res, { id });
 });
 app.patch('/api/v1/coupons/:id', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
-  const c = db.prepare('SELECT * FROM coupons WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
-  if (!c) return fail(res, '优惠券不存在', 404);
+  const c = db.prepare('SELECT * FROM coupons WHERE id=?').get(req.params.id);
+  if (!c || (req.tid !== 'ALL' && c.tenant_id !== req.tid)) return fail(res, '优惠券不存在', 404);
   const b = req.body || {};
   db.prepare('UPDATE coupons SET name=?,threshold=?,amount=?,total=?,valid_from=?,valid_to=?,status=? WHERE id=?')
     .run(b.name !== undefined ? String(b.name) : c.name,
@@ -2985,13 +3054,19 @@ app.post('/api/v1/mp/coupons/:id/claim', auth, requireRole(R.USER), (req, res) =
   const c = db.prepare("SELECT * FROM coupons WHERE id=? AND tenant_id=? AND status='active'").get(req.params.id, req.user.tenantId);
   if (!c) return fail(res, '优惠券不存在', 404);
   if (db.prepare('SELECT 1 FROM user_coupons WHERE coupon_id=? AND openid=?').get(c.id, req.user.openid)) return fail(res, '已领取该优惠券');
+  const todayStr = fmt(new Date()).slice(0, 10);
+  if (c.valid_to && todayStr > c.valid_to) return fail(res, '优惠券已过期');
   if (Number(c.claimed) >= Number(c.total)) return fail(res, '优惠券已领完');
+  let okClaim = false;
   const tx = db.transaction(() => {
+    const upd = db.prepare('UPDATE coupons SET claimed=claimed+1 WHERE id=? AND claimed < total').run(c.id);
+    if (!upd.changes) return;
     db.prepare('INSERT INTO user_coupons (id,coupon_id,tenant_id,openid) VALUES (?,?,?,?)')
       .run(genId('uc_'), c.id, c.tenant_id, req.user.openid);
-    db.prepare('UPDATE coupons SET claimed=claimed+1 WHERE id=?').run(c.id);
+    okClaim = true;
   });
   tx();
+  if (!okClaim) return fail(res, '优惠券已领完');
   ok(res, { couponId: c.id });
 });
 app.get('/api/v1/mp/my-coupons', auth, requireRole(R.USER), (req, res) => {
@@ -3054,7 +3129,7 @@ app.get('/api/v1/service/orders', auth, tenant, requireRole(...MANAGERS), (req, 
 });
 app.post('/api/v1/service/orders/:id/activate', auth, tenant, requireRole(...MANAGERS), (req, res) => {
   const o = db.prepare("SELECT * FROM orders WHERE id=? AND order_type='service' AND pay_status='paid'").get(req.params.id);
-  if (!o) return fail(res, '服务订单不存在或未支付', 404);
+  if (!o || (req.tid !== 'ALL' && o.tenant_id !== req.tid)) return fail(res, '服务订单不存在或未支付', 404);
   if (o.service_status !== 'pending_activate') return fail(res, '当前状态不可开通');
   db.prepare("UPDATE orders SET service_status='pending_booking' WHERE id=?").run(o.id);
   recordAudit(req, 'service_activate', 'order', o.id, `服务订单 ${o.id} 已开通`);
@@ -3066,13 +3141,12 @@ app.get('/api/v1/service/bookings', auth, tenant, requireRole(...MANAGERS), (req
   ok(res, db.prepare(`SELECT b.*, o.patient_name, o.contact_phone, o.bed_no FROM service_bookings b
     JOIN orders o ON o.id=b.order_id WHERE 1=1 ${tc.sql.replace(/tenant_id/g, 'b.tenant_id')} ORDER BY b.service_date`).all(...tc.args).map(camel));
 });
-app.post('/api/v1/service/bookings', auth, (req, res) => {
+app.post('/api/v1/service/bookings', auth, tenant, requireRole(...MANAGERS, R.USER), (req, res) => {
   const b = req.body || {};
   const o = db.prepare("SELECT * FROM orders WHERE id=? AND order_type='service'").get(b.orderId);
-  if (!o) return fail(res, '服务订单不存在', 404);
-  if (req.user.role === R.USER) {
-    if (o.openid !== req.user.openid) return fail(res, '无权限预约该订单', 403);
-  }
+  if (!o || (req.tid !== 'ALL' && o.tenant_id !== req.tid)) return fail(res, '服务订单不存在', 404);
+  if (o.pay_status !== 'paid') return fail(res, '服务订单尚未支付，不可预约');
+  if (req.user.role === R.USER && o.openid !== req.user.openid) return fail(res, '无权限预约该订单', 403);
   if (!b.serviceDate || !b.serviceTime) return fail(res, '请选择服务日期与时间');
   const id = genId('bk_');
   const tx = db.transaction(() => {
@@ -3085,8 +3159,8 @@ app.post('/api/v1/service/bookings', auth, (req, res) => {
   ok(res, { id });
 });
 app.patch('/api/v1/service/bookings/:id', auth, tenant, requireRole(...MANAGERS), (req, res) => {
-  const bk = db.prepare('SELECT * FROM service_bookings WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
-  if (!bk) return fail(res, '预约不存在', 404);
+  const bk = db.prepare('SELECT * FROM service_bookings WHERE id=?').get(req.params.id);
+  if (!bk || (req.tid !== 'ALL' && bk.tenant_id !== req.tid)) return fail(res, '预约不存在', 404);
   db.prepare('UPDATE service_bookings SET staff_name=?,status=?,note=? WHERE id=?')
     .run(req.body?.staffName !== undefined ? String(req.body.staffName) : bk.staff_name,
       req.body?.status || bk.status, req.body?.note !== undefined ? String(req.body.note) : bk.note, bk.id);
@@ -3099,7 +3173,7 @@ app.get('/api/v1/service/visits', auth, tenant, requireRole(...MANAGERS), (req, 
 app.post('/api/v1/service/visits', auth, tenant, requireRole(...MANAGERS), (req, res) => {
   if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
   const b = req.body || {};
-  const o = db.prepare("SELECT * FROM orders WHERE id=? AND order_type='service'").get(b.orderId);
+  const o = db.prepare("SELECT * FROM orders WHERE id=? AND tenant_id=? AND order_type='service'").get(b.orderId, req.tid);
   if (!o) return fail(res, '服务订单不存在', 404);
   const content = String(b.content || '').trim();
   if (!content) return fail(res, '请填写随访记录');
@@ -3113,10 +3187,10 @@ app.post('/api/v1/service/visits', auth, tenant, requireRole(...MANAGERS), (req,
   recordAudit(req, 'service_visit', 'order', o.id, `新增随访记录${b.complete ? '，服务已完成' : ''}`);
   ok(res, { orderId: o.id });
 });
-app.post('/api/v1/service/agreements', auth, (req, res) => {
+app.post('/api/v1/service/agreements', auth, tenant, requireRole(...MANAGERS, R.USER), (req, res) => {
   const b = req.body || {};
   const o = db.prepare("SELECT * FROM orders WHERE id=? AND order_type='service'").get(b.orderId);
-  if (!o) return fail(res, '服务订单不存在', 404);
+  if (!o || (req.tid !== 'ALL' && o.tenant_id !== req.tid)) return fail(res, '服务订单不存在', 404);
   if (req.user.role === R.USER && o.openid !== req.user.openid) return fail(res, '无权限签署该协议', 403);
   const text = String(b.agreementText || '本人已知悉：本服务包为健康管理服务，不替代诊疗；服务按约定次数与周期提供。');
   db.prepare(`INSERT INTO service_agreements (id,tenant_id,order_id,openid,agreement_text,signed_at)
@@ -3135,7 +3209,7 @@ app.get('/api/v1/mp/service/orders', auth, requireRole(R.USER), (req, res) => {
 });
 app.get('/api/v1/mp/service/visits', auth, requireRole(R.USER), (req, res) => {
   ok(res, db.prepare(`SELECT v.* FROM service_visits v JOIN orders o ON o.id=v.order_id
-    WHERE o.openid=? ORDER BY v.visit_date DESC`).all(req.user.openid).map(camel));
+    WHERE o.tenant_id=? AND o.openid=? ORDER BY v.visit_date DESC`).all(req.user.tenantId, req.user.openid).map(camel));
 });
 
 // ==================== 独立骑手端：接单 / 轨迹 / 送达 ====================
@@ -3148,19 +3222,23 @@ app.get('/api/v1/rider/available-orders', auth, tenant, requireRole(R.RIDER), (r
 app.post('/api/v1/orders/:id/accept', auth, tenant, requireRole(R.RIDER), (req, res) => {
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!o || o.tenant_id !== req.user.tenantId) return fail(res, '订单不存在', 404);
-  if (o.status !== 'prepared') return fail(res, '当前订单不可接单');
-  // 快递到家与已交外部系统的订单不进入院内骑手流程
-  if (!['bed', 'delivery'].includes(String(o.delivery_mode))) return fail(res, '该订单为快递到家，不可由院内骑手接单', 409);
-  if (o.rider_source === 'third_party') return fail(res, '该订单已交由外部配送，不可接单', 409);
+  if (o.pay_status !== 'paid') return fail(res, '订单尚未支付，不可接单');
+  if (o.status !== 'prepared' || o.rider_id) return fail(res, '当前订单不可接单');
+  if (o.rider_source === 'third_party') return fail(res, '第三方配送订单不可由院内配送员抢单', 409);
+  if (normalizeDeliveryMode(o.delivery_mode) !== 'bed') return fail(res, '仅配送到病床订单可由院内配送员接单', 409);
   const deptIds = db.prepare('SELECT department_id FROM staff_scopes WHERE staff_id=?').all(req.user.id).map(r => r.department_id);
   if (deptIds.length && !deptIds.includes(o.department_id)) return fail(res, '不在您的管辖范围内', 403);
   const riderName = db.prepare('SELECT name FROM staff WHERE id=?').get(req.user.id)?.name || req.user.name || '配送员';
+  let accepted = false;
   const tx = db.transaction(() => {
-    db.prepare("UPDATE orders SET rider_id=?,status='assigned',accepted_at=? WHERE id=?").run(req.user.id, fmt(new Date()), o.id);
+    const upd = db.prepare("UPDATE orders SET rider_id=?,status='assigned',accepted_at=? WHERE id=? AND status='prepared' AND rider_id=''").run(req.user.id, fmt(new Date()), o.id);
+    if (!upd.changes) return;
     db.prepare(`INSERT INTO delivery_tracks (tenant_id,order_id,rider_id,location_name,note) VALUES (?,?,?,?,?)`)
       .run(o.tenant_id, o.id, req.user.id, '配送员已接单', '接单');
+    accepted = true;
   });
   tx();
+  if (!accepted) return fail(res, '订单已被其他配送员接单', 409);
   recordAudit(req, 'order_accept', 'order', o.id, `配送员 ${riderName} 抢单成功`);
   pushMessage('order_accepted', o, { riderName });
   ok(res, { id: o.id, status: 'assigned' });
@@ -3265,6 +3343,8 @@ app.delete('/api/v1/delivery/providers/:id', auth, tenant, requireRole(R.PLATFOR
 app.post('/api/v1/delivery/orders/:id/assign-provider', auth, tenant, requireRole(...MANAGERS), (req, res) => {
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!o || (req.tid !== 'ALL' && o.tenant_id !== req.tid)) return fail(res, '订单不存在', 404);
+  const sc = scopeOf(req);
+  if (sc && !sc.departmentIds.includes(o.department_id)) return fail(res, '无权限操作该订单', 403);
   if (o.status !== 'prepared') return fail(res, '仅配货完成订单可切换配送来源', 409);
   if (o.delivery_mode === 'pickup') return fail(res, '自取订单无需外部配送');
   const providerId = String(req.body?.providerId || '');
@@ -3280,6 +3360,8 @@ app.post('/api/v1/delivery/orders/:id/assign-provider', auth, tenant, requireRol
 app.post('/api/v1/orders/:id/dispatch', auth, tenant, requireRole(...MANAGERS), async (req, res) => {
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!o || (req.tid !== 'ALL' && o.tenant_id !== req.tid)) return fail(res, '订单不存在', 404);
+  const sc = scopeOf(req);
+  if (sc && !sc.departmentIds.includes(o.department_id)) return fail(res, '无权限操作该订单', 403);
   if (o.rider_source !== 'third_party') return fail(res, '仅第三方配送订单可下发', 409);
   if (o.status !== 'prepared') return fail(res, '仅配货完成订单可下发', 409);
   const p = db.prepare('SELECT * FROM delivery_providers WHERE id=? AND tenant_id=?').get(o.delivery_provider_id, o.tenant_id);
@@ -3347,14 +3429,17 @@ app.post('/api/v1/delivery/callback/:providerId', (req, res) => {
     deliveryLog({ level: 'info', action: 'callback', provider: p.code, orderId, eventId, idempotent: true });
     return ok(res, { idempotent: true, orderId });
   }
+  if (['completed', 'cancelled'].includes(o.status)) {
+    return res.status(409).json({ code: ERROR_CODES.STATUS_CONFLICT, message: ERROR_MESSAGES[ERROR_CODES.STATUS_CONFLICT], timestamp: fmt(new Date()) });
+  }
   const next = DELIVERY_STATUS_MAP[String(b.status || '').toLowerCase()];
   if (!next) return res.status(400).json({ code: ERROR_CODES.INVALID_PARAM, message: '未知配送状态：' + b.status, timestamp: fmt(new Date()) });
   const rider = b.rider || {};
   const loc = b.location || {};
   const tx = db.transaction(() => {
     db.prepare('INSERT INTO delivery_callback_events (tenant_id,provider_id,event_id) VALUES (?,?,?)').run(p.tenant_id, p.id, eventId);
-    db.prepare(`UPDATE orders SET status=?,rider_source='third_party',external_order_id=?,external_rider_id=?,external_rider_name=?
-      WHERE id=?`).run(next, String(b.externalOrderId || o.external_order_id || ''), String(rider.id || ''), String(rider.name || ''), o.id);
+    db.prepare(`UPDATE orders SET status=?,rider_source='third_party',external_order_id=?,external_rider_id=?,external_rider_name=?,delivered_at=CASE WHEN ?='delivered' THEN ? ELSE delivered_at END
+      WHERE id=?`).run(next, String(b.externalOrderId || o.external_order_id || ''), String(rider.id || ''), String(rider.name || ''), next, fmt(new Date()), o.id);
     if (loc.latitude !== undefined || loc.longitude !== undefined || loc.name) {
       db.prepare(`INSERT INTO delivery_tracks
         (tenant_id,order_id,rider_id,latitude,longitude,location_name,note,source,provider_id,external_track_id)
@@ -3363,15 +3448,19 @@ app.post('/api/v1/delivery/callback/:providerId', (req, res) => {
     }
   });
   tx();
+  if (next === 'delivered') pushMessage('order_delivered', o);
   recordAudit({ tid: p.tenant_id, user: { name: p.name, role: 'external_provider' } }, 'delivery_callback', 'order', o.id,
     `外部配送状态回传 ${b.status} → ${next}，骑手 ${rider.name || '-'}，事件 ${eventId}`);
   deliveryLog({ level: 'info', action: 'callback', provider: p.code, orderId, eventId, status: next });
   ok(res, { id: o.id, status: next, riderSource: 'third_party' });
 });
 
-app.get('/api/v1/orders/:id/delivery-status', auth, tenant, (req, res) => {
+app.get('/api/v1/orders/:id/delivery-status', auth, tenant, requireRole(...STAFF_ROLES, R.USER), (req, res) => {
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!o || (req.tid !== 'ALL' && o.tenant_id !== req.tid)) return fail(res, '订单不存在', 404);
+  const { sql, args } = orderScopeSql(req);
+  const visible = db.prepare(`SELECT 1 x FROM orders o WHERE o.id=? ${sql}`).get(o.id, ...args);
+  if (!visible) return fail(res, '无权限查看该订单配送状态', 403);
   const logs = db.prepare("SELECT action,http_status,external_code,success,attempts,duration_ms,error_code,error_message,created_at FROM delivery_dispatch_logs WHERE order_id=? ORDER BY created_at DESC LIMIT 20").all(o.id).map(camel);
   const tracks = db.prepare("SELECT source,provider_id,latitude,longitude,location_name,note,created_at FROM delivery_tracks WHERE order_id=? ORDER BY created_at").all(o.id).map(camel);
   ok(res, {
