@@ -79,8 +79,8 @@ npm run dev:web
 ## 验证
 
 ```bash
-npm run check       # 单元测试 + Web 构建
-npm run test:all    # 单测 + 三套黑盒回归（需先启动 API）
+npm run check       # 单元测试 + Web 生产构建
+npm run test:all    # 单测 + 三套多角色黑盒回归（自动启动 API）
 ```
 
 当前基线：单测 15/15、核心回归 38/38、角色路径 53/53、修复专项 16/16，Web 构建通过。
