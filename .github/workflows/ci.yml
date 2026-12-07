@@ -31,7 +31,7 @@ jobs:
         run: npm ci
 
       - name: Install server dependencies
-        run: npm --prefix server ci
+        run: npm --prefix server install
 
       - name: Install web dependencies
         run: npm --prefix web ci
