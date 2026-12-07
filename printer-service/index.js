@@ -16,6 +16,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const cp = require('child_process');
+const DELIVERY_MODE_LABEL = { bed: '配送到病床', delivery: '配送到病床', express: '快递到家', pickup: '到店自取' };
 
 const ARGS = process.argv.slice(2);
 const once = ARGS.includes('--once');
@@ -104,7 +105,7 @@ function buildTextSheet(o) {
     `送达院区病区：${o.location}`,
     `床号：${o.bedNo}`,
     `收货人：${o.patientName}    联系电话：${o.contactPhone}`,
-    `履约方式：${o.deliveryMode === 'pickup' ? '到店自取' : '配送到病区'}`,
+    `履约方式：${DELIVERY_MODE_LABEL[o.deliveryMode] || '配送到病床'}`,
     dash,
     '商品清单：'
   ];

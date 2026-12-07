@@ -378,6 +378,28 @@ function closeExpiredOrders() {
 }
 
 function jsonArray(v) { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } }
+// 配送标签：bed 配送到病床 / express 快递到家 / pickup 到店自取
+// delivery 为历史取值，统一归一为 bed，保证存量订单与前端老请求可继续工作
+const DELIVERY_MODES = Object.freeze([
+  { value: 'bed', label: '配送到病床' },
+  { value: 'express', label: '快递到家' },
+  { value: 'pickup', label: '到店自取' }
+]);
+const DELIVERY_MODE_VALUES = DELIVERY_MODES.map(m => m.value);
+function normalizeDeliveryMode(v) {
+  const s = String(v || '').trim();
+  if (s === 'delivery') return 'bed';
+  return DELIVERY_MODE_VALUES.includes(s) ? s : '';
+}
+function deliveryModeLabel(v) {
+  const s = normalizeDeliveryMode(v);
+  return DELIVERY_MODES.find(m => m.value === s)?.label || '配送到病床';
+}
+function normalizeDeliveryModes(v, fallback) {
+  const raw = Array.isArray(v) ? v : jsonArray(v);
+  const out = [...new Set(raw.map(normalizeDeliveryMode).filter(Boolean))];
+  return out.length ? out : (fallback || ['bed', 'pickup']);
+}
 
 // 数据库 snake_case → 接口 camelCase
 function camel(row) {
@@ -387,13 +409,19 @@ function camel(row) {
   return out;
 }
 
+let orderSeqCache = { day: '', last: 0 };
 function orderSeq(tenantId) {
   const d = new Date();
   const p = n => String(n).padStart(2, '0');
   const day = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`;
-  const like = `ORD${day}%`;
-  const c = db.prepare('SELECT COUNT(*) c FROM orders WHERE id LIKE ?').get(like).c;
-  return `ORD${day}${String(c + 1).padStart(3, '0')}`;
+  // COUNT(*) 在同一毫秒内会取到相同序号导致主键冲突；改为进程内原子递增，
+  // 跨天或重启时从当日最大订单号续接，保持 ORD+日期+序号 的格式不变
+  if (orderSeqCache.day !== day) {
+    const max = db.prepare('SELECT MAX(id) id FROM orders WHERE id LIKE ?').get(`ORD${day}%`)?.id;
+    orderSeqCache = { day, last: max ? (parseInt(String(max).slice(11), 10) || 0) : 0 };
+  }
+  orderSeqCache.last += 1;
+  return `ORD${day}${String(orderSeqCache.last).padStart(3, '0')}`;
 }
 
 // ================= 健康检查 =================
@@ -998,6 +1026,7 @@ function withListings(products) {
   return products.map(p => ({
     ...camel(p),
     price: Number(p.price),
+    deliveryModes: normalizeDeliveryModes(p.delivery_modes),
     listings: db.prepare('SELECT campus_id campusId, department_id departmentId FROM product_listings WHERE product_id=?').all(p.id)
   }));
 }
@@ -1053,6 +1082,9 @@ app.post('/api/v1/products', auth, tenant, requireRole(...MANAGERS), (req, res) 
   const qualificationNo = String(b.qualificationNo || '').trim();
   if (requiredCerts.length && !qualificationNo) return fail(res, `该类目需填写资质证照编号：${requiredCerts.join('、')}`);
   const goodsType = cat ? cat.type : 'goods';
+  // 配送标签：上架时必须至少支持一种，非法值一律拒绝
+  const deliveryModes = normalizeDeliveryModes(b.deliveryModes, []);
+  if (!deliveryModes.length) return fail(res, '请至少选择一种配送标签（配送到病床/快递到家/到店自取）');
   // 服务类商品无库存，按名额/次数控制
   const finalStock = goodsType === 'service' ? 0 : stock;
   const listings = Array.isArray(b.listings) ? b.listings : [];
@@ -1071,10 +1103,10 @@ app.post('/api/v1/products', auth, tenant, requireRole(...MANAGERS), (req, res) 
   const id = genId('p_');
   const tx = db.transaction(() => {
     db.prepare(`INSERT INTO products
-      (id,tenant_id,sku,name,category,spec,price,initial_stock,stock,sold_count,status,category_id,goods_type,qualification_no,image_url)
-      VALUES (?,?,?,?,?,?,?,?,?,0,'on_sale',?,?,?,?)`)
+      (id,tenant_id,sku,name,category,spec,price,initial_stock,stock,sold_count,status,category_id,goods_type,qualification_no,image_url,delivery_modes)
+      VALUES (?,?,?,?,?,?,?,?,?,0,'on_sale',?,?,?,?,?)`)
       .run(id, req.tid, sku, name, cat ? cat.name : String(b.category || ''), String(b.spec || ''), price,
-        finalStock, finalStock, cat ? cat.id : '', goodsType, qualificationNo, String(b.imageUrl || ''));
+        finalStock, finalStock, cat ? cat.id : '', goodsType, qualificationNo, String(b.imageUrl || ''), JSON.stringify(deliveryModes));
     const ins = db.prepare('INSERT OR IGNORE INTO product_listings (tenant_id,product_id,campus_id,department_id) VALUES (?,?,?,?)');
     listings.forEach(l => ins.run(req.tid, id, l.campusId, l.departmentId));
     // FR-INV-001：新建商品即为每个上架院区建立独立库存账
@@ -1100,6 +1132,10 @@ app.patch('/api/v1/products/:id', auth, tenant, requireRole(...MANAGERS), (req, 
     return fail(res, '无权限操作该商品', 403);
   }
   const b = req.body || {};
+  const deliveryModes = b.deliveryModes !== undefined
+    ? normalizeDeliveryModes(b.deliveryModes, [])
+    : normalizeDeliveryModes(p.delivery_modes);
+  if (!deliveryModes.length) return fail(res, '请至少选择一种配送标签（配送到病床/快递到家/到店自取）');
   const price = b.price === undefined ? Number(p.price) : Number(b.price);
   const stock = b.stock === undefined ? p.stock : parseInt(b.stock, 10);
   if (!Number.isFinite(price) || price < 0) return fail(res, '单价必须是非负数字');
@@ -1116,11 +1152,19 @@ app.patch('/api/v1/products/:id', auth, tenant, requireRole(...MANAGERS), (req, 
     || b.qualificationNo !== undefined;
   if (requiredCerts.length && !qualificationNo && certRelevant)
     return fail(res, `该类目需填写资质证照编号：${requiredCerts.join('、')}`);
-  db.prepare('UPDATE products SET name=?,category=?,spec=?,price=?,stock=?,status=?,category_id=?,qualification_no=?,image_url=? WHERE id=?')
+  db.prepare('UPDATE products SET name=?,category=?,spec=?,price=?,stock=?,status=?,category_id=?,qualification_no=?,image_url=?,delivery_modes=? WHERE id=?')
     .run(b.name ? String(b.name).trim() : p.name,
       b.category !== undefined ? String(b.category) : (cat ? cat.name : p.category),
       b.spec !== undefined ? String(b.spec) : p.spec, price, stock, status, categoryId, qualificationNo,
-      b.imageUrl !== undefined ? String(b.imageUrl) : p.image_url, p.id);
+      b.imageUrl !== undefined ? String(b.imageUrl) : p.image_url, JSON.stringify(deliveryModes), p.id);
+  if (b.deliveryModes !== undefined) {
+    const before = normalizeDeliveryModes(p.delivery_modes);
+    if (JSON.stringify(before) !== JSON.stringify(deliveryModes)) {
+      recordAudit(req, 'product_delivery_modes_update', 'product', p.id,
+        `配送标签 ${before.map(deliveryModeLabel).join('/')} → ${deliveryModes.map(deliveryModeLabel).join('/')}`,
+        { before: { deliveryModes: before }, after: { deliveryModes } });
+    }
+  }
   if (b.price !== undefined && Number(b.price) !== Number(p.price)) {
     recordAudit(req, 'product_price_update', 'product', p.id, `单价 ${Number(p.price).toFixed(2)} → ${price.toFixed(2)}`,
       { before: { price: Number(p.price) }, after: { price } });
@@ -1281,7 +1325,9 @@ app.post('/api/v1/orders', auth, tenant, (req, res) => {
   if (remark.length > 50) return fail(res, '备注不能超过 50 字');
   const bed = normalizeBedNo(bedRaw);
   if (!bed.ok) return fail(res, bed.message);
-  const mode = b.deliveryMode === 'pickup' ? 'pickup' : 'delivery';
+  const rawMode = b.deliveryMode;
+  const mode = rawMode === undefined || rawMode === '' ? 'bed' : normalizeDeliveryMode(rawMode);
+  if (!mode) return fail(res, '配送方式无效（配送到病床/快递到家/到店自取）');
   const dept = db.prepare('SELECT * FROM departments WHERE id=? AND tenant_id=?').get(b.departmentId, tid);
   if (!dept) return fail(res, '配送病区无效');
   if (dept.status === 'disabled') return fail(res, '该病区已停用，请选择其他病区');
@@ -1311,6 +1357,8 @@ app.post('/api/v1/orders', auth, tenant, (req, res) => {
     if (restricted && blocked) return fail(res, `【${p.name}】受院感限制，本病区暂不可配送`);
     const scopes = jsonArray(p.audience_scope);
     if (scopes.length && !scopes.includes(audienceType)) return fail(res, `【${p.name}】不对当前人群销售`);
+    const supportModes = normalizeDeliveryModes(p.delivery_modes);
+    if (!supportModes.includes(mode)) return fail(res, `【${p.name}】不支持${deliveryModeLabel(mode)}`);
     merged.set(p.id, (merged.get(p.id) || 0) + it.qty);
   }
   const allService = [...merged.keys()].every(pid => prods.find(x => x.id === pid)?.goods_type === 'service');
@@ -1331,7 +1379,7 @@ app.post('/api/v1/orders', auth, tenant, (req, res) => {
   }
   goodsAmount = Math.round(goodsAmount * 100) / 100;
   // 起送金额：按院区配置，未达不可下单（会员只保留这一项）
-  if (mode === 'delivery' && !allService && goodsAmount < minOrderAmount) {
+  if (mode !== 'pickup' && !allService && goodsAmount < minOrderAmount) {
     return fail(res, `未达起送金额 ${minOrderAmount.toFixed(2)} 元，还差 ${(minOrderAmount - goodsAmount).toFixed(2)} 元`);
   }
   // 优惠券：简版满减 / 折扣，不做拼团秒杀抽奖
@@ -1629,7 +1677,7 @@ app.post('/api/v1/orders/:id/assign', auth, tenant, requireRole(...MANAGERS), (r
   // FR-DLV-002：已指派 / 配送中可改派，必须填写原因并留痕
   const reassign = ['assigned', 'delivering'].includes(o.status);
   if (o.status !== 'prepared' && !reassign) return fail(res, '仅「配货完成·待指派」或已指派订单可指派配送员');
-  if (o.delivery_mode === 'pickup') return fail(res, '自取订单无需指派配送员');
+  if (normalizeDeliveryMode(o.delivery_mode) !== 'bed') return fail(res, '仅配送到病床订单可指派院内配送员');
   const reason = String(req.body?.reason || '').trim();
   if (reassign && !reason) return fail(res, '改派需填写原因');
   const riderId = String(req.body?.riderId || '');
@@ -2387,6 +2435,7 @@ app.get('/api/v1/mp/products', (req, res) => {
       return {
         id: p.id, sku: p.sku, name: p.name, category: p.category, spec: p.spec,
         imageUrl: p.image_url || '',
+        deliveryModes: normalizeDeliveryModes(p.delivery_modes),
         price: Number(p.price), stock: p.goods_type === 'service' ? 0 : available,
         saleable: !unavailableReason, unavailableReason,
         goodsType: p.goods_type || 'goods', categoryType: cat ? cat.type : 'goods',
@@ -3060,7 +3109,7 @@ app.get('/api/v1/mp/service/visits', auth, requireRole(R.USER), (req, res) => {
 app.get('/api/v1/rider/available-orders', auth, tenant, requireRole(R.RIDER), (req, res) => {
   const deptIds = db.prepare('SELECT department_id FROM staff_scopes WHERE staff_id=?').all(req.user.id).map(r => r.department_id);
   const rows = db.prepare(`SELECT o.* FROM orders o WHERE o.tenant_id=? AND o.status='prepared'
-    AND o.rider_id='' AND o.delivery_mode='delivery' ORDER BY o.created_at`).all(req.user.tenantId);
+    AND o.rider_id='' AND o.delivery_mode IN ('bed','delivery') ORDER BY o.created_at`).all(req.user.tenantId);
   ok(res, rows.filter(o => !deptIds.length || deptIds.includes(o.department_id)).map(orderPayload));
 });
 app.post('/api/v1/orders/:id/accept', auth, tenant, requireRole(R.RIDER), (req, res) => {

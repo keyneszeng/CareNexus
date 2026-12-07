@@ -1,4 +1,4 @@
-import { PrintData } from './types';
+import { PrintData, deliveryModeText } from './types';
 
 // 生成 A4 配货单 HTML，按份数重复排版
 function buildPrintHtml(o: PrintData, copies: number): string {
@@ -18,7 +18,7 @@ function buildPrintHtml(o: PrintData, copies: number): string {
       </div>
       <div class="field"><b>送达病区床号：</b>${escapeHtml(o.location)} · ${escapeHtml(o.bedNo)}</div>
       <div class="field"><b>收货人：</b>${escapeHtml(o.patientName)} · ${escapeHtml(o.contactPhone)}</div>
-      <div class="field"><b>履约方式：</b>${o.deliveryMode === 'pickup' ? '到店自取' : '配送到病区'}</div>
+      <div class="field"><b>履约方式：</b>${deliveryModeText(o.deliveryMode)}</div>
       <table>
         <thead><tr>
           <th style="text-align:left;padding:7px 8px;background:#f3f4f6;">商品</th>

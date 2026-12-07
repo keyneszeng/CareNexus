@@ -143,6 +143,7 @@
             </view>
             <view class="prod-name" data-id="{{item.id}}" bindtap="onProductTap">{{item.name}}</view>
             <view class="prod-spec">{{item.spec}}</view>
+            <view wx:if="{{item.deliveryTagText}}" class="prod-delivery">{{item.deliveryTagText}}</view>
             <view class="prod-foot">
               <text class="price">¥{{item.priceText}}</text>
               <view wx:if="{{item.qty > 0}}" class="qbtn" data-id="{{item.id}}" data-delta="-1" bindtap="changeQty">−</view>
@@ -189,6 +190,7 @@
             </view>
             <view class="category-name">{{item.name}}</view>
             <view class="category-price">¥{{item.priceText}}</view>
+            <view wx:if="{{item.deliveryTagText}}" class="category-delivery">{{item.deliveryTagText}}</view>
           </view>
         </view>
         <view wx:if="{{products.length === 0}}" class="empty">该分类暂无商品</view>
@@ -571,11 +573,12 @@
         </view>
         <view class="muted">如 9-17-13；禁止纯自由文本，便于配送员准确找床</view>
       </view>
-      <view class="row" style="margin-top: 20rpx;">
-        <view class="mode {{ckMode === 'delivery' ? 'on' : ''}}" data-mode="delivery" bindtap="setMode">配送到病区</view>
-        <view class="mode {{ckMode === 'pickup' ? 'on' : ''}}" data-mode="pickup" bindtap="setMode">到店自取</view>
+      <view class="row mode-row" style="margin-top: 20rpx;">
+        <view wx:for="{{deliveryOptions}}" wx:key="value"
+          class="mode {{ckMode === item.value ? 'on' : ''}} {{item.disabled ? 'disabled' : ''}}"
+          data-mode="{{item.value}}" data-disabled="{{item.disabled}}" bindtap="setMode">{{item.label}}</view>
       </view>
-      <view wx:if="{{ckMode === 'delivery' && minOrderAmount > 0}}" class="muted" style="margin-top: 8rpx;">本病区起送金额 ¥{{minOrderAmount}}，未达不可下单</view>
+      <view wx:if="{{ckMode !== 'pickup' && minOrderAmount > 0}}" class="muted" style="margin-top: 8rpx;">本病区起送金额 ¥{{minOrderAmount}}，未达不可下单</view>
       <view class="muted" style="margin-top: 12rpx;">配送至：{{departments[deptIdx].name}}（{{campuses[campusIdx].name}}）</view>
 
       <view wx:if="{{myCoupons.length > 0}}" style="margin-top: 16rpx;">

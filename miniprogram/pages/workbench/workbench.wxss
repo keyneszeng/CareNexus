@@ -193,16 +193,19 @@
 .notice-item { font-size: 24rpx; color: #475569; margin-top: 12rpx; line-height: 1.6; }
 .close { font-size: 40rpx; color: #94a3b8; padding: 0 12rpx; }
 
+.mode-row { gap: 10rpx; }
 .mode {
   flex: 1;
+  min-width: 0;
   text-align: center;
-  padding: 16rpx 0;
+  padding: 14rpx 4rpx;
   border: 2rpx solid #e2e8f0;
   border-radius: 12rpx;
-  font-size: 24rpx;
+  font-size: 22rpx;
   color: #64748b;
 }
 .mode.on { border-color: var(--brand-border); background: var(--brand-soft); color: var(--brand-secondary); font-weight: 600; }
+.mode.disabled { opacity: 0.42; background: #f1f5f9; color: #94a3b8; }
 
 .btn.mini { padding: 10rpx 20rpx; font-size: 22rpx; border-radius: 12rpx; }
 
@@ -462,6 +465,8 @@
 }
 .prod-name { font-size: 24rpx; color: #142b42; font-weight: 600; padding: 14rpx 14rpx 0; line-height: 1.35; height: 66rpx; overflow: hidden; }
 .prod-spec { font-size: 20rpx; color: #94a3b8; padding: 2rpx 14rpx 0; height: 34rpx; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.prod-delivery { font-size: 18rpx; color: var(--brand-secondary); padding: 0 14rpx 4rpx; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.category-delivery { font-size: 17rpx; color: var(--brand-secondary); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 6rpx 4rpx; }
 .prod-foot { display: flex; align-items: center; gap: 10rpx; padding: 8rpx 14rpx 16rpx; }
 .prod-foot .price { font-size: 30rpx; margin-right: auto; }
 .prod-qty { min-width: 30rpx; text-align: center; font-size: 24rpx; font-weight: 700; }

@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
 import { api, money } from '../api';
-import { Category, Product, Scope, TenantConfig } from '../types';
+import { Category, DELIVERY_MODE_OPTIONS, Product, Scope, TenantConfig, deliveryModeText } from '../types';
 import { BTN, Empty, INPUT, LABEL, Modal, ScopePicker, Tag, toast } from '../ui';
 
 interface FormState {
   id?: string;
   name: string; sku: string; category: string; categoryId: string; qualificationNo: string; spec: string;
-  price: string; stock: string; imageUrl: string; listings: Scope[];
+  price: string; stock: string; imageUrl: string; deliveryModes: string[]; listings: Scope[];
 }
 
-const emptyForm = (): FormState => ({ name: '', sku: '', category: '', categoryId: '', qualificationNo: '', spec: '', price: '20', stock: '50', imageUrl: '', listings: [] });
+const emptyForm = (): FormState => ({ name: '', sku: '', category: '', categoryId: '', qualificationNo: '', spec: '', price: '20', stock: '50', imageUrl: '', deliveryModes: ['bed', 'pickup'], listings: [] });
 
 export default function Products({ config, tick, refresh }: {
   user: { role: string }; config: TenantConfig | null; tick: number; refresh: () => void;
@@ -52,10 +52,11 @@ export default function Products({ config, tick, refresh }: {
     if (!form.name.trim() || !form.sku.trim()) { toast('请填写商品名称与 SKU', 'error'); return; }
     if (!Number.isFinite(price) || price < 0) { toast('单价必须是非负数字', 'error'); return; }
     if (!Number.isInteger(stock) || stock < 0) { toast('库存必须是非负整数', 'error'); return; }
+    if (!form.deliveryModes.length) { toast('请至少选择一种配送标签', 'error'); return; }
     if (form.id) {
       const j = await api(`/products/${form.id}`, {
         method: 'PATCH',
-        body: { name: form.name, sku: form.sku, category: form.category, categoryId: form.categoryId, qualificationNo: form.qualificationNo, spec: form.spec, price, stock, imageUrl: form.imageUrl }
+        body: { name: form.name, sku: form.sku, category: form.category, categoryId: form.categoryId, qualificationNo: form.qualificationNo, spec: form.spec, price, stock, imageUrl: form.imageUrl, deliveryModes: form.deliveryModes }
       });
       if (j.code !== 0) { toast(j.message, 'error'); return; }
       toast('商品信息已更新', 'success');
@@ -63,7 +64,7 @@ export default function Products({ config, tick, refresh }: {
       if (!form.listings.length) { toast('请至少选择一个上架病区', 'warning'); return; }
       const j = await api('/products', {
         method: 'POST',
-        body: { name: form.name, sku: form.sku, category: form.category, categoryId: form.categoryId, qualificationNo: form.qualificationNo, spec: form.spec, price, stock, imageUrl: form.imageUrl, listings: form.listings }
+        body: { name: form.name, sku: form.sku, category: form.category, categoryId: form.categoryId, qualificationNo: form.qualificationNo, spec: form.spec, price, stock, imageUrl: form.imageUrl, deliveryModes: form.deliveryModes, listings: form.listings }
       });
       if (j.code !== 0) { toast(j.message, 'error'); return; }
       toast(`商品【${form.name}】已创建并上架 ${form.listings.length} 个病区`, 'success');
@@ -149,6 +150,9 @@ export default function Products({ config, tick, refresh }: {
                       {p.goodsType === 'service' ? '服务' : p.goodsType === 'virtual' ? '虚拟' : '实物'}
                     </span>
                     {p.qualificationNo && <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px]">资质已填</span>}
+                    {(p.deliveryModes || []).map(m => (
+                      <span key={m} className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 text-[10px]">{deliveryModeText(m)}</span>
+                    ))}
                   </div>
                 </td>
                 <td className="py-3 px-3 font-bold text-slate-900 tabular-nums">{money(p.price)}</td>
@@ -180,6 +184,7 @@ export default function Products({ config, tick, refresh }: {
                       id: p.id, name: p.name, sku: p.sku, category: p.category,
                       categoryId: p.categoryId || '', qualificationNo: p.qualificationNo || '',
                       imageUrl: p.imageUrl || '',
+                      deliveryModes: p.deliveryModes?.length ? p.deliveryModes : ['bed', 'pickup'],
                       spec: p.spec, price: String(p.price), stock: String(p.stock), listings: p.listings
                     })}
                     className="px-2.5 py-1 text-[11px] font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded"
@@ -230,6 +235,26 @@ export default function Products({ config, tick, refresh }: {
                   <option key={c.id} value={c.id}>{c.level > 1 ? '　└ ' : ''}{c.name}（{c.type === 'goods' ? '实物' : c.type === 'service' ? '服务' : '虚拟'}）</option>
                 ))}
               </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className={LABEL}>配送标签（可多选，至少一项；下单时按商品能力限制可选方式）</label>
+              <div className="flex flex-wrap gap-2">
+                {DELIVERY_MODE_OPTIONS.map(m => {
+                  const on = form.deliveryModes.includes(m.value);
+                  return (
+                    <button
+                      key={m.value}
+                      type="button"
+                      title={m.hint}
+                      onClick={() => setForm({ ...form, deliveryModes: on ? form.deliveryModes.filter(x => x !== m.value) : [...form.deliveryModes, m.value] })}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition ${on ? 'bg-sky-600 text-white border-sky-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}
+                    >
+                      {on ? '✓ ' : ''}{m.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="text-[11px] text-slate-400 mt-1">快递到家由外部配送系统承运；仅配送到病床订单进入院内骑手接单大厅。</div>
             </div>
             <div>
               <label className={LABEL}>资质证照编号（类目要求时必填）</label>

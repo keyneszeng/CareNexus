@@ -171,6 +171,7 @@ CREATE TABLE IF NOT EXISTS products (
   transit_stock INTEGER DEFAULT 0,
   safety_stock INTEGER DEFAULT 0,
   image_url TEXT DEFAULT '',
+  delivery_modes TEXT DEFAULT '["bed","pickup"]',
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
   UNIQUE(tenant_id, sku)
 );
@@ -740,7 +741,8 @@ ensureColumns('products', [
   ['qualification_no', "TEXT DEFAULT ''"], ['audience_scope', "TEXT DEFAULT '[]'"],
   ['merchant_id', "TEXT DEFAULT ''"], ['locked_stock', 'INTEGER DEFAULT 0'],
   ['transit_stock', 'INTEGER DEFAULT 0'], ['safety_stock', 'INTEGER DEFAULT 0'],
-  ['image_url', "TEXT DEFAULT ''"]
+  ['image_url', "TEXT DEFAULT ''"],
+  ['delivery_modes', "TEXT DEFAULT '[\"bed\",\"pickup\"]'"]
 ]);
 ensureColumns('orders', [
   ['dept_snapshot', "TEXT DEFAULT ''"], ['bed_no_std', "TEXT DEFAULT ''"], ['audience_type', "TEXT DEFAULT 'patient'"],

@@ -1,5 +1,13 @@
 const app = getApp();
 
+// 配送标签：bed 配送到病床 / express 快递到家 / pickup 到店自取；delivery 为历史别名
+const MODE_TEXT = { bed: '配送到病床', delivery: '配送到病床', express: '快递到家', pickup: '到店自取' };
+const DELIVERY_OPTIONS = [
+  { value: 'bed', label: '配送到病床' },
+  { value: 'express', label: '快递到家' },
+  { value: 'pickup', label: '到店自取' }
+];
+
 const ROLE_NAME = {
   platform_admin: '系统总管理员',
   hospital_admin: '医院管理员',
@@ -59,7 +67,7 @@ function decorateOrder(o) {
     totalText: Number(o.totalAmount || 0).toFixed(2),
     goodsText: Number(o.goodsAmount || 0).toFixed(2),
     feeText: Number(o.deliveryFee || 0).toFixed(2),
-    modeText: o.deliveryMode === 'pickup' ? '到店自取' : '配送到病区',
+    modeText: MODE_TEXT[o.deliveryMode] || '配送到病床',
     itemsText: (o.items || []).map(i => i.name + ' × ' + i.qty).join('；')
   });
 }
@@ -82,7 +90,8 @@ Page({
     myOrders: [], myReturns: [],
     showNotice: false, showCheckout: false,
     ckPatient: '', ckPhone: '', ckBed: '', ckFloor: '', ckRoom: '', ckBedNo: '',
-    ckMode: 'delivery', ckPayChannel: 'wechat', ckFee: '0.00', ckTotal: '0.00',
+    ckMode: 'bed', deliveryOptions: DELIVERY_OPTIONS.map(o => Object.assign({}, o, { disabled: false })),
+    ckPayChannel: 'wechat', ckFee: '0.00', ckTotal: '0.00',
     minOrderAmount: 0, scene: '全部', mpSearchQuery: '', recommend: null, freeGap: '0.00', progressPct: 0,
     scenes: ['全部', '入院必备', '住院期间', '术后康复', '居家管理', '科室导航'],
     // 参照院内商城版式：双排分类宫格，scene 仍复用原有筛选逻辑，不改变业务口径
@@ -386,6 +395,7 @@ Page({
         const inCart = cart.find(c => c.productId === p.id);
         return Object.assign({}, p, {
           imageUrl: p.imageUrl || '',
+          deliveryTagText: (p.deliveryModes || []).map(m => MODE_TEXT[m] || m).join(' / '),
           priceText: Number(p.price).toFixed(2), qty: inCart ? inCart.qty : 0,
           // FR-GDS-005：不可售商品不隐藏，明确文案且禁止加购
           soldOut: !p.saleable,
@@ -497,12 +507,29 @@ Page({
     if (Number(delta) > 0) this.track('add_to_cart', { productId: id, qty: Number(delta), departmentId: (this.data.departments[this.data.deptIdx] || {}).id || '' });
   },
 
+  // 购物车中全部商品都支持的配送方式才可选，避免用户选了被后端拒绝
+  computeDeliveryOptions(cart, products) {
+    if (!cart || !cart.length) return DELIVERY_OPTIONS.map(o => Object.assign({}, o, { disabled: false }));
+    let allowed = null;
+    cart.forEach(c => {
+      const p = (products || []).find(x => x.id === c.productId);
+      const modes = p && p.deliveryModes && p.deliveryModes.length ? p.deliveryModes : ['bed', 'pickup'];
+      allowed = allowed === null ? modes.slice() : allowed.filter(m => modes.indexOf(m) >= 0);
+    });
+    if (!allowed || !allowed.length) allowed = ['bed'];
+    return DELIVERY_OPTIONS.map(o => Object.assign({}, o, { disabled: allowed.indexOf(o.value) < 0 }));
+  },
+
   recalc(products, cart) {
     let count = 0, sub = 0;
     cart.forEach(c => { count += c.qty; sub += c.price * c.qty; });
     const threshold = Number(this.data.config?.freeThreshold) || 0;
+    const deliveryOptions = this.computeDeliveryOptions(cart, products);
+    const active = deliveryOptions.find(o => o.value === this.data.ckMode && !o.disabled);
+    const ckMode = active ? this.data.ckMode : (deliveryOptions.find(o => !o.disabled) || DELIVERY_OPTIONS[0]).value;
     this.setData({
       products, cart, cartCount: count, cartSubtotal: sub.toFixed(2),
+      deliveryOptions, ckMode,
       freeGap: Math.max(0, threshold - sub).toFixed(2),
       progressPct: threshold > 0 ? Math.min(100, Math.round(sub / threshold * 100)) : 100,
       couponDiscount: this.calcCouponDiscount(sub).toFixed(2)
@@ -513,7 +540,7 @@ Page({
     const cfg = this.data.config;
     const sub = Number(this.data.cartSubtotal);
     const min = Number(this.data.minOrderAmount) || 0;
-    if (this.data.ckMode === 'delivery' && sub < min) {
+    if (this.data.ckMode !== 'pickup' && sub < min) {
       wx.showToast({ title: '未达起送金额 ' + min.toFixed(2) + ' 元，还差 ' + (min - sub).toFixed(2) + ' 元', icon: 'none' });
       return;
     }
@@ -526,10 +553,15 @@ Page({
 
   setMode(e) {
     const mode = e.currentTarget.dataset.mode;
+    const disabled = e.currentTarget.dataset.disabled;
+    if (disabled === true || disabled === 'true') {
+      wx.showToast({ title: '购物车内有商品不支持该配送方式', icon: 'none' });
+      return;
+    }
     const cfg = this.data.config;
     const sub = Number(this.data.cartSubtotal);
     const min = Number(this.data.minOrderAmount) || 0;
-    if (mode === 'delivery' && sub < min) {
+    if (mode !== 'pickup' && sub < min) {
       wx.showToast({ title: '未达本病区起送金额 ' + min.toFixed(2) + ' 元', icon: 'none' });
       return;
     }

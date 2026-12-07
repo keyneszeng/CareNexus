@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, money } from '../api';
-import { Order, PrintData, Rider, TenantConfig } from '../types';
+import { Order, PrintData, Rider, TenantConfig, deliveryModeText } from '../types';
 import { ORDER_STEPS, stepMeta } from '../theme';
 import { BTN, Empty, INPUT, Modal, Tag, toast } from '../ui';
 import { printInHiddenFrame } from '../print';
@@ -183,7 +183,7 @@ export default function Orders({ user, config, tick, refresh }: {
                   </span>
                 </div>
                 <div className="md:col-span-2 text-slate-500">
-                  履约方式：{o.deliveryMode === 'pickup' ? '到店自取' : '配送到病区'}
+                  履约方式：{deliveryModeText(o.deliveryMode)}
                   {o.riderName && <span className="ml-3">配送员：<span className="text-slate-700 font-medium">{o.riderName}</span></span>}
                 </div>
               </div>
@@ -212,7 +212,7 @@ export default function Orders({ user, config, tick, refresh }: {
           <div className="space-y-1">
             <div><span className="text-slate-400">送达病区床号：</span><span className="font-semibold">{printData.location} · {printData.bedNo}</span></div>
             <div><span className="text-slate-400">收货人：</span><span className="font-semibold">{printData.patientName} · {printData.contactPhone}</span></div>
-            <div><span className="text-slate-400">履约方式：</span><span>{printData.deliveryMode === 'pickup' ? '到店自取' : '配送到病区'}</span></div>
+            <div><span className="text-slate-400">履约方式：</span><span>{deliveryModeText(printData.deliveryMode)}</span></div>
           </div>
           <table className="w-full text-left text-xs border border-slate-200 rounded-lg overflow-hidden">
             <thead className="bg-slate-50 text-slate-600">

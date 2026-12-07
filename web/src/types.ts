@@ -91,8 +91,23 @@ export interface Product {
   goodsType: 'goods' | 'service' | 'virtual';
   qualificationNo: string;
   imageUrl: string;
+  deliveryModes: string[];
   listings: Scope[];
   createdAt: string;
+}
+
+// 配送标签：bed 配送到病床 / express 快递到家 / pickup 到店自取；delivery 为历史别名
+export const DELIVERY_MODE_OPTIONS = [
+  { value: 'bed', label: '配送到病床', hint: '由院内配送员送至病区床号' },
+  { value: 'express', label: '快递到家', hint: '交由外部快递寄送到家' },
+  { value: 'pickup', label: '到店自取', hint: '患者或家属到院自提' }
+];
+
+export function deliveryModeText(v?: string): string {
+  const map: Record<string, string> = {
+    bed: '配送到病床', delivery: '配送到病床', express: '快递到家', pickup: '到店自取'
+  };
+  return map[v || ''] || '配送到病床';
 }
 
 export interface OrderItem { productId: string; name: string; qty: number; price: number; }
@@ -105,7 +120,7 @@ export interface Order {
   bedNo: string;
   patientName: string;
   contactPhone: string;
-  deliveryMode: 'delivery' | 'pickup';
+  deliveryMode: 'bed' | 'express' | 'pickup' | 'delivery';
   status: string;
   riderId: string;
   riderName: string;
