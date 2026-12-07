@@ -236,7 +236,8 @@ function calcDeliveryFee(tenant, subtotal, mode) {
 }
 
 function genId(prefix) {
-  return prefix + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+  // 批量事务可能在同一毫秒内生成大量 ID；使用 64-bit 随机后缀，避免短随机数碰撞导致整批写入回滚。
+  return prefix + Date.now().toString(36) + crypto.randomBytes(8).toString('hex');
 }
 
 // ============ 评审落地：支付渠道 / 床号规范 / 审计 ============
