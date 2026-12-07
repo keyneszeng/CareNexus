@@ -2,7 +2,11 @@
 // 用法：node scripts/zip-fixes-regression.js（需先启动后端，并开启 DEMO_PATIENT_LOGIN=true）
 const fs = require('fs');
 const path = require('path');
-const B = 'http://127.0.0.1:8090/api/v1';
+const B = (process.env.CARENA_TEST_BASE_URL || 'http://127.0.0.1:8090') + '/api/v1';
+if (!process.env.CARENA_DB_PATH || !process.env.CARENA_TEST_BASE_URL) {
+  console.error('请通过 npm run test:regression 使用隔离测试数据库运行本脚本');
+  process.exit(2);
+}
 const SERVER = path.join(__dirname, '..', 'server');
 const Database = require(path.join(SERVER, 'node_modules', 'better-sqlite3'));
 const results = [];
@@ -40,7 +44,7 @@ async function T(id, category, name, input, expected, run, judge) {
 const isCode = c => r => r && r.code === c;
 
 (async () => {
-  const db = new Database(path.join(SERVER, 'saas-mall.db'));
+  const db = new Database(process.env.CARENA_DB_PATH);
   const grantsBefore = db.prepare('SELECT * FROM permission_grants').all();
   const createdCoupons = [],
     createdOrders = [],
@@ -52,6 +56,45 @@ const isCode = c => r => r && r.code === c;
   const H1 = await login('13910001001');
   const O1 = await login('13910001002');
   const R1 = await login('13910002001');
+  const riderIdentity = db.prepare("SELECT id,role,tenant_id FROM staff WHERE phone='13910002001'").get();
+  await T(
+    'Z17',
+    '认证与授权',
+    '员工角色变更后旧 token 立即失效',
+    'R1 登录 → 数据库将该员工角色改为 ops_admin → GET /rider/available-orders',
+    '401，旧 token 不得继续使用骑手身份',
+    async () => {
+      if (!riderIdentity) return { code: -1, message: '演示骑手账号不存在' };
+      db.prepare("UPDATE staff SET role='ops_admin' WHERE id=?").run(riderIdentity.id);
+      try {
+        const r = await api('/rider/available-orders', { token: R1, tenant: 't_01' });
+        return { code: r.code, message: r.message };
+      } finally {
+        db.prepare('UPDATE staff SET role=? WHERE id=?').run(riderIdentity.role, riderIdentity.id);
+      }
+    },
+    r => r.code === 401
+  );
+
+  await T(
+    'Z18',
+    '租户隔离',
+    '员工租户变更后旧 token 立即失效',
+    'R1 登录 → 将员工 tenant_id 改为 t_02 → GET /rider/available-orders',
+    '401，旧 token 不得继续读取原租户数据',
+    async () => {
+      if (!riderIdentity) return { code: -1, message: '演示骑手账号不存在' };
+      db.prepare("UPDATE staff SET tenant_id='t_02' WHERE id=?").run(riderIdentity.id);
+      try {
+        const r = await api('/rider/available-orders', { token: R1, tenant: 't_01' });
+        return { code: r.code, message: r.message };
+      } finally {
+        db.prepare('UPDATE staff SET tenant_id=? WHERE id=?').run(riderIdentity.tenant_id, riderIdentity.id);
+      }
+    },
+    r => r.code === 401
+  );
+
   const P = (
     await api('/auth/patient-login', { method: 'POST', body: { phone: '13900139000', name: '券测试患者', appid: 'wx_yixian_demo' } })
   ).data?.token;
