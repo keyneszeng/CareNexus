@@ -1462,7 +1462,7 @@ app.post('/api/v1/orders/:id/pay-confirm', auth, tenant, (req, res) => {
   const txn = 'DEMO' + Date.now();
   db.transaction(() => {
     db.prepare("UPDATE orders SET pay_status='paid', pay_time=?, status=?, transaction_id=?, pay_channel=? WHERE id=?")
-      .run(fmt(new Date()), txn, paidStatus, channelLabel, o.id);
+      .run(fmt(new Date()), paidStatus, txn, channelLabel, o.id);
     const items = db.prepare('SELECT product_id,qty FROM order_items WHERE order_id=?').all(o.id);
     items.forEach(it => {
       const p = db.prepare('SELECT merchant_id,goods_type FROM products WHERE id=?').get(it.product_id) || {};
@@ -1554,6 +1554,9 @@ app.post('/api/v1/orders/:id/advance', auth, tenant, requireRole(...STAFF_ROLES)
     db.prepare('UPDATE orders SET delivered_at=? WHERE id=?').run(fmt(new Date()), o.id);
     db.prepare(`INSERT INTO delivery_tracks (tenant_id,order_id,rider_id,location_name,note) VALUES (?,?,?,?,?)`)
       .run(o.tenant_id, o.id, o.rider_id || '', '已送达病区', '送达确认');
+    recordAudit(req, 'order_delivered', 'order', o.id,
+      `订单送达 ${o.bed_no || ''}，配送员 ${o.rider_id || 'system'}`,
+      { before: { status: o.status }, after: { status: next } });
     pushMessage('order_delivered', o);
   }
   ok(res, { id: o.id, status: next });
@@ -1563,25 +1566,58 @@ app.post('/api/v1/orders/:id/print-and-advance', auth, tenant, requireRole(...MA
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!o || (req.tid !== 'ALL' && o.tenant_id !== req.tid)) return fail(res, '订单不存在', 404);
   if (o.pay_status !== 'paid') return fail(res, '订单尚未支付，无法履约');
-  if (o.status !== 'pending_print') return fail(res, '仅「待打印」订单可执行打印配货');
-  db.prepare("UPDATE orders SET status='printed' WHERE id=?").run(o.id);
-  ok(res, { id: o.id, status: 'printed' });
+  // FR-TRD-004：首次打印流转到待配货；后续状态允许补打，但不再改状态
+  const first = o.status === 'pending_print';
+  const reprint = ['printed', 'prepared', 'assigned', 'delivering', 'delivered', 'completed'].includes(o.status);
+  if (!first && !reprint) return fail(res, '当前订单状态不可打印配货单');
+  if (first) db.prepare("UPDATE orders SET status='printed' WHERE id=?").run(o.id);
+  const who = req.user.name || 'system';
+  const at = fmt(new Date());
+  recordAudit(req, first ? 'order_print' : 'order_reprint', 'order', o.id,
+    `${first ? '打印配货单' : '补打配货单'} ${o.id}，打印人 ${who}，时间 ${at}`,
+    { before: { status: o.status }, after: { status: first ? 'printed' : o.status } });
+  ok(res, { id: o.id, status: first ? 'printed' : o.status, reprinted: !first, printedBy: who, printedAt: at });
 });
 
 app.post('/api/v1/orders/:id/assign', auth, tenant, requireRole(...MANAGERS), (req, res) => {
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!o || (req.tid !== 'ALL' && o.tenant_id !== req.tid)) return fail(res, '订单不存在', 404);
   if (o.pay_status !== 'paid') return fail(res, '订单尚未支付，无法履约');
-  if (o.status !== 'prepared') return fail(res, '仅「配货完成·待指派」订单可指派配送员');
+  // FR-DLV-002：已指派 / 配送中可改派，必须填写原因并留痕
+  const reassign = ['assigned', 'delivering'].includes(o.status);
+  if (o.status !== 'prepared' && !reassign) return fail(res, '仅「配货完成·待指派」或已指派订单可指派配送员');
   if (o.delivery_mode === 'pickup') return fail(res, '自取订单无需指派配送员');
+  const reason = String(req.body?.reason || '').trim();
+  if (reassign && !reason) return fail(res, '改派需填写原因');
   const riderId = String(req.body?.riderId || '');
   const rider = db.prepare("SELECT * FROM staff WHERE id=? AND tenant_id=? AND role='rider' AND status='active'").get(riderId, o.tenant_id);
   if (!rider) return fail(res, '配送员不存在或已停用');
+  if (rider.id === o.rider_id) return fail(res, '该订单已指派给此配送员');
   const sc = scopeOf(req);
   if (sc && !sc.departmentIds.includes(o.department_id)) return fail(res, '无权限操作该订单', 403);
+  const prevRider = o.rider_id;
   db.prepare("UPDATE orders SET rider_id=?, status='assigned' WHERE id=?").run(rider.id, o.id);
-  recordAudit(req, 'order_assign', 'order', o.id, `指派配送员 ${rider.name}（${rider.id}）`);
-  ok(res, { id: o.id, riderId: rider.id, riderName: rider.name, status: 'assigned' });
+  recordAudit(req, reassign ? 'order_reassign' : 'order_assign', 'order', o.id,
+    reassign
+      ? `改派 ${prevRider || '无'} → ${rider.name}（${rider.id}），原状态 ${o.status}，原因：${reason}`
+      : `指派配送员 ${rider.name}（${rider.id}）`,
+    { before: { riderId: prevRider, status: o.status }, after: { riderId: rider.id, status: 'assigned' } });
+  ok(res, { id: o.id, riderId: rider.id, riderName: rider.name, status: 'assigned', reassigned: reassign });
+});
+
+// FR-DLV 异常场景：配送员拒单，订单回到待指派并留痕
+app.post('/api/v1/orders/:id/reject', auth, tenant, (req, res) => {
+  const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
+  if (!o) return fail(res, '订单不存在', 404);
+  if (req.user.role !== R.RIDER || o.rider_id !== req.user.id) return fail(res, '不是你的配送任务', 403);
+  if (!['assigned', 'delivering'].includes(o.status)) return fail(res, '当前状态不可拒单');
+  const reason = String(req.body?.reason || '').trim();
+  if (!reason) return fail(res, '请填写拒单原因');
+  db.prepare("UPDATE orders SET rider_id='', status='prepared' WHERE id=?").run(o.id);
+  recordAudit(req, 'order_reject', 'order', o.id,
+    `配送员 ${req.user.name || req.user.id} 拒单，原因：${reason}`,
+    { before: { riderId: o.rider_id, status: o.status }, after: { riderId: '', status: 'prepared' } });
+  ok(res, { id: o.id, status: 'prepared', rejected: true });
 });
 
 app.get('/api/v1/orders/:id/print', auth, tenant, requireRole(...STAFF_ROLES), (req, res) => {
