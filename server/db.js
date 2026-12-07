@@ -568,7 +568,52 @@ CREATE TABLE IF NOT EXISTS delivery_tracks (
   longitude REAL DEFAULT 0,
   location_name TEXT DEFAULT '',
   note TEXT DEFAULT '',
+  source TEXT DEFAULT 'self_operated',
+  provider_id TEXT DEFAULT '',
+  external_track_id TEXT DEFAULT '',
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+-- ============ 外部配送系统对接 ============
+CREATE TABLE IF NOT EXISTS delivery_providers (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  base_url TEXT NOT NULL,
+  app_key TEXT NOT NULL,
+  app_secret TEXT NOT NULL,
+  dispatch_path TEXT DEFAULT '/orders',
+  timeout_ms INTEGER DEFAULT 5000,
+  retry_max INTEGER DEFAULT 2,
+  enabled INTEGER DEFAULT 1,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(tenant_id, code)
+);
+CREATE TABLE IF NOT EXISTS delivery_dispatch_logs (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  order_id TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  request_url TEXT DEFAULT '',
+  request_body TEXT DEFAULT '',
+  response_body TEXT DEFAULT '',
+  http_status INTEGER DEFAULT 0,
+  external_code INTEGER DEFAULT 0,
+  success INTEGER DEFAULT 0,
+  attempts INTEGER DEFAULT 0,
+  duration_ms INTEGER DEFAULT 0,
+  error_code TEXT DEFAULT '',
+  error_message TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS delivery_callback_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(provider_id, event_id)
 );
 -- ============ PRD 补齐：库存按院区 × 店铺 × 仓库三维建账 ============
 CREATE TABLE IF NOT EXISTS inventory (
@@ -701,7 +746,17 @@ ensureColumns('orders', [
   ['dept_snapshot', "TEXT DEFAULT ''"], ['bed_no_std', "TEXT DEFAULT ''"], ['audience_type', "TEXT DEFAULT 'patient'"],
   ['merchant_id', "TEXT DEFAULT ''"], ['coupon_id', "TEXT DEFAULT ''"], ['coupon_discount', 'REAL DEFAULT 0'],
   ['order_type', "TEXT DEFAULT 'goods'"], ['service_status', "TEXT DEFAULT ''"],
-  ['accepted_at', "TEXT DEFAULT ''"], ['delivered_at', "TEXT DEFAULT ''"]
+  ['accepted_at', "TEXT DEFAULT ''"], ['delivered_at', "TEXT DEFAULT ''"],
+  // 外部配送：来源与第三方任务回执
+  ['rider_source', "TEXT DEFAULT 'self_operated'"],
+  ['delivery_provider_id', "TEXT DEFAULT ''"], ['external_order_id', "TEXT DEFAULT ''"],
+  ['external_rider_id', "TEXT DEFAULT ''"], ['external_rider_name', "TEXT DEFAULT ''"],
+  ['dispatch_status', "TEXT DEFAULT ''"], ['dispatch_attempts', 'INTEGER DEFAULT 0'],
+  ['dispatch_error', "TEXT DEFAULT ''"]
+]);
+ensureColumns('delivery_tracks', [
+  ['source', "TEXT DEFAULT 'self_operated'"], ['provider_id', "TEXT DEFAULT ''"],
+  ['external_track_id', "TEXT DEFAULT ''"]
 ]);
 ensureColumns('returns', [
   ['approve_reason', "TEXT DEFAULT ''"], ['approve_by', "TEXT DEFAULT ''"], ['approved_at', "TEXT DEFAULT ''"]
