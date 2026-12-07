@@ -10,7 +10,7 @@ import { BTN, Empty, INPUT, LABEL, Modal, Tag, toast } from '../ui';
 export default function DeptPerformance({ config, tick }: {
   user: { role: string }; config: TenantConfig | null; tick: number; refresh: () => void;
 }) {
-  const currentMonth = new Date().toISOString().slice(0, 7);
+  const currentMonth = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 7);
   const [month, setMonth] = useState(currentMonth);
   const [campusId, setCampusId] = useState('');
   const [list, setList] = useState<DeptPerf[]>([]);

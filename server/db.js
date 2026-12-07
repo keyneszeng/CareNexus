@@ -20,17 +20,16 @@ function verifyPassword(plain, stored) {
   return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(calc, 'hex'));
 }
 
-// ---------- 时间工具 ----------
-function fmt(d) {
+// ---------- 时间工具：全系统统一北京时间（UTC+8） ----------
+// 显式按 UTC+8 计算，不依赖服务器本地时区，避免部署到 UTC 机器后时间漂移
+const BJ_OFFSET_MS = 8 * 60 * 60 * 1000;
+function fmt(d = new Date()) {
+  const t = new Date((d instanceof Date ? d.getTime() : Number(d) || Date.now()) + BJ_OFFSET_MS);
   const p = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return `${t.getUTCFullYear()}-${p(t.getUTCMonth() + 1)}-${p(t.getUTCDate())} ${p(t.getUTCHours())}:${p(t.getUTCMinutes())}`;
 }
 function ago(days, hours = 0, minutes = 0) {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  d.setHours(d.getHours() - hours);
-  d.setMinutes(d.getMinutes() - minutes);
-  return fmt(d);
+  return fmt(new Date(Date.now() - ((days * 24 + hours) * 60 + minutes) * 60000));
 }
 
 db.exec(`
@@ -56,7 +55,7 @@ CREATE TABLE IF NOT EXISTS tenants (
   auto_print INTEGER DEFAULT 0,
   print_copies INTEGER DEFAULT 1,
   status INTEGER DEFAULT 1,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 -- 小程序店面管理：租户级 / 院区级展示配置，发布即生效
 CREATE TABLE IF NOT EXISTS storefront_configs (
@@ -75,7 +74,7 @@ CREATE TABLE IF NOT EXISTS storefront_configs (
   categories_json TEXT DEFAULT '[]',
   components_json TEXT DEFAULT '[]',
   status TEXT DEFAULT 'active',
-  updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT (datetime('now','+8 hours')),
   updated_by TEXT DEFAULT '',
   UNIQUE(tenant_id,campus_id)
 );
@@ -101,8 +100,8 @@ CREATE TABLE IF NOT EXISTS patients (
   patient_name TEXT DEFAULT '',
   bed_no TEXT DEFAULT '',
   department_id TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-  last_login_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours')),
+  last_login_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 CREATE TABLE IF NOT EXISTS departments (
   id TEXT PRIMARY KEY,
@@ -141,7 +140,7 @@ CREATE TABLE IF NOT EXISTS staff (
   password TEXT NOT NULL,
   role TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'active',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 CREATE TABLE IF NOT EXISTS staff_scopes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -172,7 +171,7 @@ CREATE TABLE IF NOT EXISTS products (
   safety_stock INTEGER DEFAULT 0,
   image_url TEXT DEFAULT '',
   delivery_modes TEXT DEFAULT '["bed","pickup"]',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  created_at TEXT DEFAULT (datetime('now','+8 hours')),
   UNIQUE(tenant_id, sku)
 );
 CREATE TABLE IF NOT EXISTS product_listings (
@@ -193,7 +192,7 @@ CREATE TABLE IF NOT EXISTS stock_logs (
   after_stock INTEGER NOT NULL,
   operator TEXT DEFAULT '',
   note TEXT DEFAULT '',
-  time TEXT DEFAULT CURRENT_TIMESTAMP
+  time TEXT DEFAULT (datetime('now','+8 hours'))
 );
 CREATE TABLE IF NOT EXISTS orders (
   id TEXT PRIMARY KEY,
@@ -226,7 +225,7 @@ CREATE TABLE IF NOT EXISTS orders (
   service_status TEXT DEFAULT '',
   accepted_at TEXT DEFAULT '',
   delivered_at TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 CREATE TABLE IF NOT EXISTS order_items (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -263,7 +262,7 @@ CREATE TABLE IF NOT EXISTS returns (
   approve_by TEXT DEFAULT '',
   approved_at TEXT DEFAULT '',
   refunded_at TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 CREATE TABLE IF NOT EXISTS sms_codes (
   phone TEXT PRIMARY KEY,
@@ -300,7 +299,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   target_type TEXT DEFAULT '',
   target_id TEXT DEFAULT '',
   detail TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 -- 科室业绩：日汇总与月结封账（评审文档 6.3，替代消费者积分）
 CREATE TABLE IF NOT EXISTS dept_perf_daily (
@@ -341,7 +340,7 @@ CREATE TABLE IF NOT EXISTS merchants (
   commission_rate REAL DEFAULT 0,
   settlement_cycle TEXT DEFAULT 'monthly',
   status TEXT DEFAULT 'active',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 CREATE TABLE IF NOT EXISTS settlement_bills (
   id TEXT PRIMARY KEY,
@@ -356,7 +355,7 @@ CREATE TABLE IF NOT EXISTS settlement_bills (
   status TEXT DEFAULT 'pending',
   confirmed_at TEXT DEFAULT '',
   paid_at TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  created_at TEXT DEFAULT (datetime('now','+8 hours')),
   UNIQUE(tenant_id, merchant_id, period)
 );
 -- ============ 供应链：供应商/入库单/盘点（P1-2） ============
@@ -368,7 +367,7 @@ CREATE TABLE IF NOT EXISTS suppliers (
   contact_phone TEXT DEFAULT '',
   qualification_no TEXT DEFAULT '',
   status TEXT DEFAULT 'active',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 CREATE TABLE IF NOT EXISTS purchase_orders (
   id TEXT PRIMARY KEY,
@@ -379,7 +378,7 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
   total_amount REAL DEFAULT 0,
   operator TEXT DEFAULT '',
   note TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  created_at TEXT DEFAULT (datetime('now','+8 hours')),
   received_at TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS purchase_order_items (
@@ -402,7 +401,7 @@ CREATE TABLE IF NOT EXISTS stock_checks (
   difference INTEGER DEFAULT 0,
   note TEXT DEFAULT '',
   operator TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 -- ============ 订阅消息推送（P0-4 补齐） ============
 CREATE TABLE IF NOT EXISTS message_templates (
@@ -411,7 +410,7 @@ CREATE TABLE IF NOT EXISTS message_templates (
   scene TEXT NOT NULL,
   template_id TEXT DEFAULT '',
   enabled INTEGER DEFAULT 0,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  created_at TEXT DEFAULT (datetime('now','+8 hours')),
   UNIQUE(tenant_id, scene)
 );
 CREATE TABLE IF NOT EXISTS message_logs (
@@ -423,7 +422,7 @@ CREATE TABLE IF NOT EXISTS message_logs (
   title TEXT DEFAULT '',
   content TEXT DEFAULT '',
   status TEXT DEFAULT 'mock',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 -- ============ 可视化装修（P2-1 补齐） ============
 CREATE TABLE IF NOT EXISTS page_schemas (
@@ -434,7 +433,7 @@ CREATE TABLE IF NOT EXISTS page_schemas (
   schema_json TEXT DEFAULT '[]',
   status TEXT DEFAULT 'draft',
   published_at TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 CREATE TABLE IF NOT EXISTS shop_pages (
   id TEXT PRIMARY KEY,
@@ -483,7 +482,7 @@ CREATE TABLE IF NOT EXISTS coupons (
   scope TEXT DEFAULT 'all',
   scope_value TEXT DEFAULT '',
   status TEXT DEFAULT 'active',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 CREATE TABLE IF NOT EXISTS user_coupons (
   id TEXT PRIMARY KEY,
@@ -491,7 +490,7 @@ CREATE TABLE IF NOT EXISTS user_coupons (
   tenant_id TEXT NOT NULL,
   openid TEXT NOT NULL,
   status TEXT DEFAULT 'unused',
-  claimed_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  claimed_at TEXT DEFAULT (datetime('now','+8 hours')),
   used_at TEXT DEFAULT '',
   order_id TEXT DEFAULT ''
 );
@@ -513,7 +512,7 @@ CREATE TABLE IF NOT EXISTS tenant_subscriptions (
   expire_at TEXT DEFAULT '',
   status TEXT DEFAULT 'active',
   auto_renew INTEGER DEFAULT 0,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 CREATE TABLE IF NOT EXISTS billing_records (
   id TEXT PRIMARY KEY,
@@ -523,7 +522,7 @@ CREATE TABLE IF NOT EXISTS billing_records (
   period TEXT DEFAULT '',
   status TEXT DEFAULT 'paid',
   paid_at TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 -- ============ 服务包履约：预约/随访/协议（第 12 章） ============
 CREATE TABLE IF NOT EXISTS service_bookings (
@@ -537,7 +536,7 @@ CREATE TABLE IF NOT EXISTS service_bookings (
   address TEXT DEFAULT '',
   status TEXT DEFAULT 'pending',
   note TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 CREATE TABLE IF NOT EXISTS service_visits (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -548,7 +547,7 @@ CREATE TABLE IF NOT EXISTS service_visits (
   content TEXT DEFAULT '',
   staff_name TEXT DEFAULT '',
   next_plan TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 CREATE TABLE IF NOT EXISTS service_agreements (
   id TEXT PRIMARY KEY,
@@ -557,7 +556,7 @@ CREATE TABLE IF NOT EXISTS service_agreements (
   openid TEXT DEFAULT '',
   agreement_text TEXT DEFAULT '',
   signed_at TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 -- ============ 骑手轨迹（独立骑手端） ============
 CREATE TABLE IF NOT EXISTS delivery_tracks (
@@ -572,7 +571,7 @@ CREATE TABLE IF NOT EXISTS delivery_tracks (
   source TEXT DEFAULT 'self_operated',
   provider_id TEXT DEFAULT '',
   external_track_id TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 -- ============ 外部配送系统对接 ============
 CREATE TABLE IF NOT EXISTS delivery_providers (
@@ -587,7 +586,7 @@ CREATE TABLE IF NOT EXISTS delivery_providers (
   timeout_ms INTEGER DEFAULT 5000,
   retry_max INTEGER DEFAULT 2,
   enabled INTEGER DEFAULT 1,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  created_at TEXT DEFAULT (datetime('now','+8 hours')),
   UNIQUE(tenant_id, code)
 );
 CREATE TABLE IF NOT EXISTS delivery_dispatch_logs (
@@ -606,14 +605,14 @@ CREATE TABLE IF NOT EXISTS delivery_dispatch_logs (
   duration_ms INTEGER DEFAULT 0,
   error_code TEXT DEFAULT '',
   error_message TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 CREATE TABLE IF NOT EXISTS delivery_callback_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL,
   provider_id TEXT NOT NULL,
   event_id TEXT NOT NULL,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  created_at TEXT DEFAULT (datetime('now','+8 hours')),
   UNIQUE(provider_id, event_id)
 );
 -- ============ PRD 补齐：库存按院区 × 店铺 × 仓库三维建账 ============
@@ -628,7 +627,7 @@ CREATE TABLE IF NOT EXISTS inventory (
   locked_qty INTEGER DEFAULT 0,
   sold_qty INTEGER DEFAULT 0,
   safety_qty INTEGER DEFAULT 0,
-  updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT (datetime('now','+8 hours')),
   UNIQUE(tenant_id,campus_id,merchant_id,warehouse_code,product_id)
 );
 -- ============ PRD 补齐：支付流水独立成表，支持按日对账 ============
@@ -645,7 +644,7 @@ CREATE TABLE IF NOT EXISTS payment_transactions (
   raw TEXT DEFAULT '',
   reconcile_status TEXT DEFAULT 'matched',
   reconcile_note TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  created_at TEXT DEFAULT (datetime('now','+8 hours')),
   UNIQUE(tenant_id,out_trade_no)
 );
 -- ============ PRD 补齐：病区推荐映射配置（FR-RCD-001） ============
@@ -659,7 +658,7 @@ CREATE TABLE IF NOT EXISTS recommendation_rules (
   weight INTEGER DEFAULT 0,
   sort INTEGER DEFAULT 0,
   status TEXT DEFAULT 'active',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 -- ============ PRD 补齐：科室积分返还单（FR-RPT-004） ============
 CREATE TABLE IF NOT EXISTS rebate_bills (
@@ -675,7 +674,7 @@ CREATE TABLE IF NOT EXISTS rebate_bills (
   payment_status TEXT DEFAULT 'unpaid',
   paid_at TEXT DEFAULT '',
   usage_note TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  created_at TEXT DEFAULT (datetime('now','+8 hours')),
   UNIQUE(tenant_id,month,department_id)
 );
 -- ============ PRD 补齐：关键行为埋点（第 7 章） ============
@@ -685,7 +684,7 @@ CREATE TABLE IF NOT EXISTS analytics_events (
   event TEXT NOT NULL,
   openid TEXT DEFAULT '',
   params TEXT DEFAULT '{}',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 CREATE INDEX IF NOT EXISTS idx_categories_tenant ON categories(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit_logs(tenant_id);
@@ -778,6 +777,68 @@ ensureColumns('orders', [
 ensureColumns('stock_logs', [['ref_type', "TEXT DEFAULT ''"], ['ref_id', "TEXT DEFAULT ''"]]);
 ensureColumns('audit_logs', [['before_value', "TEXT DEFAULT ''"], ['after_value', "TEXT DEFAULT ''"]]);
 try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idem ON orders(tenant_id,idempotency_key) WHERE idempotency_key<>''"); } catch (e) { console.error('idempotency index:', e.message); }
+
+// ---------- 时间口径统一为北京时间（UTC+8） ----------
+// 历史数据：仅迁移明确由 DEFAULT CURRENT_TIMESTAMP（UTC）写入的字段
+const BJ_TIME_COLUMNS = [
+  'tenants.created_at', 'staff.created_at', 'products.created_at', 'merchants.created_at',
+  'patients.created_at',
+  'suppliers.created_at', 'message_templates.created_at', 'message_logs.created_at',
+  'coupons.created_at', 'user_coupons.claimed_at', 'page_schemas.created_at',
+  'shop_pages.created_at', 'plans.created_at', 'tenant_subscriptions.created_at',
+  'billing_records.created_at', 'settlement_bills.created_at', 'purchase_orders.created_at',
+  'stock_checks.created_at', 'service_bookings.created_at', 'service_visits.created_at',
+  'delivery_tracks.created_at', 'delivery_dispatch_logs.created_at',
+  'delivery_callback_events.created_at', 'inventory.created_at', 'inventory.updated_at',
+  'recommendation_rules.created_at', 'rebate_bills.created_at', 'splash_screens.created_at'
+];
+// 业务日期字段不做时区换算
+const BJ_SKIP_COLUMNS = new Set(['start_at', 'expire_at', 'valid_from', 'valid_to', 'signed_at', 'visit_date', 'service_date']);
+function unifyBeijingTime() {
+  const VERSION = 2;
+  if (db.pragma('user_version', { simple: true }) < VERSION) {
+    try {
+      const utcNow = new Date().toISOString().slice(0, 16).replace('T', ' ');
+      let migrated = 0;
+      for (const pair of BJ_TIME_COLUMNS) {
+        const [t, c] = pair.split('.');
+        const exists = db.prepare(`PRAGMA table_info("${t}")`).all().some(x => x.name === c);
+        if (!exists) continue;
+        const max = db.prepare(`SELECT MAX("${c}") m FROM "${t}"`).get()?.m;
+        if (!max || String(max) > utcNow) continue;
+        migrated += db.prepare(`UPDATE "${t}" SET "${c}"=datetime("${c}",'+8 hours') WHERE "${c}" IS NOT NULL AND "${c}"<>''`).run().changes;
+      }
+      db.pragma('user_version = ' + VERSION);
+      if (migrated) console.log(`[time] 已将 ${migrated} 个历史时间字段统一为北京时间`);
+    } catch (e) {
+      console.error('[time] 历史时间迁移失败：', e.message);
+    }
+  }
+  // 新写入兜底：存量表默认值仍是 UTC，凡落在此前 10 分钟 UTC 窗口内的时间自动 +8；
+  // fmt() 写入的北京时间恒大于 UTC 当前时间，不会被误改
+  try {
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all().map(r => r.name);
+    for (const t of tables) {
+      for (const col of db.prepare(`PRAGMA table_info("${t}")`).all()) {
+        if (!/TEXT/i.test(col.type)) continue;
+        if (!(/_at$/.test(col.name) || col.name === 'time')) continue;
+        if (BJ_SKIP_COLUMNS.has(col.name)) continue;
+        const trg = `trg_bj_${t}_${col.name}`;
+        db.exec(`DROP TRIGGER IF EXISTS "${trg}"`);
+        db.exec(`CREATE TRIGGER "${trg}" AFTER INSERT ON "${t}"
+          WHEN NEW."${col.name}" IS NOT NULL AND NEW."${col.name}" <> ''
+            AND NEW."${col.name}" >= datetime('now','-10 minutes')
+            AND NEW."${col.name}" <= datetime('now')
+          BEGIN
+            UPDATE "${t}" SET "${col.name}"=datetime(NEW."${col.name}",'+8 hours') WHERE rowid=NEW.rowid;
+          END`);
+      }
+    }
+  } catch (e) {
+    console.error('[time] 北京时间触发器安装失败：', e.message);
+  }
+}
+unifyBeijingTime();
 
 function seed() {
   if (db.prepare('SELECT COUNT(*) c FROM tenants').get().c > 0) return;

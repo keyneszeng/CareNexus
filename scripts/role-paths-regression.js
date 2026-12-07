@@ -213,7 +213,7 @@ const isCode = c => r => r && r.code === c;
   await T('H1', '修复回归', '超时订单不可支付', '创建订单后把 created_at 改为 20 分钟前再支付', '409 且订单取消',
     async () => {
       const o = (await api('/orders', { method: 'POST', token: P, body: badOrder({}) })).data?.id;
-      db.prepare("UPDATE orders SET created_at=datetime('now','localtime','-20 minutes') WHERE id=?").run(o);
+      db.prepare("UPDATE orders SET created_at=datetime('now','+8 hours','-20 minutes') WHERE id=?").run(o);
       const r = await api(`/orders/${o}/pay-confirm`, { method: 'POST', token: P, body: {} });
       const st = db.prepare('SELECT status FROM orders WHERE id=?').get(o)?.status;
       db.prepare('DELETE FROM order_items WHERE order_id=?').run(o);

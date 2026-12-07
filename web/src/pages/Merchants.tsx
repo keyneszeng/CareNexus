@@ -15,7 +15,7 @@ export default function Merchants({ user, tick, refresh }: {
 }) {
   const [list, setList] = useState<Merchant[]>([]);
   const [bills, setBills] = useState<SettlementBill[]>([]);
-  const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
+  const [period, setPeriod] = useState(new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 7));
   const [form, setForm] = useState(false);
   const [name, setName] = useState('');
   const [type, setType] = useState('partner');

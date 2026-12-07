@@ -362,9 +362,9 @@ function trackEvent(tid, event, openid, params) {
 // 15 分钟未支付自动关单并释放预占（启动时 + 每次请求惰性扫描）
 function closeExpiredOrders() {
   try {
-    // created_at 由 fmt() 写入本地时间，必须用 localtime 对齐，否则 UTC 比较会让超时判定永不成立
+    // created_at 由 fmt() 写入北京时间，SQL 侧统一用 +8 hours 对齐，避免依赖服务器时区
     const expired = db.prepare(`SELECT * FROM orders WHERE pay_status='unpaid' AND status='pending_payment'
-      AND created_at <= datetime('now','localtime','-15 minutes')`).all();
+      AND created_at <= datetime('now','+8 hours','-15 minutes')`).all();
     for (const o of expired) {
       const tx = db.transaction(() => {
         db.prepare("UPDATE orders SET status='cancelled',auto_closed_at=? WHERE id=? AND status='pending_payment'").run(fmt(new Date()), o.id);
@@ -1572,7 +1572,7 @@ app.post('/api/v1/orders/:id/pay-confirm', auth, tenant, (req, res) => {
   if (o.pay_status === 'paid') return fail(res, '该订单已支付');
   if (o.status !== 'pending_payment') return fail(res, '当前订单状态不可支付');
   // 与定时关单竞态：超时订单即使尚未被扫描到，也不允许再支付
-  const expireAt = db.prepare("SELECT datetime('now','localtime','-15 minutes') t").get().t;
+  const expireAt = db.prepare("SELECT datetime('now','+8 hours','-15 minutes') t").get().t;
   if (String(o.created_at) <= String(expireAt)) {
     closeExpiredOrders();
     const cur = db.prepare('SELECT status FROM orders WHERE id=?').get(o.id);
@@ -1985,7 +1985,7 @@ app.get('/api/v1/dashboard', auth, tenant, requireRole(...MANAGERS), (req, res) 
   const products = db.prepare(`SELECT COUNT(*) c FROM products p WHERE p.status='on_sale' ${s.psql}`).get(...s.pargs).c;
   const lowStock = db.prepare(`SELECT COUNT(*) c FROM products p WHERE p.status='on_sale' AND p.stock<=15 ${s.psql}`).get(...s.pargs).c;
   const pendingReturns = db.prepare(`SELECT COUNT(*) c FROM returns r WHERE r.status IN ('pending','refund_failed') ${s.rsql}`).get(...s.rargs).c;
-  const today = db.prepare(`SELECT COALESCE(SUM(o.total_amount),0) s, COUNT(*) c FROM orders o WHERE date(o.created_at)=date('now','localtime') ${s.osql}`).get(...s.oargs);
+  const today = db.prepare(`SELECT COALESCE(SUM(o.total_amount),0) s, COUNT(*) c FROM orders o WHERE date(o.created_at)=date('now','+8 hours') ${s.osql}`).get(...s.oargs);
   ok(res, {
     netRevenue: Math.max(0, Math.round((gross - refunded) * 100) / 100),
     grossRevenue: Math.round(gross * 100) / 100,
@@ -2001,9 +2001,9 @@ app.get('/api/v1/dashboard', auth, tenant, requireRole(...MANAGERS), (req, res) 
 app.get('/api/v1/dashboard/revenue', auth, tenant, requireRole(...MANAGERS), (req, res) => {
   const s = dashboardScope(req);
   const base = `FROM orders o WHERE 1=1 ${s.osql}`;
-  const today = db.prepare(`SELECT COALESCE(SUM(o.total_amount),0) s ${base} AND date(o.created_at)=date('now','localtime')`).get(...s.oargs).s;
-  const month = db.prepare(`SELECT COALESCE(SUM(o.total_amount),0) s ${base} AND strftime('%Y-%m',o.created_at)=strftime('%Y-%m','now','localtime')`).get(...s.oargs).s;
-  const year = db.prepare(`SELECT COALESCE(SUM(o.total_amount),0) s ${base} AND strftime('%Y',o.created_at)=strftime('%Y','now','localtime')`).get(...s.oargs).s;
+  const today = db.prepare(`SELECT COALESCE(SUM(o.total_amount),0) s ${base} AND date(o.created_at)=date('now','+8 hours')`).get(...s.oargs).s;
+  const month = db.prepare(`SELECT COALESCE(SUM(o.total_amount),0) s ${base} AND strftime('%Y-%m',o.created_at)=strftime('%Y-%m','now','+8 hours')`).get(...s.oargs).s;
+  const year = db.prepare(`SELECT COALESCE(SUM(o.total_amount),0) s ${base} AND strftime('%Y',o.created_at)=strftime('%Y','now','+8 hours')`).get(...s.oargs).s;
   const list = db.prepare(`SELECT o.* ${base} ORDER BY o.created_at DESC LIMIT 200`).all(...s.oargs).map(orderPayload);
   ok(res, { today, month, year, list });
 });
@@ -2040,7 +2040,7 @@ app.get('/api/v1/dashboard/inventory-ledger', auth, tenant, requireRole(...MANAG
 // ============ 科室销售业绩报表（替代消费者积分，评审文档 6.3） ============
 // 口径：归属按收货病区；金额按商品实付（不含配送费）；跨月退款冲减退款发生月；积分按月封账
 app.get('/api/v1/dept-performance', auth, tenant, requireRole(...MANAGERS), (req, res) => {
-  const month = String(req.query.month || '').trim() || new Date().toISOString().slice(0, 7);
+  const month = String(req.query.month || '').trim() || fmt(new Date()).slice(0, 7);
   if (!/^\d{4}-\d{2}$/.test(month)) return fail(res, '月份格式应为 YYYY-MM');
   const campusId = String(req.query.campusId || '');
   const tc = tenantClause(req.tid);
@@ -2136,7 +2136,7 @@ app.get('/api/v1/payments/transactions', auth, tenant, requireRole(...MANAGERS),
 });
 
 app.get('/api/v1/payments/reconcile', auth, tenant, requireRole(...MANAGERS), (req, res) => {
-  const date = String(req.query.date || new Date().toISOString().slice(0, 10));
+  const date = String(req.query.date || fmt(new Date()).slice(0, 10));
   const tc = tenantClause(req.tid);
   const orders = db.prepare(`SELECT id,tenant_id,total_amount,pay_time FROM orders
     WHERE 1=1 ${tc.sql} AND pay_status='paid' AND substr(COALESCE(pay_time,created_at),1,10)=?`).all(...tc.args, date);

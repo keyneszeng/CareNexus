@@ -45,7 +45,9 @@ function loadConfig() {
 }
 
 function log(msg, cfg) {
-  const line = `[${new Date().toLocaleString('zh-CN')}] ${msg}`;
+  // 统一北京时间（UTC+8），不依赖系统时区
+  const bj = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+  const line = `[${bj}] ${msg}`;
   console.log(line);
   if (cfg && cfg.logFile) {
     try {

@@ -803,15 +803,17 @@ Page({
     });
   },
 
+  // 全系统统一北京时间（UTC+8），不依赖设备时区
   today() {
-    const d = new Date();
+    const d = new Date(Date.now() + 8 * 3600 * 1000);
     const p = n => String(n).padStart(2, '0');
-    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+    return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate());
   },
 
   daysAgo(str) {
     if (!str) return 999;
-    const t = new Date(str.replace(' ', 'T')).getTime();
+    // 后端返回的是北京时间字符串，显式带 +08:00 解析，避免设备时区影响
+    const t = new Date(String(str).replace(' ', 'T') + '+08:00').getTime();
     if (isNaN(t)) return 999;
     return Math.floor((Date.now() - t) / 86400000);
   },
