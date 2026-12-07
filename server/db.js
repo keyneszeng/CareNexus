@@ -454,7 +454,7 @@ CREATE TABLE IF NOT EXISTS splash_screens (
   end_at TEXT DEFAULT '',
   status TEXT DEFAULT 'active'
 );
--- ============ 配置权下发矩阵：平台→医院、医院→运营（默认全开，未配置即开放） ============
+-- ============ 角色级权限下发矩阵：平台→医院、医院→运营（默认全关，未配置即关闭） ============
 CREATE TABLE IF NOT EXISTS permission_grants (
   id TEXT PRIMARY KEY,
   scope_tenant_id TEXT NOT NULL,
@@ -465,6 +465,17 @@ CREATE TABLE IF NOT EXISTS permission_grants (
   granted_by TEXT DEFAULT '',
   granted_at TEXT DEFAULT '',
   UNIQUE(scope_tenant_id, target_role, perm_key)
+);
+-- 指定到人的权限下发：上级管理员勾选具体下级管理员后逐项授权；优先于角色级默认配置
+CREATE TABLE IF NOT EXISTS staff_permission_grants (
+  id TEXT PRIMARY KEY,
+  staff_id TEXT NOT NULL,
+  perm_key TEXT NOT NULL,
+  read_enabled INTEGER DEFAULT 0,
+  enabled INTEGER DEFAULT 0,
+  granted_by TEXT DEFAULT '',
+  granted_at TEXT DEFAULT '',
+  UNIQUE(staff_id, perm_key)
 );
 -- ============ 优惠券营销（P2-2 补齐：简版满减 + 优惠券） ============
 CREATE TABLE IF NOT EXISTS coupons (

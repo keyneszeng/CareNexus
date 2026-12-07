@@ -55,6 +55,8 @@ const isCode = c => r => r && r.code === c;
   const A = await login('13800000001');
   const H1 = await login('13910001001');
   const O1 = await login('13910001002');
+  const H2 = await login('13920001001');
+  const O2 = await login('13920001002');
   const R1 = await login('13910002001');
   const riderIdentity = db.prepare("SELECT id,role,tenant_id FROM staff WHERE phone='13910002001'").get();
   await T(
@@ -441,6 +443,87 @@ const isCode = c => r => r && r.code === c;
     r => r.code === 0 && r.isObject && r.params.a === 1
   );
 
+  await T(
+    'Z19',
+    '权限下发',
+    '上级可勾选具体下级管理员',
+    'A / H1 GET /permissions/grants → targets 列表',
+    '平台看到两家医院管理员，医院看到本院运营管理员',
+    async () => {
+      const a = await api('/permissions/grants', { token: A, tenant: 'ALL' });
+      const h = await api('/permissions/grants', { token: H1, tenant: 't_01' });
+      return {
+        aCode: a.code,
+        hCode: h.code,
+        platformTargets: a.data?.targets?.map(x => x.id) || [],
+        hospitalTargets: h.data?.targets?.map(x => x.id) || []
+      };
+    },
+    r =>
+      r.aCode === 0 &&
+      r.hCode === 0 &&
+      r.platformTargets.includes('sw_01') &&
+      r.platformTargets.includes('sw_05') &&
+      r.hospitalTargets.includes('sw_02') &&
+      !r.hospitalTargets.includes('sw_06')
+  );
+
+  await T(
+    'Z20',
+    '权限下发',
+    '给 A 医院管理员单独授权不影响 B',
+    '平台 PATCH targetId=sw_01 products 读写 → H1 可读商品、H2 仍不可读',
+    'H1=200，H2=403，且个人配置优先于角色默认',
+    async () => {
+      await api('/permissions/grants', {
+        method: 'PATCH',
+        token: A,
+        tenant: 'ALL',
+        body: { targetId: 'sw_01', items: [{ key: 'products', read: true, write: true }] }
+      });
+      const h1 = await api('/products', { token: H1, tenant: 't_01' });
+      const h2 = await api('/products', { token: H2, tenant: 't_02' });
+      const g1 = await api('/permissions/grants?targetId=sw_01', { token: A, tenant: 'ALL' });
+      const g2 = await api('/permissions/grants?targetId=sw_05', { token: A, tenant: 'ALL' });
+      const p1 = g1.data?.modules?.find(m => m.key === 'products');
+      const p2 = g2.data?.modules?.find(m => m.key === 'products');
+      return { h1: h1.code, h2: h2.code, p1, p2 };
+    },
+    r => r.h1 === 0 && r.h2 === 403 && !!r.p1?.readEnabled && !!r.p1?.writeEnabled && r.p1.inherited === false && r.p2?.inherited === true
+  );
+
+  await T(
+    'Z21',
+    '权限下发',
+    '医院给本院运营单独授权且不可跨租户',
+    'H1 PATCH targetId=sw_02 products 读写；再尝试 sw_06',
+    'O1=200，O2=403，跨租户目标=403',
+    async () => {
+      await api('/permissions/grants', {
+        method: 'PATCH',
+        token: A,
+        tenant: 'ALL',
+        body: { items: [{ key: 'grantManage', read: true, write: true }] }
+      });
+      const own = await api('/permissions/grants', {
+        method: 'PATCH',
+        token: H1,
+        tenant: 't_01',
+        body: { targetId: 'sw_02', items: [{ key: 'products', read: true, write: true }] }
+      });
+      const cross = await api('/permissions/grants', {
+        method: 'PATCH',
+        token: H1,
+        tenant: 't_01',
+        body: { targetId: 'sw_06', items: [{ key: 'products', read: true, write: true }] }
+      });
+      const o1 = await api('/products', { token: O1, tenant: 't_01' });
+      const o2 = await api('/products', { token: O2, tenant: 't_02' });
+      return { own: own.code, cross: cross.code, o1: o1.code, o2: o2.code };
+    },
+    r => r.own === 0 && r.cross === 403 && r.o1 === 0 && r.o2 === 403
+  );
+
   // 清理
   for (const id of createdOrders) {
     try {
@@ -454,6 +537,7 @@ const isCode = c => r => r && r.code === c;
   for (const id of createdBills) db.prepare('DELETE FROM settlement_bills WHERE id=?').run(id);
   for (const ev of createdLogs) db.prepare('DELETE FROM analytics_events WHERE event=?').run(ev);
   db.prepare('DELETE FROM permission_grants').run();
+  db.prepare('DELETE FROM staff_permission_grants').run();
   const ins = db.prepare(
     'INSERT INTO permission_grants (id,scope_tenant_id,target_role,perm_key,read_enabled,enabled,granted_by,granted_at) VALUES (?,?,?,?,?,?,?,?)'
   );

@@ -63,11 +63,23 @@ export interface Campus {
   minOrderAmount: number;
   departments: Department[];
 }
+export interface GrantTarget {
+  id: string;
+  name: string;
+  phone: string;
+  role: string;
+  tenantId: string;
+  tenantName: string | null;
+  status: string;
+}
 export interface GrantMatrix {
   view: 'platform' | 'hospital' | 'ops';
   scope: string;
   target: string;
-  modules: { key: string; label: string; readEnabled: boolean; writeEnabled: boolean }[];
+  targets: GrantTarget[];
+  targetId: string;
+  targetName: string;
+  modules: { key: string; label: string; readEnabled: boolean; writeEnabled: boolean; inherited: boolean }[];
   canManage: boolean;
 }
 export interface CampusManageItem {

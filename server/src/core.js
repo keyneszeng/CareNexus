@@ -158,6 +158,11 @@ function hasPerm(user, permKey, mode) {
   if (!user) return false;
   if (user.role === R.PLATFORM) return true;
   if (user.role !== R.HOSPITAL && user.role !== R.OPS) return false;
+  // 指定到人的授权优先；未为该员工配置过的模块回退到角色级默认配置
+  const personal = db
+    .prepare('SELECT read_enabled,enabled FROM staff_permission_grants WHERE staff_id=? AND perm_key=?')
+    .get(user.id, permKey);
+  if (personal) return mode === 'read' ? !!personal.read_enabled : !!personal.enabled;
   const scope = user.role === R.HOSPITAL ? 'ALL' : user.tenantId || '';
   const target = user.role === R.HOSPITAL ? R.HOSPITAL : R.OPS;
   const g = db
