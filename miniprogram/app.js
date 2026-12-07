@@ -1,7 +1,7 @@
 App({
   globalData: {
     // 真机调试用 HTTPS 隧道；正式发布需换自己的 HTTPS 域名并在微信后台配置 request 合法域名
-    apiBase: 'https://5f2977136f9c31.app.lhr.life/api/v1',
+    apiBase: 'https://f4c9dff1c868a6.app.lhr.life/api/v1',
     // 演示用 AppID → 租户映射；真实 SaaS 由服务端按小程序自身 appid 解析
     appidMap: { wxc21090f69a556c5f: 'wx_yixian_demo' },
     appid: 'wx_yixian_demo',
