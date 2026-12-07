@@ -1,7 +1,7 @@
 App({
   globalData: {
-    // 本机 API；真机需换成可访问域名，并在微信后台配置 request 合法域名
-    apiBase: 'http://127.0.0.1:8090/api/v1',
+    // 云服务器 API（开发环境）；正式发布需换 HTTPS 域名并在微信后台配置 request 合法域名
+    apiBase: 'http://43.139.249.227/api/v1',
     // 演示用 AppID → 租户映射；真实 SaaS 由服务端按小程序自身 appid 解析
     appidMap: { wxc21090f69a556c5f: 'wx_yixian_demo' },
     appid: 'wx_yixian_demo',
