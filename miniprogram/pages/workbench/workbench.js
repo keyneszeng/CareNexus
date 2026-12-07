@@ -385,6 +385,7 @@ Page({
       const list = (res.data.products || []).filter(matchScene).map(p => {
         const inCart = cart.find(c => c.productId === p.id);
         return Object.assign({}, p, {
+          imageUrl: p.imageUrl || '',
           priceText: Number(p.price).toFixed(2), qty: inCart ? inCart.qty : 0,
           // FR-GDS-005：不可售商品不隐藏，明确文案且禁止加购
           soldOut: !p.saleable,

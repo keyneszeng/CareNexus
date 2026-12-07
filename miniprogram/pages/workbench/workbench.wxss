@@ -579,3 +579,7 @@
   border-radius: 16rpx; font-size: 22rpx; color: #9a3412; line-height: 1.5;
 }
 .store-notice-title { color: #c2410c; font-weight: 700; flex-shrink: 0; }
+
+/* 商品主图：有图铺满卡片，无图保留原 CSS 占位 */
+.thumb-img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 0; }
+.reco-thumb { position: relative; overflow: hidden; }

@@ -89,7 +89,10 @@
         <view class="block-head"><view class="head-bar red"></view><text>专属推荐</text><text class="head-sub">{{recommend.departmentName}} · {{recommend.source === 'dept_mapping' ? '科室映射' : recommend.source === 'campus_hot' ? '院内热销' : '通用兜底'}}</text></view>
         <view class="reco-grid">
           <view wx:for="{{recommend.products}}" wx:for-item="rp" wx:key="id" class="reco-cell" data-id="{{rp.id}}" bindtap="onProductTap">
-            <view class="reco-thumb"><text class="reco-thumb-icon">✚</text></view>
+            <view class="reco-thumb">
+              <image wx:if="{{rp.imageUrl}}" class="thumb-img" src="{{rp.imageUrl}}" mode="aspectFill" />
+              <text wx:else class="reco-thumb-icon">✚</text>
+            </view>
             <view class="reco-caption">{{rp.name}}</view>
             <view class="reco-price">¥{{rp.price}}</view>
           </view>
@@ -133,8 +136,9 @@
         <view class="prod-grid">
           <view wx:for="{{products}}" wx:key="id" class="prod-card">
             <view class="prod-thumb" data-id="{{item.id}}" bindtap="onProductTap">
+              <image wx:if="{{item.imageUrl}}" class="thumb-img" src="{{item.imageUrl}}" mode="aspectFill" />
+              <view wx:else class="thumb-cross">✚</view>
               <view class="thumb-label">{{item.category || '院内优选'}}</view>
-              <view class="thumb-cross">✚</view>
               <view wx:if="{{item.soldOut}}" class="thumb-mask">{{item.unavailableReason || '本病区暂不可配送'}}</view>
             </view>
             <view class="prod-name" data-id="{{item.id}}" bindtap="onProductTap">{{item.name}}</view>
@@ -178,7 +182,11 @@
         <view class="category-title">——{{categoryTab}}——</view>
         <view class="category-grid">
           <view wx:for="{{products}}" wx:key="id" class="category-cell" data-id="{{item.id}}" bindtap="onProductTap">
-            <view class="category-thumb"><view class="thumb-cross">✚</view><view wx:if="{{item.soldOut}}" class="thumb-mask">{{item.unavailableReason || '暂不可配送'}}</view></view>
+            <view class="category-thumb">
+              <image wx:if="{{item.imageUrl}}" class="thumb-img" src="{{item.imageUrl}}" mode="aspectFill" />
+              <view wx:else class="thumb-cross">✚</view>
+              <view wx:if="{{item.soldOut}}" class="thumb-mask">{{item.unavailableReason || '暂不可配送'}}</view>
+            </view>
             <view class="category-name">{{item.name}}</view>
             <view class="category-price">¥{{item.priceText}}</view>
           </view>

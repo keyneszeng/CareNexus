@@ -2,14 +2,19 @@ const express = require('express');
 const cors = require('cors');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { db, hashPassword, verifyPassword, fmt } = require('./db');
 
 const app = express();
 const SECRET = process.env.JWT_SECRET || 'saas-mall-dev-secret-change-in-prod';
+const UPLOAD_DIR = path.join(__dirname, 'uploads');
+if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 app.use(cors());
-// 保留原始报文，供微信支付回调验签使用
+app.use('/uploads', express.static(UPLOAD_DIR));
+// 保留原始报文，供微信支付回调验签使用；放宽到 4mb 以支持 base64 商品图上传
 app.use(express.json({
-  limit: '1mb',
+  limit: '4mb',
   verify: (req, res, buf) => { req.rawBody = buf.toString('utf8'); }
 }));
 
@@ -991,6 +996,29 @@ function withListings(products) {
   }));
 }
 
+// 商品图上传：base64 直传，避免引入额外依赖；格式与大小双重校验
+app.post('/api/v1/upload/image', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+  const data = String(req.body?.data || '');
+  const m = data.match(/^data:image\/(jpeg|jpg|png|webp|gif);base64,([\s\S]+)$/i);
+  if (!m) return fail(res, '仅支持 JPG / PNG / WebP / GIF 图片');
+  const ext = m[1].toLowerCase() === 'jpeg' ? 'jpg' : m[1].toLowerCase();
+  const buf = Buffer.from(m[2], 'base64');
+  if (!buf.length) return fail(res, '图片内容为空');
+  if (buf.length > 2 * 1024 * 1024) return fail(res, '图片不能超过 2MB');
+  const magicOk = ext === 'jpg' ? (buf[0] === 0xff && buf[1] === 0xd8)
+    : ext === 'png' ? buf.slice(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+      : ext === 'gif' ? buf.slice(0, 4).toString() === 'GIF8'
+        : buf.slice(0, 4).toString() === 'RIFF' && buf.slice(8, 12).toString() === 'WEBP';
+  if (!magicOk) return fail(res, '图片内容与声明格式不符');
+  const file = `${req.tid}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.${ext}`;
+  fs.writeFileSync(path.join(UPLOAD_DIR, file), buf);
+  recordAudit(req, 'image_upload', 'tenant', req.tid, `上传商品图片 ${file}（${buf.length} 字节）`);
+  // 返回完整 URL，小程序 image 组件不能直接用相对路径
+  const baseUrl = (req.protocol || 'http') + '://' + (req.get('host') || '127.0.0.1:8090');
+  ok(res, { url: baseUrl + '/uploads/' + file, size: buf.length });
+});
+
 app.get('/api/v1/products', auth, tenant, requireRole(...MANAGERS), (req, res) => {
   const { sql, args } = scopedProducts(req);
   const q = String(req.query.keyword || '').trim().toLowerCase();
@@ -1037,10 +1065,10 @@ app.post('/api/v1/products', auth, tenant, requireRole(...MANAGERS), (req, res) 
   const id = genId('p_');
   const tx = db.transaction(() => {
     db.prepare(`INSERT INTO products
-      (id,tenant_id,sku,name,category,spec,price,initial_stock,stock,sold_count,status,category_id,goods_type,qualification_no)
-      VALUES (?,?,?,?,?,?,?,?,?,0,'on_sale',?,?,?)`)
+      (id,tenant_id,sku,name,category,spec,price,initial_stock,stock,sold_count,status,category_id,goods_type,qualification_no,image_url)
+      VALUES (?,?,?,?,?,?,?,?,?,0,'on_sale',?,?,?,?)`)
       .run(id, req.tid, sku, name, cat ? cat.name : String(b.category || ''), String(b.spec || ''), price,
-        finalStock, finalStock, cat ? cat.id : '', goodsType, qualificationNo);
+        finalStock, finalStock, cat ? cat.id : '', goodsType, qualificationNo, String(b.imageUrl || ''));
     const ins = db.prepare('INSERT OR IGNORE INTO product_listings (tenant_id,product_id,campus_id,department_id) VALUES (?,?,?,?)');
     listings.forEach(l => ins.run(req.tid, id, l.campusId, l.departmentId));
     // FR-INV-001：新建商品即为每个上架院区建立独立库存账
@@ -1076,11 +1104,17 @@ app.patch('/api/v1/products/:id', auth, tenant, requireRole(...MANAGERS), (req, 
   const cat = categoryId ? db.prepare('SELECT * FROM categories WHERE id=? AND tenant_id=?').get(categoryId, p.tenant_id) : null;
   if (categoryId && !cat) return fail(res, '商品类目不存在', 404);
   const requiredCerts = cat ? jsonArray(cat.required_certs) : [];
-  if (requiredCerts.length && !qualificationNo) return fail(res, `该类目需填写资质证照编号：${requiredCerts.join('、')}`);
-  db.prepare('UPDATE products SET name=?,category=?,spec=?,price=?,stock=?,status=?,category_id=?,qualification_no=? WHERE id=?')
+  // 资质只在上架 / 换类目 / 改资质本身时强校验；单纯改图片、价格、库存不应被历史缺证阻塞
+  const certRelevant = (b.status === 'on_sale' && p.status !== 'on_sale')
+    || (b.categoryId !== undefined && String(b.categoryId) !== p.category_id)
+    || b.qualificationNo !== undefined;
+  if (requiredCerts.length && !qualificationNo && certRelevant)
+    return fail(res, `该类目需填写资质证照编号：${requiredCerts.join('、')}`);
+  db.prepare('UPDATE products SET name=?,category=?,spec=?,price=?,stock=?,status=?,category_id=?,qualification_no=?,image_url=? WHERE id=?')
     .run(b.name ? String(b.name).trim() : p.name,
       b.category !== undefined ? String(b.category) : (cat ? cat.name : p.category),
-      b.spec !== undefined ? String(b.spec) : p.spec, price, stock, status, categoryId, qualificationNo, p.id);
+      b.spec !== undefined ? String(b.spec) : p.spec, price, stock, status, categoryId, qualificationNo,
+      b.imageUrl !== undefined ? String(b.imageUrl) : p.image_url, p.id);
   if (b.price !== undefined && Number(b.price) !== Number(p.price)) {
     recordAudit(req, 'product_price_update', 'product', p.id, `单价 ${Number(p.price).toFixed(2)} → ${price.toFixed(2)}`,
       { before: { price: Number(p.price) }, after: { price } });
@@ -2258,13 +2292,13 @@ app.get('/api/v1/audience/verify', auth, (req, res) => ok(res, { enabled: false,
 // ============ 病区自动推荐：优先级命中即返回（评审文档 11.1） ============
 function recommendForDept(t, dept) {
   const restricted = !!(dept.is_icu || dept.is_isolation || /新生儿/.test(dept.name));
-  const rows = db.prepare(`SELECT p.id,p.name,p.spec,p.price,p.stock,p.category,p.sold_count,c.infection_control
+  const rows = db.prepare(`SELECT p.id,p.name,p.spec,p.price,p.stock,p.category,p.sold_count,p.image_url,c.infection_control
     FROM products p JOIN product_listings l ON l.product_id=p.id
     LEFT JOIN categories c ON c.id=p.category_id
     WHERE p.tenant_id=? AND p.status='on_sale' AND l.campus_id=? AND l.department_id=?`)
     .all(t.id, dept.campus_id, dept.id);
   const allowed = rows.filter(p => !restricted || !jsonArray(p.infection_control).some(k => ['icu', 'isolation', 'neonatal'].includes(k)));
-  const slim = p => ({ id: p.id, name: p.name, spec: p.spec, price: Number(p.price), stock: p.stock, category: p.category });
+  const slim = p => ({ id: p.id, name: p.name, spec: p.spec, price: Number(p.price), stock: p.stock, category: p.category, imageUrl: p.image_url || '' });
   // 1) 可配置映射：病区专属商品 / 科室标签 / 场景包，按权重与排序命中
   const configured = db.prepare(`SELECT * FROM recommendation_rules
     WHERE tenant_id=? AND department_id=? AND status='active' ORDER BY weight DESC,sort DESC`)
@@ -2301,11 +2335,11 @@ app.get('/api/v1/mp/recommendations', (req, res) => {
   if (!t) return fail(res, '未知租户', 404);
   // 未选病区仍可浏览：返回入院必备通用清单，不报错
   if (!req.query.departmentId) {
-    const rows = db.prepare(`SELECT id,name,spec,price,stock,category FROM products
+    const rows = db.prepare(`SELECT id,name,spec,price,stock,category,image_url FROM products
       WHERE tenant_id=? AND status='on_sale' AND (category LIKE '%入院必备%' OR category LIKE '%住院日用%')
       ORDER BY sold_count DESC LIMIT 8`).all(t.id);
     return ok(res, { departmentId: '', departmentName: '', source: 'fallback',
-      products: rows.map(p => ({ id: p.id, name: p.name, spec: p.spec, price: Number(p.price), stock: p.stock, category: p.category })) });
+      products: rows.map(p => ({ id: p.id, name: p.name, spec: p.spec, price: Number(p.price), stock: p.stock, category: p.category, imageUrl: p.image_url || '' })) });
   }
   const dept = db.prepare('SELECT * FROM departments WHERE id=? AND tenant_id=?').get(req.query.departmentId, t.id);
   if (!dept) return fail(res, '病区无效', 404);
@@ -2343,6 +2377,7 @@ app.get('/api/v1/mp/products', (req, res) => {
       else if (p.goods_type !== 'service' && available <= 0) unavailableReason = '本病区暂无库存';
       return {
         id: p.id, sku: p.sku, name: p.name, category: p.category, spec: p.spec,
+        imageUrl: p.image_url || '',
         price: Number(p.price), stock: p.goods_type === 'service' ? 0 : available,
         saleable: !unavailableReason, unavailableReason,
         goodsType: p.goods_type || 'goods', categoryType: cat ? cat.type : 'goods',

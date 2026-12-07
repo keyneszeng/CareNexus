@@ -90,6 +90,7 @@ export interface Product {
   categoryId: string;
   goodsType: 'goods' | 'service' | 'virtual';
   qualificationNo: string;
+  imageUrl: string;
   listings: Scope[];
   createdAt: string;
 }

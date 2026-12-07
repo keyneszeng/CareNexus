@@ -6,10 +6,10 @@ import { BTN, Empty, INPUT, LABEL, Modal, ScopePicker, Tag, toast } from '../ui'
 interface FormState {
   id?: string;
   name: string; sku: string; category: string; categoryId: string; qualificationNo: string; spec: string;
-  price: string; stock: string; listings: Scope[];
+  price: string; stock: string; imageUrl: string; listings: Scope[];
 }
 
-const emptyForm = (): FormState => ({ name: '', sku: '', category: '', categoryId: '', qualificationNo: '', spec: '', price: '20', stock: '50', listings: [] });
+const emptyForm = (): FormState => ({ name: '', sku: '', category: '', categoryId: '', qualificationNo: '', spec: '', price: '20', stock: '50', imageUrl: '', listings: [] });
 
 export default function Products({ config, tick, refresh }: {
   user: { role: string }; config: TenantConfig | null; tick: number; refresh: () => void;
@@ -32,6 +32,19 @@ export default function Products({ config, tick, refresh }: {
     })();
   }, [tick]);
 
+  const uploadImage = async (file?: File) => {
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { toast('图片不能超过 2MB', 'error'); return; }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const j = await api<{ url: string }>('/upload/image', { method: 'POST', body: { data: String(reader.result || '') } });
+      if (j.code !== 0) { toast(j.message, 'error'); return; }
+      setForm(f => f ? { ...f, imageUrl: j.data.url } : f);
+      toast('图片已上传，保存商品后生效', 'success');
+    };
+    reader.readAsDataURL(file);
+  };
+
   const submitForm = async () => {
     if (!form) return;
     const price = Number(form.price);
@@ -42,7 +55,7 @@ export default function Products({ config, tick, refresh }: {
     if (form.id) {
       const j = await api(`/products/${form.id}`, {
         method: 'PATCH',
-        body: { name: form.name, sku: form.sku, category: form.category, categoryId: form.categoryId, qualificationNo: form.qualificationNo, spec: form.spec, price, stock }
+        body: { name: form.name, sku: form.sku, category: form.category, categoryId: form.categoryId, qualificationNo: form.qualificationNo, spec: form.spec, price, stock, imageUrl: form.imageUrl }
       });
       if (j.code !== 0) { toast(j.message, 'error'); return; }
       toast('商品信息已更新', 'success');
@@ -50,7 +63,7 @@ export default function Products({ config, tick, refresh }: {
       if (!form.listings.length) { toast('请至少选择一个上架病区', 'warning'); return; }
       const j = await api('/products', {
         method: 'POST',
-        body: { name: form.name, sku: form.sku, category: form.category, categoryId: form.categoryId, qualificationNo: form.qualificationNo, spec: form.spec, price, stock, listings: form.listings }
+        body: { name: form.name, sku: form.sku, category: form.category, categoryId: form.categoryId, qualificationNo: form.qualificationNo, spec: form.spec, price, stock, imageUrl: form.imageUrl, listings: form.listings }
       });
       if (j.code !== 0) { toast(j.message, 'error'); return; }
       toast(`商品【${form.name}】已创建并上架 ${form.listings.length} 个病区`, 'success');
@@ -126,7 +139,10 @@ export default function Products({ config, tick, refresh }: {
             {filtered.map(p => (
               <tr key={p.id} className="hover:bg-slate-50/70">
                 <td className="py-3 px-3.5 max-w-[240px]">
-                  <div className="font-semibold text-slate-800">{p.name}</div>
+                  <div className="flex items-center gap-2">
+                    {p.imageUrl && <img src={p.imageUrl} alt="" className="w-9 h-9 rounded-md object-cover border border-slate-200 shrink-0" />}
+                    <div className="font-semibold text-slate-800">{p.name}</div>
+                  </div>
                   <div className="text-[11px] text-slate-400 mt-0.5 font-mono">{p.sku} · {p.category || '未分类'} · {p.spec}</div>
                   <div className="flex flex-wrap items-center gap-1 mt-1">
                     <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">
@@ -163,6 +179,7 @@ export default function Products({ config, tick, refresh }: {
                     onClick={() => setForm({
                       id: p.id, name: p.name, sku: p.sku, category: p.category,
                       categoryId: p.categoryId || '', qualificationNo: p.qualificationNo || '',
+                      imageUrl: p.imageUrl || '',
                       spec: p.spec, price: String(p.price), stock: String(p.stock), listings: p.listings
                     })}
                     className="px-2.5 py-1 text-[11px] font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded"
@@ -217,6 +234,15 @@ export default function Products({ config, tick, refresh }: {
             <div>
               <label className={LABEL}>资质证照编号（类目要求时必填）</label>
               <input value={form.qualificationNo} onChange={e => setForm({ ...form, qualificationNo: e.target.value })} placeholder="如 医疗器械经营备案凭证编号" className={INPUT} />
+            </div>
+            <div className="sm:col-span-2">
+              <label className={LABEL}>商品主图（JPG / PNG / WebP / GIF，≤2MB）</label>
+              <div className="flex items-center gap-3">
+                {form.imageUrl && <img src={form.imageUrl} alt="商品主图" className="w-14 h-14 rounded-lg object-cover border border-slate-200" />}
+                <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={e => uploadImage(e.target.files?.[0])} className="text-xs" />
+                <button type="button" onClick={() => setForm({ ...form, imageUrl: '' })} className={BTN.ghost}>清除</button>
+              </div>
+              <input value={form.imageUrl} onChange={e => setForm({ ...form, imageUrl: e.target.value })} placeholder="也可直接填写图片 URL" className={`${INPUT} mt-2`} />
             </div>
             <div>
               <label className={LABEL}>规格</label>
