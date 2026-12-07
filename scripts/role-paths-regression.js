@@ -3,7 +3,11 @@
 // 用法：node scripts/role-paths-regression.js
 const fs = require('fs');
 const path = require('path');
-const B = 'http://127.0.0.1:8090/api/v1';
+const B = (process.env.CARENA_TEST_BASE_URL || 'http://127.0.0.1:8090') + '/api/v1';
+if (!process.env.CARENA_DB_PATH || !process.env.CARENA_TEST_BASE_URL) {
+  console.error('请通过 npm run test:regression 使用隔离测试数据库运行本脚本');
+  process.exit(2);
+}
 const SERVER = path.join(__dirname, '..', 'server');
 const Database = require(path.join(SERVER, 'node_modules', 'better-sqlite3'));
 const results = [];
@@ -41,7 +45,7 @@ async function T(id, cat, name, input, expected, run, judge) {
 const ok0 = r => r && r.code === 0;
 const isCode = c => r => r && r.code === c;
 (async () => {
-  const db = new Database(path.join(SERVER, 'saas-mall.db'));
+  const db = new Database(process.env.CARENA_DB_PATH);
   db.prepare('DELETE FROM permission_grants').run();
   const login = async p => (await api('/auth/login', { method: 'POST', body: { phone: p, password: '123456' } })).data?.token;
   const A = await login('13800000001'),
@@ -201,13 +205,22 @@ const isCode = c => r => r && r.code === c;
     '运营路径',
     '运营查看订单列表',
     'O1 GET /orders',
-    '200 且仅本病区',
+    '200 且全部订单均在运营账号已授权的病区范围内',
     async () => {
       const r = await api('/orders', { token: O1, tenant: 't_01' });
       const l = r.data || [];
-      return { code: r.code, n: l.length, allD1: l.every(o => o.departmentId === 'd_01') };
+      const allowedDepartments = db
+        .prepare('SELECT department_id FROM staff_scopes WHERE staff_id=?')
+        .all('sw_02')
+        .map(x => x.department_id);
+      return {
+        code: r.code,
+        n: l.length,
+        scopeCount: allowedDepartments.length,
+        allInScope: l.every(o => allowedDepartments.includes(o.departmentId))
+      };
     },
-    r => r.code === 0 && r.allD1
+    r => r.code === 0 && r.scopeCount > 0 && r.allInScope
   );
   await T(
     'B2',
@@ -460,7 +473,7 @@ const isCode = c => r => r && r.code === c;
       const r = await api(`/orders/${o.id}/print-and-advance`, { method: 'POST', token: O1, tenant: 't_02', body: {} });
       return { code: r.code, msg: r.message };
     },
-    r => r.skip || r.code === 404
+    r => !r.skip && r.code === 404
   );
   await T(
     'F2',
@@ -474,7 +487,7 @@ const isCode = c => r => r && r.code === c;
       const r = await api(`/orders/${o.id}/accept`, { method: 'POST', token: R1, tenant: 't_02', body: {} });
       return { code: r.code, msg: r.message };
     },
-    r => r.skip || r.code === 404
+    r => !r.skip && r.code === 404
   );
   await T(
     'F3',
@@ -688,7 +701,7 @@ const isCode = c => r => r && r.code === c;
       if (!o) return { skip: true };
       return api(`/orders/${o.id}`, { token: P });
     },
-    r => r.skip || r.code === 403 || r.code === 404
+    r => !r.skip && (r.code === 403 || r.code === 404)
   );
 
   // 清理：测试订单、退货、权限、库存视图

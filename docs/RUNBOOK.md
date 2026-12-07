@@ -72,10 +72,10 @@ npm run dev:web
 ## 验证
 
 ```bash
-# 单元测试 + Web 构建
+# 单元测试 + Web 生产构建
 npm run check
 
-# 全部测试（需先启动服务，且 DEMO_PATIENT_LOGIN=true）
+# 全部测试：自动启动 API，每套黑盒用例使用独立临时 SQLite 数据库
 npm run test:all
 ```
 

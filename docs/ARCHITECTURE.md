@@ -21,7 +21,7 @@
 ## 请求链路
 
 1. 客户端携带 `Authorization: Bearer <token>`，管理端额外携带 `X-Tenant-Id`。
-2. `auth` 验签并回查员工状态，停用账号的旧 token 立即失效。
+2. `auth` 验签并回查员工状态、角色与租户归属；员工停用、改角色或转租户后，旧 token 立即失效。
 3. `tenant` 解析租户：平台可切换（含 `ALL`），其余角色强制自身租户。
 4. `requireRole` 做角色白名单；医院/运营再按 `PERM_PATHS` 做模块读写下发校验。
 5. `scopeOf` 把运营/配送员的病区范围转成 SQL 条件，患者按 openid 或手机号归属过滤。

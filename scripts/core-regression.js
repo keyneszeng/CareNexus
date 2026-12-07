@@ -5,7 +5,11 @@
  * 用法：node scripts/core-regression.js [baseUrl]
  * 前置：后端已启动；脚本会自行清理产生的订单与权限，可重复运行
  */
-const B = (process.argv[2] || 'http://127.0.0.1:8090') + '/api/v1';
+const B = (process.env.CARENA_TEST_BASE_URL || process.argv[2] || 'http://127.0.0.1:8090') + '/api/v1';
+if (!process.env.CARENA_DB_PATH || !process.env.CARENA_TEST_BASE_URL) {
+  console.error('请通过 npm run test:regression 使用隔离测试数据库运行本脚本');
+  process.exit(2);
+}
 let pass = 0,
   fail = 0;
 const failures = [];
@@ -62,7 +66,11 @@ async function api(path, opt = {}) {
   check('下发读权限后医院可读', (await api('/products', { token: H, tenant: 't_01' })).code === 0);
   check('只读不能写', (await api('/products/p_01', { method: 'PATCH', token: H, tenant: 't_01', body: { spec: 'x' } })).code === 403);
   check('患者不能访问管理接口', (await api('/products', { token: P })).code === 403);
-  check('骑手订单仅本人', (await api('/orders', { token: R, tenant: 't_01' })).data?.every?.(o => o.riderId === 'sw_03') !== false);
+  const riderOrders = await api('/orders', { token: R, tenant: 't_01' });
+  check(
+    '骑手订单仅本人',
+    riderOrders.code === 0 && Array.isArray(riderOrders.data) && riderOrders.data.every(o => o.riderId === 'sw_03')
+  );
 
   // ---- 商品与库存 ----
   const prods = await api('/products', { token: A, tenant: 't_01' });
@@ -236,7 +244,7 @@ async function api(path, opt = {}) {
   const fs = require('fs');
   const path = require('path');
   const Database = require(path.join(__dirname, '..', 'server', 'node_modules', 'better-sqlite3'));
-  const db = new Database(path.join(__dirname, '..', 'server', 'saas-mall.db'));
+  const db = new Database(process.env.CARENA_DB_PATH);
   for (const id of all) {
     db.prepare('DELETE FROM returns WHERE order_id=?').run(id);
     db.prepare('DELETE FROM order_items WHERE order_id=?').run(id);

@@ -1,0 +1,43 @@
+name: CareNexus CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Unit, build and multi-role black-box regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+            web/package-lock.json
+
+      - name: Install root tools
+        run: npm ci
+
+      - name: Install server dependencies
+        run: npm --prefix server install
+
+      - name: Install web dependencies
+        run: npm --prefix web ci
+
+      - name: Unit tests and web production build
+        run: npm run check
+
+      - name: Multi-role black-box regression (isolated databases)
+        run: npm run test:all

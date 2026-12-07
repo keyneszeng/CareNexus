@@ -8,7 +8,7 @@
     "dev:web": "npm --prefix web run dev",
     "build:web": "npm --prefix web run build",
     "test:server": "npm --prefix server test",
-    "test:regression": "node scripts/core-regression.js && node scripts/role-paths-regression.js && node scripts/zip-fixes-regression.js",
+    "test:regression": "node scripts/run-regression-suite.js",
     "test:all": "npm run test:server && npm run test:regression",
     "check": "npm run test:server && npm run build:web",
     "format": "prettier --write \"server/**/*.js\" \"web/src/**/*.{ts,tsx}\" \"miniprogram/**/*.js\" \"printer-service/**/*.js\" \"scripts/**/*.js\" \"*.md\" \"docs/*.md\"",
