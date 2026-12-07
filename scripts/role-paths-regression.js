@@ -478,7 +478,7 @@ const isCode = c => r => r && r.code === c;
       const r = await api(`/orders/${o.id}/accept`, { method: 'POST', token: R1, tenant: 't_02', body: {} });
       return { code: r.code, msg: r.message };
     },
-    r => r.skip || r.code === 404
+    r => !r.skip && r.code === 404
   );
   await T(
     'F3',
