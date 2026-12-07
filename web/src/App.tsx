@@ -20,6 +20,7 @@ import Merchants from './pages/Merchants';
 import Supply from './pages/Supply';
 import Messages from './pages/Messages';
 import Decoration from './pages/Decoration';
+import Storefront from './pages/Storefront';
 import Coupons from './pages/Coupons';
 import Billing from './pages/Billing';
 import ServiceOrders from './pages/ServiceOrders';
@@ -29,7 +30,7 @@ import Recommendations from './pages/Recommendations';
 
 type TabKey = 'dashboard' | 'products' | 'orders' | 'returns' | 'whitelist' | 'config' | 'tenants' | 'profile'
   | 'deptPerf' | 'categories' | 'audience' | 'audit' | 'campuses' | 'grantManage'
-  | 'merchants' | 'supply' | 'messages' | 'decoration' | 'coupons' | 'billing' | 'serviceOrders' | 'recommendations';
+  | 'merchants' | 'supply' | 'messages' | 'decoration' | 'storefront' | 'coupons' | 'billing' | 'serviceOrders' | 'recommendations';
 
 const MENU: { key: TabKey; label: string; perm?: keyof Perms }[] = [
   { key: 'dashboard', label: '日常运营数据看板', perm: 'dashboard' },
@@ -42,6 +43,7 @@ const MENU: { key: TabKey; label: string; perm?: keyof Perms }[] = [
   { key: 'merchants', label: '多商户店铺与结算', perm: 'config' },
   { key: 'supply', label: '供应链与库存台账', perm: 'products' },
   { key: 'messages', label: '订阅消息与通知', perm: 'config' },
+  { key: 'storefront', label: '小程序店面管理', perm: 'config' },
   { key: 'decoration', label: '小程序可视化装修', perm: 'config' },
   { key: 'coupons', label: '优惠券与满减营销', perm: 'config' },
   { key: 'billing', label: '租户套餐与计费', perm: 'config' },
@@ -208,6 +210,7 @@ export default function App() {
           {current === 'merchants' && <Merchants {...common} />}
           {current === 'supply' && <Supply {...common} />}
           {current === 'messages' && <Messages {...common} />}
+          {current === 'storefront' && <Storefront {...common} />}
           {current === 'decoration' && <Decoration {...common} />}
           {current === 'coupons' && <Coupons {...common} />}
           {current === 'billing' && <Billing {...common} />}

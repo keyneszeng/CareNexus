@@ -1,4 +1,4 @@
-<view class="page {{themeClass}}">
+<view class="page {{themeClass}}" style="--brand-primary:{{themeVars.primary}};--brand-secondary:{{themeVars.secondary}};">
   <!-- 顶部栏 -->
   <view class="topbar">
     <view class="topbar-main">
@@ -10,96 +10,149 @@
 
   <view wx:if="{{loading}}" class="loading">加载中…</view>
 
-  <!-- ============ 患者：病区商城（首页重构：病区栏常驻 → 场景入口 → 病区推荐 → 商品） ============ -->
-  <view wx:elif="{{tab === 'mall'}}" class="body">
-    <!-- 病区栏常驻：随时确认「送到哪个病区哪张床」 -->
-    <view class="wardbar">
-      <view class="wardbar-main">
-        <view class="wardbar-label">配送至</view>
-        <view class="wardbar-val">{{config.name}} · {{departments[deptIdx].name}} · {{ckFloor}}-{{ckRoom}}-{{ckBedNo}}</view>
-      </view>
-      <picker mode="selector" range="{{departments}}" range-key="name" value="{{deptIdx}}" bindchange="onDept">
-        <view class="link">切换 ›</view>
-      </picker>
-    </view>
-    <view class="wardpick">
-      <picker mode="selector" range="{{campuses}}" range-key="name" value="{{campusIdx}}" bindchange="onCampus">
-        <view class="picker-val">{{campuses[campusIdx].name || '请选择院区'}}</view>
-      </picker>
-      <text wx:if="{{matchedCampus && campuses[campusIdx].id === matchedCampus.id}}" class="located">已定位 {{matchedCampus.distanceKm}} km</text>
-      <text class="link" bindtap="showNoticeTip">配送说明 ›</text>
-    </view>
-
-    <!-- 搜索：整条可点，不做独立搜索按钮 -->
-    <input class="searchbar" placeholder="搜索院内商品 / 护理用品" bindinput="onSearchInput" confirm-type="search" />
-
-    <!-- 场景入口：单一维度 = 患者旅程阶段，从 10 个 icon 收敛 -->
-    <view class="scenes">
-      <view wx:for="{{scenes}}" wx:key="*this" class="scene {{scene === item ? 'on' : ''}}" data-scene="{{item}}" bindtap="switchScene">{{item}}</view>
-    </view>
-
-    <!-- 病区自动推荐：命中即返回，不做个人画像 -->
-    <view wx:if="{{recommend && recommend.products.length > 0}}" class="card reco">
-      <view class="section-title">为你推荐（按病区）</view>
-      <view class="muted">{{recommend.departmentName}} · {{recommend.source === 'dept_mapping' ? '科室映射' : recommend.source === 'campus_hot' ? '院内热销' : '通用兜底'}}</view>
-      <view class="reco-list">
-        <view wx:for="{{recommend.products}}" wx:for-item="rp" wx:key="id" class="reco-chip">
-          <text class="reco-name">{{rp.name}}</text>
-          <text class="price">¥{{rp.price}}</text>
-        </view>
-      </view>
-    </view>
-
-    <!-- 简版营销：领券中心 + 我的券（不做拼团 / 秒杀 / 抽奖） -->
-    <view wx:if="{{coupons.length > 0 || myCoupons.length > 0}}" class="card coupon-center">
-      <view class="row">
-        <text class="section-title">优惠券</text>
-        <text class="muted">满减 / 折扣 · 仅抵扣货款</text>
-      </view>
-      <view wx:if="{{coupons.length > 0}}" class="coupon-list">
-        <view wx:for="{{coupons}}" wx:key="id" class="coupon-card">
-          <view class="coupon-amt">{{item.type === 'discount' ? (item.amount * 10) + '折' : '¥' + item.amount}}</view>
-          <view class="coupon-info">
-            <view class="bold">{{item.name}}</view>
-            <view class="muted">满 ¥{{item.threshold}} 可用 · 剩余 {{item.total - item.claimed}} 张</view>
+  <!-- ============ 患者：首页（参照院内商城版式：深蓝头部 → 搜索 → Banner → 分类宫格 → 推荐 → 科室 → 两列商品） ============ -->
+  <view wx:elif="{{tab === 'mall'}}" class="home">
+    <!-- 深蓝头部：本院定位 + 品牌标识 + 搜索条 -->
+    <view wx:if="{{activeComponents.hero}}" class="brand-hero" style="background:linear-gradient(180deg,{{themeVars.secondary}} 0%,{{themeVars.primary}} 100%);">
+      <view class="hero-top">
+        <picker mode="selector" range="{{campuses}}" range-key="name" value="{{campusIdx}}" bindchange="onCampus">
+          <view class="hero-location"><text class="loc-pin">◆</text>{{campuses[campusIdx].name || '本院'}}<text class="loc-arrow">▾</text></view>
+        </picker>
+        <view class="hero-brand">
+          <image wx:if="{{storefront.logoUrl}}" class="brand-mark-img" src="{{storefront.logoUrl}}" mode="aspectFit" />
+          <view wx:else class="brand-mark">✚</view>
+          <view class="brand-text">
+            <view class="brand-title">{{storefront.storeName || config.name || '院内商城'}}</view>
+            <view class="brand-subtitle">线上商城</view>
           </view>
-          <view class="btn mini" data-id="{{item.id}}" bindtap="claimCoupon">领取</view>
         </view>
+        <!-- 微信小程序原生胶囊占据右上角，此处留白避免遮挡 -->
+        <view class="hero-right"></view>
       </view>
-      <view wx:if="{{myCoupons.length > 0}}" class="coupon-list mine">
-        <view wx:for="{{myCoupons}}" wx:key="id" class="coupon-card {{selectedCoupon === item.id ? 'on' : ''}}" data-id="{{item.id}}" bindtap="selectCoupon">
-          <view class="coupon-amt">{{item.type === 'discount' ? (item.amount * 10) + '折' : '¥' + item.amount}}</view>
-          <view class="coupon-info">
-            <view class="bold">{{item.name}}</view>
-            <view class="muted">满 ¥{{item.threshold}} 可用 · 结算时抵扣</view>
+      <view wx:if="{{activeComponents.search}}" class="hero-search">
+        <view class="search-box">
+          <text class="search-icon">🔍</text>
+          <input class="searchbar" placeholder="请输入商品名称查找" bindinput="onSearchInput" bindconfirm="onSearchTap" confirm-type="search" />
+        </view>
+        <view class="search-btn" bindtap="onSearchTap">搜索</view>
+      </view>
+    </view>
+
+    <!-- 配送状态细条：病区 / 床号仍常驻可切换 -->
+    <view class="ward-strip">
+      <view class="ward-strip-main">
+        <text class="ward-strip-label">配送至</text>
+        <text class="ward-strip-val">{{departments[deptIdx].name || '请选择病区'}}{{ckFloor ? ' · ' + ckFloor + '-' + ckRoom + '-' + ckBedNo : ''}}</text>
+      </view>
+      <view class="ward-strip-right">
+        <text wx:if="{{matchedCampus && campuses[campusIdx].id === matchedCampus.id}}" class="located">已定位 {{matchedCampus.distanceKm}} km</text>
+        <picker mode="selector" range="{{departments}}" range-key="name" value="{{deptIdx}}" bindchange="onDept">
+          <text class="ward-switch">切换 ›</text>
+        </picker>
+      </view>
+    </view>
+
+    <!-- 店面公告：由店面管理下发 -->
+    <view wx:if="{{storefront.noticeContent}}" class="store-notice">
+      <text wx:if="{{storefront.noticeTitle}}" class="store-notice-title">{{storefront.noticeTitle}}：</text>{{storefront.noticeContent}}
+    </view>
+
+    <view class="home-body">
+      <!-- 主视觉 Banner：标题/副标题/图片由店面管理下发 -->
+      <view wx:if="{{activeComponents.banner}}" class="promo-banner" bindtap="goPromo">
+        <image wx:if="{{storefront.bannerImage}}" class="promo-img" src="{{storefront.bannerImage}}" mode="aspectFill" />
+        <view wx:else class="promo-glow"></view>
+        <view class="promo-badge">爆款<br/>上新</view>
+        <view class="promo-copy">
+          <view class="promo-kicker">—— 院内优选商城 ——</view>
+          <view class="promo-title">{{storefront.bannerTitle || '新品推荐'}}</view>
+          <view wx:if="{{storefront.bannerSub}}" class="promo-sub">{{storefront.bannerSub}}</view>
+          <view class="promo-cta">立即购买 ›</view>
+        </view>
+        <view wx:if="{{!storefront.bannerImage}}" class="promo-art"><view class="art-cross">✚</view><view class="art-line one"></view><view class="art-line two"></view></view>
+        <view class="promo-tip">点击轮播图快捷进入活动</view>
+      </view>
+
+      <!-- 双排分类宫格：名称/图标/顺序由店面管理下发，复用原有 scene 筛选 -->
+      <view wx:if="{{activeComponents.categories}}" class="cat-grid">
+        <view wx:for="{{categoryEntries}}" wx:key="label" class="cat-cell" data-scene="{{item.scene}}" bindtap="switchScene">
+          <view class="cat-thumb {{item.hl ? 'hl' : ''}}">
+            <text wx:if="{{item.hl}}" class="cat-thumb-text">{{item.label}}</text>
+            <text wx:else class="cat-emoji">{{item.icon}}</text>
           </view>
-          <view class="coupon-check">{{selectedCoupon === item.id ? '已选' : '选用'}}</view>
+          <text class="cat-name">{{item.label}}</text>
         </view>
+      </view>
+
+      <!-- 专属推荐：病区推荐命中即展示，不做个人画像 -->
+      <view wx:if="{{activeComponents.recommend && recommend && recommend.products.length > 0}}" class="block">
+        <view class="block-head"><view class="head-bar red"></view><text>专属推荐</text><text class="head-sub">{{recommend.departmentName}} · {{recommend.source === 'dept_mapping' ? '科室映射' : recommend.source === 'campus_hot' ? '院内热销' : '通用兜底'}}</text></view>
+        <view class="reco-grid">
+          <view wx:for="{{recommend.products}}" wx:for-item="rp" wx:key="id" class="reco-cell" data-id="{{rp.id}}" bindtap="onProductTap">
+            <view class="reco-thumb"><text class="reco-thumb-icon">✚</text></view>
+            <view class="reco-caption">{{rp.name}}</view>
+            <view class="reco-price">¥{{rp.price}}</view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 科室导航：横向滑动卡片 -->
+      <view wx:if="{{activeComponents.departments}}" class="block">
+        <view class="block-head"><view class="head-bar green"></view><text>科室导航</text><text class="head-more" bindtap="showNoticeTip">查看配送说明 ›</text></view>
+        <scroll-view class="dept-scroll" scroll-x>
+          <view wx:for="{{departments}}" wx:key="id" class="dept-cell" data-idx="{{index}}" bindtap="pickDeptCard">
+            <view class="dept-icon">✚</view>
+            <view class="dept-name">{{item.name}}</view>
+          </view>
+        </scroll-view>
+      </view>
+
+      <!-- 优惠券入口（保留简版营销能力） -->
+      <view wx:if="{{activeComponents.coupons && (coupons.length > 0 || myCoupons.length > 0)}}" class="block coupon-block">
+        <view class="block-head"><view class="head-bar amber"></view><text>优惠券</text><text class="head-sub">满减 / 折扣 · 仅抵扣货款</text></view>
+        <view class="coupon-row">
+          <view wx:for="{{coupons}}" wx:key="id" class="coupon-mini">
+            <view class="coupon-mini-amt">{{item.type === 'discount' ? (item.amount * 10) + '折' : '¥' + item.amount}}</view>
+            <view class="coupon-mini-name">{{item.name}}</view>
+            <view class="coupon-mini-btn" data-id="{{item.id}}" bindtap="claimCoupon">领取</view>
+          </view>
+          <view wx:for="{{myCoupons}}" wx:key="id" class="coupon-mini mine {{selectedCoupon === item.id ? 'on' : ''}}" data-id="{{item.id}}" bindtap="selectCoupon">
+            <view class="coupon-mini-amt">{{item.type === 'discount' ? (item.amount * 10) + '折' : '¥' + item.amount}}</view>
+            <view class="coupon-mini-name">{{item.name}}</view>
+            <view class="coupon-mini-btn">{{selectedCoupon === item.id ? '已选' : '选用'}}</view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 精选热卖：Tab + 两列商品卡 -->
+      <view wx:if="{{activeComponents.goods}}" class="block">
+        <view class="block-head"><view class="head-bar green"></view><text>精选热卖</text></view>
+        <view class="hot-tabs">
+          <view wx:for="{{hotTabs}}" wx:key="*this" class="hot-tab {{hotTab === item ? 'on' : ''}}" data-tab="{{item}}" bindtap="setHotTab">{{item}}</view>
+        </view>
+        <view class="prod-grid">
+          <view wx:for="{{products}}" wx:key="id" class="prod-card">
+            <view class="prod-thumb" data-id="{{item.id}}" bindtap="onProductTap">
+              <view class="thumb-label">{{item.category || '院内优选'}}</view>
+              <view class="thumb-cross">✚</view>
+              <view wx:if="{{item.soldOut}}" class="thumb-mask">{{item.unavailableReason || '本病区暂不可配送'}}</view>
+            </view>
+            <view class="prod-name" data-id="{{item.id}}" bindtap="onProductTap">{{item.name}}</view>
+            <view class="prod-spec">{{item.spec}}</view>
+            <view class="prod-foot">
+              <text class="price">¥{{item.priceText}}</text>
+              <view wx:if="{{item.qty > 0}}" class="qbtn" data-id="{{item.id}}" data-delta="-1" bindtap="changeQty">−</view>
+              <view wx:if="{{item.qty > 0}}" class="prod-qty">{{item.qty}}</view>
+              <view wx:if="{{!item.soldOut}}" id="plus-{{item.id}}" class="qbtn plus" data-id="{{item.id}}" data-delta="1" bindtap="changeQty">+</view>
+              <view wx:else class="qbtn disabled">×</view>
+            </view>
+          </view>
+        </view>
+        <view wx:if="{{products.length === 0}}" class="empty">该病区暂无匹配商品（可切换分类查看）</view>
       </view>
     </view>
 
-    <view wx:for="{{products}}" wx:key="id" class="card item {{item.soldOut ? 'soldout' : ''}}">
-      <view class="item-main" data-id="{{item.id}}" bindtap="onProductTap">
-        <view class="bold">{{item.name}}</view>
-        <view class="muted">{{item.spec}}</view>
-        <view class="muted">余量 {{item.stock}} 件 · {{item.refundPolicy || '未拆封可退'}}</view>
-        <view class="tags">
-          <text wx:if="{{item.serviceTag}}" class="tag service">服务</text>
-          <text wx:if="{{item.soldOut}}" class="tag unavailable">{{item.unavailableReason || '售罄'}}</text>
-          <text wx:for="{{item.deliveryAttrs}}" wx:for-item="attr" wx:key="*this" class="tag">{{attr}}</text>
-        </view>
-        <view class="price">¥{{item.priceText}}</view>
-      </view>
-      <view class="qty">
-        <view wx:if="{{item.qty > 0}}" class="qbtn" data-id="{{item.id}}" data-delta="-1" bindtap="changeQty">−</view>
-        <view wx:if="{{item.qty > 0}}" class="qnum">{{item.qty}}</view>
-        <view wx:if="{{!item.soldOut}}" id="plus-{{item.id}}" class="qbtn plus" data-id="{{item.id}}" data-delta="1" bindtap="changeQty">+</view>
-        <view wx:else class="qbtn disabled">×</view>
-      </view>
-    </view>
-    <view wx:if="{{products.length === 0}}" class="empty">该病区暂无匹配商品（可切换场景入口查看）</view>
-
-    <!-- 购物车 Bar：两行 + 进度条，配送费只在结算页出现 -->
+    <!-- 购物车 Bar -->
     <view wx:if="{{cartCount > 0}}" class="cartbar">
       <view class="progress"><view class="progress-fill" style="width:{{progressPct}}%;"></view></view>
       <view class="cartbar-row">
@@ -111,6 +164,27 @@
       </view>
       <view wx:if="{{freeGap > 0}}" class="muted">再买 ¥{{freeGap}} 免配送费{{minOrderAmount > 0 ? ' · 起送 ¥' + minOrderAmount : ''}}</view>
       <view wx:else class="muted">已满足免配送费条件{{minOrderAmount > 0 ? ' · 起送 ¥' + minOrderAmount : ''}}</view>
+    </view>
+  </view>
+
+  <!-- ============ 患者：分类页（左分类栏 + 右三列商品网格） ============ -->
+  <view wx:elif="{{tab === 'category'}}" class="category-page">
+    <view class="category-header" style="background:{{themeVars.primary}};">商品分类</view>
+    <view class="category-body">
+      <view class="category-side">
+        <view wx:for="{{categoryTabs}}" wx:key="*this" class="category-side-item {{categoryTab === item ? 'on' : ''}}" data-tab="{{item}}" bindtap="setCategoryTab">{{item}}</view>
+      </view>
+      <view class="category-main">
+        <view class="category-title">——{{categoryTab}}——</view>
+        <view class="category-grid">
+          <view wx:for="{{products}}" wx:key="id" class="category-cell" data-id="{{item.id}}" bindtap="onProductTap">
+            <view class="category-thumb"><view class="thumb-cross">✚</view><view wx:if="{{item.soldOut}}" class="thumb-mask">{{item.unavailableReason || '暂不可配送'}}</view></view>
+            <view class="category-name">{{item.name}}</view>
+            <view class="category-price">¥{{item.priceText}}</view>
+          </view>
+        </view>
+        <view wx:if="{{products.length === 0}}" class="empty">该分类暂无商品</view>
+      </view>
     </view>
   </view>
 
@@ -399,6 +473,12 @@
       <view wx:else class="muted">手机号：{{user.phone}}</view>
     </view>
 
+    <!-- 底部导航收敛为 4 项后，订单与服务包从「我的」进入 -->
+    <view wx:if="{{role === 'user'}}" class="card me-links">
+      <view class="me-link" data-k="orders" bindtap="switchTab"><text class="me-link-icon">📋</text><text>我的订单</text><text class="me-link-arrow">›</text></view>
+      <view class="me-link" data-k="service" bindtap="switchTab"><text class="me-link-icon">🩺</text><text>服务包</text><text class="me-link-arrow">›</text></view>
+    </view>
+
     <view wx:if="{{role !== 'user'}}" class="card">
       <view class="bold">修改登录密码（需短信验证码）</view>
       <view style="margin-top: 16rpx;"><text class="label">原密码</text><input class="input" password value="{{oldPwd}}" bindinput="onOldPwd" /></view>
@@ -416,26 +496,40 @@
     </view>
   </view>
 
-  <!-- 底部导航 -->
-  <view class="tabbar">
+  <!-- 右下角悬浮：配送说明 -->
+  <view wx:if="{{(tab === 'mall' || tab === 'category') && activeComponents.notice}}" class="float-notice" bindtap="showNoticeTip">
+    <text class="float-icon">🚚</text><text>配送说明</text>
+  </view>
+
+  <!-- 底部导航：深蓝底 + 图标，与参照版式一致 -->
+  <view class="tabbar" style="background:{{themeVars.primary}};">
     <view wx:for="{{tabs}}" wx:key="k" id="tab-{{item.k}}" class="tabitem {{tab === item.k ? 'on' : ''}}" data-k="{{item.k}}" bindtap="switchTab">
-      {{item.n}}
+      <view class="tab-icon">{{tabIcons[item.k]}}</view>
+      <view class="tab-label">{{item.n}}</view>
     </view>
   </view>
 
-  <!-- ============ 弹窗：配送说明 ============ -->
-  <view wx:if="{{showNotice}}" class="mask center">
-    <view class="dialog">
-      <view class="bold">{{deliveryNotice.title || config.notice.title}}</view>
-      <block wx:if="{{deliveryNotice.items && deliveryNotice.items.length}}">
-        <view wx:for="{{deliveryNotice.items}}" wx:key="key" class="notice-item">
-          <text class="notice-label">{{item.label}}：</text>{{item.content}}
-        </view>
-      </block>
-      <block wx:else>
-        <view wx:for="{{config.notice.items}}" wx:key="*this" class="notice-item">{{index + 1}}. {{item}}</view>
-      </block>
-      <view id="btn-notice-ok" class="btn" style="margin-top: 24rpx;" bindtap="dismissNotice">我已知晓</view>
+  <!-- ============ 弹窗：物流配送说明（浅蓝渐变卡片） ============ -->
+  <view wx:if="{{showNotice}}" class="mask center notice-mask">
+    <view class="notice-dialog">
+      <view class="notice-hero">
+        <view class="notice-hospital">{{config.name || '院内商城'}}</view>
+        <view class="notice-heading">物流配送说明</view>
+        <view class="notice-scooter">🛵</view>
+      </view>
+      <view class="notice-card">
+        <view class="notice-section">院内配送时段：</view>
+        <block wx:if="{{deliveryNotice.items && deliveryNotice.items.length}}">
+          <view wx:for="{{deliveryNotice.items}}" wx:key="key" class="notice-row {{index < 2 ? 'strong' : ''}}">
+            <text class="notice-label">{{item.label}}：</text><text class="notice-value">{{item.content}}</text>
+          </view>
+        </block>
+        <block wx:else>
+          <view wx:for="{{config.notice.items}}" wx:key="*this" class="notice-row">{{index + 1}}. {{item}}</view>
+        </block>
+        <view class="notice-hotline">配送问题请联系院内服务台</view>
+      </view>
+      <view id="btn-notice-ok" class="notice-ok" style="background:{{themeVars.primary}};" bindtap="dismissNotice">知道了</view>
     </view>
   </view>
 

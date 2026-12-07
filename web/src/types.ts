@@ -282,6 +282,18 @@ export interface StockCheck {
 export interface MessageTemplate { id: string; scene: string; templateId: string; enabled: boolean; }
 export interface MessageLog { id: number; scene: string; openid: string; orderId: string; title: string; content: string; status: string; createdAt: string; }
 export interface PageSchema { id: string; pageKey: string; name: string; components: { type: string; title: string; enabled: boolean }[]; status: string; publishedAt: string; }
+
+export interface StorefrontCategory { label: string; icon: string; scene: string; hl?: boolean; }
+export interface StorefrontComponent { type: string; title: string; enabled: boolean; }
+export interface StorefrontConfig {
+  id?: number; tenantId?: string; campusId: string;
+  storeName: string; logoUrl: string;
+  bannerTitle: string; bannerSub: string; bannerImage: string;
+  noticeTitle: string; noticeContent: string;
+  themePrimary: string; themeSecondary: string;
+  categories: StorefrontCategory[]; components: StorefrontComponent[];
+  componentSource?: string; updatedAt?: string; updatedBy?: string;
+}
 export interface Coupon {
   id: string; name: string; type: string; threshold: number; amount: number;
   total: number; claimed: number; used: number; validFrom: string; validTo: string; status: string;

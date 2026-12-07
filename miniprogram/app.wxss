@@ -1,75 +1,88 @@
 page {
-  background-color: #f4f7fb;
+  background-color: #ffffff;
   color: #1e293b;
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-size: 26rpx;
 }
 
+/* 院内商城参照版式：深蓝顶栏 / 亮蓝操作 / 浅蓝区块 / 橙色强调 */
 /* FR-OPS-004：四套主题只替换主色 / 浅底 / 描边，语义色与中性色保持不变 */
 .page {
-  --brand-primary: #0B4F9E;
-  --brand-secondary: #1768BD;
-  --brand-soft: #EEF4FC;
-  --brand-border: #BFDBFE;
+  --brand-primary: #1e5b96;
+  --brand-secondary: #2e7ac4;
+  --brand-deep: #144a7c;
+  --brand-soft: #eaf3fc;
+  --brand-border: #c9dff3;
+  --brand-accent: #f59e0b;
+  --brand-hero: linear-gradient(180deg, #1e5b96 0%, #2f6fa9 55%, #4a86bd 100%);
 }
 .theme_emerald_care {
-  --brand-primary: #0F6E56;
-  --brand-secondary: #12805C;
-  --brand-soft: #E4F2EC;
-  --brand-border: #A9D8C5;
+  --brand-primary: #0f6e56;
+  --brand-secondary: #12805c;
+  --brand-deep: #0a5140;
+  --brand-soft: #e4f2ec;
+  --brand-border: #a9d8c5;
+  --brand-accent: #f59e0b;
+  --brand-hero: linear-gradient(180deg, #0f6e56 0%, #17866a 100%);
 }
 .theme_warm_amber {
-  --brand-primary: #B45309;
-  --brand-secondary: #92400E;
-  --brand-soft: #FBF0E2;
-  --brand-border: #F0DCC2;
+  --brand-primary: #b45309;
+  --brand-secondary: #92400e;
+  --brand-deep: #7c3408;
+  --brand-soft: #fbf0e2;
+  --brand-border: #f0dcc2;
+  --brand-accent: #ea8a1e;
+  --brand-hero: linear-gradient(180deg, #b45309 0%, #d97706 100%);
 }
 .theme_chaoyuan_cloud {
-  --brand-primary: #7C2D12;
-  --brand-secondary: #5C2410;
-  --brand-soft: #F4EBE3;
-  --brand-border: #E4D5C4;
+  --brand-primary: #7c2d12;
+  --brand-secondary: #5c2410;
+  --brand-deep: #4a1c0c;
+  --brand-soft: #f4ebe3;
+  --brand-border: #e4d5c4;
+  --brand-accent: #d97706;
+  --brand-hero: linear-gradient(180deg, #7c2d12 0%, #9a3d1a 100%);
 }
 
 .card {
   background: #fff;
-  border: 2rpx solid #e2e8f0;
-  border-radius: 20rpx;
+  border: 2rpx solid #e6eff8;
+  border-radius: 24rpx;
   padding: 24rpx;
+  box-shadow: 0 6rpx 20rpx rgba(30, 91, 150, 0.05);
 }
 
 .btn {
-  background: #0284c7;
+  background: linear-gradient(180deg, var(--brand-secondary) 0%, var(--brand-primary) 100%);
   color: #fff;
-  border-radius: 16rpx;
+  border-radius: 999rpx;
   font-size: 26rpx;
   font-weight: 600;
   padding: 18rpx 28rpx;
   text-align: center;
+  box-shadow: 0 8rpx 18rpx rgba(30, 91, 150, 0.18);
 }
-
 .btn.ghost {
-  background: #fff;
-  color: #334155;
-  border: 2rpx solid #cbd5e1;
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+  border: 2rpx solid var(--brand-border);
+  box-shadow: none;
 }
-
-.btn.warn { background: #d97706; }
+.btn.warn { background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%); }
 .btn.danger { background: #e11d48; }
-.btn.success { background: #059669; }
-.btn.disabled { background: #cbd5e1; color: #fff; }
+.btn.success { background: linear-gradient(180deg, #16a34a 0%, #15803d 100%); }
+.btn.disabled { background: #cbd5e1; color: #fff; box-shadow: none; }
 
 .tag {
   display: inline-block;
   padding: 4rpx 14rpx;
-  border-radius: 12rpx;
+  border-radius: 999rpx;
   font-size: 22rpx;
   font-weight: 600;
   border: 2rpx solid;
 }
-
 .tag.amber { background: #fffbeb; color: #b45309; border-color: #fde68a; }
-.tag.sky { background: #f0f9ff; color: #1768BD; border-color: #bae6fd; }
+.tag.sky { background: #eaf3fc; color: #2e7ac4; border-color: #c9dff3; }
 .tag.indigo { background: #eef2ff; color: #4338ca; border-color: #c7d2fe; }
 .tag.purple { background: #faf5ff; color: #7e22ce; border-color: #e9d5ff; }
 .tag.blue { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
@@ -82,12 +95,12 @@ page {
 .bold { font-weight: 700; }
 .mono { font-family: Menlo, Consolas, monospace; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
-.price { color: #e11d48; font-weight: 700; }
+.price { color: var(--brand-accent); font-weight: 700; }
 
 .mask {
   position: fixed;
   left: 0; right: 0; top: 0; bottom: 0;
-  background: rgba(15, 23, 42, 0.45);
+  background: rgba(12, 48, 86, 0.42);
   z-index: 100;
   display: flex;
   align-items: flex-end;
@@ -96,15 +109,15 @@ page {
 .sheet {
   width: 100%;
   background: #fff;
-  border-radius: 28rpx 28rpx 0 0;
+  border-radius: 32rpx 32rpx 0 0;
   padding: 32rpx;
   max-height: 84vh;
   overflow-y: auto;
 }
 
 .input {
-  border: 2rpx solid #cbd5e1;
-  border-radius: 14rpx;
+  border: 2rpx solid #d6e6f5;
+  border-radius: 16rpx;
   padding: 16rpx 20rpx;
   font-size: 26rpx;
   background: #fff;

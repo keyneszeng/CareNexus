@@ -58,6 +58,27 @@ CREATE TABLE IF NOT EXISTS tenants (
   status INTEGER DEFAULT 1,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+-- 小程序店面管理：租户级 / 院区级展示配置，发布即生效
+CREATE TABLE IF NOT EXISTS storefront_configs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL,
+  campus_id TEXT DEFAULT '',
+  store_name TEXT DEFAULT '',
+  logo_url TEXT DEFAULT '',
+  banner_title TEXT DEFAULT '',
+  banner_sub TEXT DEFAULT '',
+  banner_image TEXT DEFAULT '',
+  notice_title TEXT DEFAULT '',
+  notice_content TEXT DEFAULT '',
+  theme_primary TEXT DEFAULT '',
+  theme_secondary TEXT DEFAULT '',
+  categories_json TEXT DEFAULT '[]',
+  components_json TEXT DEFAULT '[]',
+  status TEXT DEFAULT 'active',
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_by TEXT DEFAULT '',
+  UNIQUE(tenant_id,campus_id)
+);
 CREATE TABLE IF NOT EXISTS campuses (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,

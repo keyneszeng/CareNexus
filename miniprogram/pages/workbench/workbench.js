@@ -30,10 +30,9 @@ const RETURN_STEPS = {
 
 const TABS = {
   user: [
-    { k: 'mall', n: '病区商城' },
+    { k: 'mall', n: '首页' },
+    { k: 'category', n: '分类' },
     { k: 'cart', n: '购物车' },
-    { k: 'orders', n: '我的订单' },
-    { k: 'service', n: '服务包' },
     { k: 'me', n: '我的' }
   ],
   rider: [
@@ -79,13 +78,34 @@ Page({
     user: null, role: '', roleName: '', config: null, tabs: [], tab: '', loading: true,
     matchedCampus: null, patientProfile: null,
     campuses: [], campusIdx: 0, departments: [], deptIdx: 0,
-    products: [], cart: [], cartCount: 0, cartSubtotal: '0.00',
+    products: [], allProducts: [], cart: [], cartCount: 0, cartSubtotal: '0.00',
     myOrders: [], myReturns: [],
     showNotice: false, showCheckout: false,
     ckPatient: '', ckPhone: '', ckBed: '', ckFloor: '', ckRoom: '', ckBedNo: '',
     ckMode: 'delivery', ckPayChannel: 'wechat', ckFee: '0.00', ckTotal: '0.00',
     minOrderAmount: 0, scene: '全部', mpSearchQuery: '', recommend: null, freeGap: '0.00', progressPct: 0,
     scenes: ['全部', '入院必备', '住院期间', '术后康复', '居家管理', '科室导航'],
+    // 参照院内商城版式：双排分类宫格，scene 仍复用原有筛选逻辑，不改变业务口径
+    categoryEntries: [
+      { label: '职工专区', icon: '👔', scene: '全部', hl: true },
+      { label: '住院必需', icon: '🛏', scene: '入院必备' },
+      { label: '特殊食品', icon: '🥛', scene: '住院期间' },
+      { label: '药食同源', icon: '🌿', scene: '住院期间' },
+      { label: '康复保健', icon: '🩺', scene: '术后康复' },
+      { label: '科室导航', icon: '🏥', scene: '科室导航' },
+      { label: '食品饮料', icon: '🥤', scene: '住院期间' },
+      { label: '日用百货', icon: '🧻', scene: '入院必备' },
+      { label: '水果鲜花', icon: '🍎', scene: '住院期间' },
+      { label: '快递到家', icon: '📦', scene: '居家管理', hl: true }
+    ],
+    hotTabs: ['全部', '科室护理包', '科室护理用品'],
+    hotTab: '全部',
+    tabIcons: {
+      mall: '⌂', category: '▦', cart: '🛒', orders: '📋', service: '🩺', me: '👤',
+      grab: '📥', tasks: '🚚', summary: '📊', dash: '📈', products: '📦', returns: '↩', config: '⚙'
+    },
+    categoryTabs: ['住院必需', '药食同源', '康复保健', '日用百货', '食品饮料', '水果鲜花', '快递到家'],
+    categoryTab: '住院必需',
     showReturn: false, retOrder: null, retIdx: 0, retQty: 1, retReason: '', retFee: false,
     tasks: [], summaryPeriod: 'today', sumTotal: 0, sumDone: 0, sumPending: 0, sumItems: 0, sumOrders: [],
     dash: null, adminProducts: [], adminOrders: [], adminReturns: [], statusFilter: 'all', riders: [],
@@ -94,6 +114,10 @@ Page({
     coupons: [], myCoupons: [], selectedCoupon: '', couponDiscount: '0.00',
     bookingOrderId: '', bookingDate: '', bookingTime: '', subscribed: false,
     deliveryNotice: null, noticeVersionKey: '', submitting: false, themeClass: '',
+    // 小程序店面管理：后端下发店名/Logo/Banner/公告/主题色/分类宫格/组件编排
+    storefront: null,
+    activeComponents: { hero: true, search: true, banner: true, categories: true, recommend: true, departments: true, coupons: true, goods: true, notice: true },
+    themeVars: { primary: '#1e5b96', secondary: '#2e7ac4' },
     feeBase: '', feeFree: '',
     oldPwd: '', newPwd: '', confirmPwd: '', sms: '', demoCode: '', countdown: 0
   },
@@ -161,6 +185,7 @@ Page({
         themeClass: cfg.uiPreset && cfg.uiPreset !== 'medical_blue' ? 'theme_' + cfg.uiPreset : '',
         loading: false
       });
+      this.loadStorefront((campuses[campusIdx] || {}).id || '');
       // FR-DLV-004：配送说明四条款配置改版后（版本号变化）强制弹一次，确认后可重看
       const dn = cfg.deliveryNotice || null;
       const versionKey = 'notice_' + cfg.id + '_v' + (dn && dn.version ? dn.version : 1);
@@ -179,7 +204,7 @@ Page({
   loadTab(tab) {
     const role = this.data.role;
     if (role === 'user') {
-      if (tab === 'mall') this.loadProducts();
+      if (tab === 'mall' || tab === 'category') this.loadProducts();
       if (tab === 'orders') this.loadMyOrders();
       if (tab === 'service') this.loadServiceOrders();
       if (tab === 'mall' || tab === 'cart') this.loadCoupons();
@@ -304,7 +329,35 @@ Page({
     const idx = Number(e.detail.value);
     const campus = this.data.campuses[idx];
     this.setData({ campusIdx: idx, departments: campus ? campus.departments : [], deptIdx: 0, cart: [], cartCount: 0, cartSubtotal: '0.00' });
+    this.loadStorefront((campus || {}).id || '');
     this.loadProducts();
+  },
+
+  // 店面配置：院区级优先、全院默认兜底；组件编排开启即按配置渲染
+  loadStorefront(campusId) {
+    if (!app.globalData.appid) return;
+    app.api('/mp/storefront?appid=' + app.globalData.appid + '&campusId=' + encodeURIComponent(campusId || ''), 'GET', {}, res => {
+      if (res.code !== 0 || !res.data) return;
+      const sf = res.data;
+      const flags = {};
+      (sf.components || []).forEach(c => { flags[c.type] = !!c.enabled; });
+      const enabled = {};
+      ['hero', 'search', 'banner', 'categories', 'recommend', 'departments', 'coupons', 'goods'].forEach(k => {
+        enabled[k] = (sf.components || []).length ? !!flags[k] : true;
+      });
+      // 配送说明入口默认保留，除非明确关闭
+      enabled.notice = flags.notice !== false;
+      const cats = (sf.categories || []).filter(c => c && c.label);
+      this.setData({
+        storefront: sf,
+        activeComponents: enabled,
+        categoryEntries: cats.length ? cats : this.data.categoryEntries,
+        themeVars: {
+          primary: /^#[0-9a-fA-F]{6}$/.test(sf.themePrimary) ? sf.themePrimary : '#1e5b96',
+          secondary: /^#[0-9a-fA-F]{6}$/.test(sf.themeSecondary) ? sf.themeSecondary : '#2e7ac4'
+        }
+      });
+    });
   },
 
   onDept(e) {
@@ -344,7 +397,13 @@ Page({
         const p = list.find(x => x.id === c.productId);
         return p && p.saleable;
       });
-      this.setData({ products: list, minOrderAmount: Number(res.data.minOrderAmount) || 0 });
+      const isCategoryPage = this.data.tab === 'category';
+      const activeTab = isCategoryPage ? this.data.categoryTab : this.data.hotTab;
+      this.setData({
+        allProducts: list,
+        products: this.filterProductTab(list, activeTab, isCategoryPage),
+        minOrderAmount: Number(res.data.minOrderAmount) || 0
+      });
       this.recalc(list, freshCart);
       list.slice(0, 3).forEach((p, i) => this.track('product_view', {
         productId: p.id, position: i + 1, source: this.data.scene === '全部' ? 'list' : 'category'
@@ -367,13 +426,49 @@ Page({
     this.loadProducts();
   },
 
-  // 场景入口：单一维度 = 患者旅程阶段，10 个 icon 收敛为 5 个
+  // 参照版式：首页「精选热卖」与分类页左侧栏只做前端展示筛选，不改后端可售口径
+  filterProductTab(list, tab, isCategory) {
+    if (!tab || tab === '全部') return list;
+    const map = {
+      '住院必需': /住院|护理|必需|入院/,
+      '药食同源': /药食|食品|营养|保健/,
+      '康复保健': /康复|保健|术后/,
+      '日用百货': /日用|百货|生活/,
+      '食品饮料': /食品|饮料|饮品/,
+      '水果鲜花': /水果|鲜花/,
+      '快递到家': /快递|配送|到家/,
+      '科室护理包': /护理包/,
+      '科室护理用品': /护理用品|护理/
+    };
+    const re = map[tab] || new RegExp(tab.replace('科室', ''));
+    const hit = list.filter(p => re.test((p.category || '') + ' ' + (p.name || '') + ' ' + (p.spec || '')));
+    return hit.length ? hit : list;
+  },
+  setHotTab(e) {
+    const tab = e.currentTarget.dataset.tab;
+    this.setData({ hotTab: tab, products: this.filterProductTab(this.data.allProducts, tab, false) });
+  },
+  setCategoryTab(e) {
+    const tab = e.currentTarget.dataset.tab;
+    this.setData({ categoryTab: tab, products: this.filterProductTab(this.data.allProducts, tab, true) });
+  },
+  onSearchTap() { this.loadProducts(); },
+  goPromo() {
+    this.setData({ scene: '全部' });
+    this.loadProducts();
+    wx.showToast({ title: '已展示新品推荐', icon: 'none' });
+  },
+  pickDeptCard(e) {
+    const idx = Number(e.currentTarget.dataset.idx);
+    if (isNaN(idx) || !this.data.departments[idx]) return;
+    this.setData({ deptIdx: idx, cart: [], cartCount: 0, cartSubtotal: '0.00' });
+    this.loadProducts();
+    wx.showToast({ title: '已切换科室', icon: 'none' });
+  },
+
+  // 场景入口：单一维度 = 患者旅程阶段，宫格入口复用原有 scene 筛选逻辑
   switchScene(e) {
     const scene = e.currentTarget.dataset.scene;
-    if (scene === '科室导航') {
-      wx.showToast({ title: '科室导航已移入分类页作为兜底入口', icon: 'none' });
-      return;
-    }
     this.setData({ scene });
     this.track('scene_click', { entryType: scene, departmentId: (this.data.departments[this.data.deptIdx] || {}).id || '' });
     this.loadProducts();
