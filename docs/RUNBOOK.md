@@ -34,6 +34,8 @@ cp server/.env.example server/.env
 
 完整说明见 `server/.env.example`。
 
+演示环境未配置短信验证码通道：所有白名单账号初始密码统一为 `123456`，`POST /api/v1/auth/sms/send` 固定下发演练验证码 `654321`（响应中的 `demoCode` 直接回显，前端也会展示），员工可在「个人中心」凭原密码 + 验证码自行改密。接入真实短信网关后需改为网关下发并移除 `demoCode`。
+
 ## 本地启动
 
 需要两个终端：

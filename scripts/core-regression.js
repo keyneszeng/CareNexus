@@ -239,6 +239,27 @@ async function api(path, opt = {}) {
   );
   check('并发支付每单只成功一次', dupPay.filter(x => x.code === 0).length === 3);
 
+  // ---- 演示短信验证码与员工自助改密 ----
+  const sms = await api('/auth/sms/send', { method: 'POST', body: { phone: '13800000001' } });
+  check('演练短信验证码固定为 654321', sms.data?.demoCode === '654321', 'demoCode=' + sms.data?.demoCode);
+  const changed = await api('/auth/password', {
+    method: 'POST',
+    token: A,
+    body: { oldPassword: '123456', newPassword: 'reg_new_pass', smsCode: '654321' }
+  });
+  check('员工可凭验证码自行改密', changed.code === 0, JSON.stringify(changed));
+  const reused = await api('/auth/password', {
+    method: 'POST',
+    token: A,
+    body: { oldPassword: 'reg_new_pass', newPassword: 'reg_new_pass2', smsCode: '654321' }
+  });
+  check('短信验证码一次性使用', reused.code !== 0, JSON.stringify(reused));
+  const relogin = await api('/auth/login', {
+    method: 'POST',
+    body: { phone: '13800000001', password: 'reg_new_pass' }
+  });
+  check('新密码可登录', !!relogin.data?.token);
+
   // 清理
   const all = [oid, ...ids].filter(Boolean);
   const fs = require('fs');

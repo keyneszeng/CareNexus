@@ -97,7 +97,9 @@ module.exports = function locationRoutes(app, ctx) {
   app.post('/api/v1/auth/sms/send', (req, res) => {
     const { phone } = req.body || {};
     if (!phone || !/^1\d{10}$/.test(String(phone))) return fail(res, '手机号格式不正确');
-    const code = String(Math.floor(100000 + Math.random() * 900000));
+    // 演示环境未接入短信网关：所有白名单账号初始密码 123456，演练验证码固定 654321。
+    // 接入真实短信通道后改为网关下发，并移除响应中的 demoCode。
+    const code = '654321';
     db.prepare(
       'INSERT INTO sms_codes (phone,code,expires_at) VALUES (?,?,?) ON CONFLICT(phone) DO UPDATE SET code=excluded.code, expires_at=excluded.expires_at'
     ).run(String(phone), code, Date.now() + 5 * 60 * 1000);
