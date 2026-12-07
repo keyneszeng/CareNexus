@@ -93,12 +93,24 @@ Page({
     grabOrders: [], serviceOrders: [], serviceBookings: [], serviceVisits: [],
     coupons: [], myCoupons: [], selectedCoupon: '', couponDiscount: '0.00',
     bookingOrderId: '', bookingDate: '', bookingTime: '', subscribed: false,
+    deliveryNotice: null, noticeVersionKey: '', submitting: false, themeClass: '',
     feeBase: '', feeFree: '',
     oldPwd: '', newPwd: '', confirmPwd: '', sms: '', demoCode: '', countdown: 0
   },
 
   onShow() {
     this.init();
+  },
+
+  // 第 7 章埋点：只记录业务参数，不做个人画像与付费排序
+  track(event, params) {
+    if (!app.globalData.appid) return;
+    app.api('/mp/analytics', 'POST', {
+      appid: app.globalData.appid,
+      event,
+      openid: (app.globalData.user && app.globalData.user.openid) || '',
+      params: params || {}
+    }, () => {});
   },
 
   init() {
@@ -145,11 +157,21 @@ Page({
         matchedCampus: matched && matched.id ? matched : null,
         feeBase: String(cfg.baseFee), feeFree: String(cfg.freeThreshold),
         minOrderAmount: Number(cfg.minOrderAmount) || 0,
+        // FR-OPS-004：主题由租户配置下发，四套预设只换主色与浅底描边
+        themeClass: cfg.uiPreset && cfg.uiPreset !== 'medical_blue' ? 'theme_' + cfg.uiPreset : '',
         loading: false
       });
-      if (group === 'user' && cfg.notice && cfg.notice.enabled && !wx.getStorageSync('notice_' + cfg.id)) {
-        this.setData({ showNotice: true });
+      // FR-DLV-004：配送说明四条款配置改版后（版本号变化）强制弹一次，确认后可重看
+      const dn = cfg.deliveryNotice || null;
+      const versionKey = 'notice_' + cfg.id + '_v' + (dn && dn.version ? dn.version : 1);
+      const seen = wx.getStorageSync(versionKey) || wx.getStorageSync('notice_' + cfg.id);
+      if (group === 'user' && dn && dn.items && dn.items.length && !seen) {
+        this.setData({ showNotice: true, deliveryNotice: dn, noticeVersionKey: versionKey });
       }
+      this.track('home_view', {
+        departmentId: (departments[0] || {}).id || '',
+        bedSelected: !!(this.data.ckFloor && this.data.ckRoom && this.data.ckBedNo)
+      });
       this.loadTab(this.data.tab);
     });
   },
@@ -311,11 +333,22 @@ Page({
         const inCart = cart.find(c => c.productId === p.id);
         return Object.assign({}, p, {
           priceText: Number(p.price).toFixed(2), qty: inCart ? inCart.qty : 0,
-          soldOut: p.stock <= 0,
+          // FR-GDS-005：不可售商品不隐藏，明确文案且禁止加购
+          soldOut: !p.saleable,
+          unavailableReason: p.unavailableReason || '',
           serviceTag: p.categoryType === 'service'
         });
       });
+      // FR-RCD-003：切换病区后购物车内不可售商品自动标记并移除
+      const freshCart = this.data.cart.filter(c => {
+        const p = list.find(x => x.id === c.productId);
+        return p && p.saleable;
+      });
       this.setData({ products: list, minOrderAmount: Number(res.data.minOrderAmount) || 0 });
+      this.recalc(list, freshCart);
+      list.slice(0, 3).forEach((p, i) => this.track('product_view', {
+        productId: p.id, position: i + 1, source: this.data.scene === '全部' ? 'list' : 'category'
+      }));
       this.loadRecommend();
     });
   },
@@ -342,18 +375,30 @@ Page({
       return;
     }
     this.setData({ scene });
+    this.track('scene_click', { entryType: scene, departmentId: (this.data.departments[this.data.deptIdx] || {}).id || '' });
     this.loadProducts();
+  },
+
+  onProductTap(e) {
+    const id = e.currentTarget.dataset.id;
+    if (!id) return;
+    this.track('product_click', { productId: id, source: this.data.scene === '全部' ? 'list' : 'category' });
   },
 
   changeQty(e) {
     const { id, delta } = e.currentTarget.dataset;
     const p = this.data.products.find(x => x.id === id);
     if (!p) return;
+    if (!p.saleable) {
+      wx.showToast({ title: p.unavailableReason || '本病区暂不可配送', icon: 'none' });
+      return;
+    }
     const next = p.qty + Number(delta);
     if (next > p.stock) { wx.showToast({ title: '库存仅剩 ' + p.stock + ' 件', icon: 'none' }); return; }
     const products = this.data.products.map(x => x.id === id ? Object.assign({}, x, { qty: Math.max(0, next) }) : x);
     const cart = products.filter(x => x.qty > 0).map(x => ({ productId: x.id, name: x.name, price: x.price, qty: x.qty }));
     this.recalc(products, cart);
+    if (Number(delta) > 0) this.track('add_to_cart', { productId: id, qty: Number(delta), departmentId: (this.data.departments[this.data.deptIdx] || {}).id || '' });
   },
 
   recalc(products, cart) {
@@ -427,11 +472,27 @@ Page({
     const bedNo = [d.ckFloor.trim(), d.ckRoom.trim(), d.ckBedNo.trim()].join('-');
     const items = d.cart.map(c => ({ productId: c.productId, qty: c.qty }));
     if (!items.length) { wx.showToast({ title: '购物车为空', icon: 'none' }); return; }
+    if (d.submitting) return;
+    // FR-TRD-002：幂等键落本地，网络重试 / 重复点击不会生成重复订单
+    const idemKey = wx.getStorageSync('order_idem_key') ||
+      (Date.now() + '_' + Math.random().toString(36).slice(2));
+    wx.setStorageSync('order_idem_key', idemKey);
+    this.setData({ submitting: true });
     app.api('/orders', 'POST', {
       items, patientName: d.ckPatient.trim(), contactPhone: d.ckPhone.trim(),
-      bedNo, departmentId: dept.id, deliveryMode: d.ckMode, payChannel: d.ckPayChannel, couponId: d.selectedCoupon
+      bedNo, departmentId: dept.id, deliveryMode: d.ckMode, payChannel: d.ckPayChannel,
+      couponId: d.selectedCoupon, idempotencyKey: idemKey
     }, res => {
-      if (res.code !== 0) { wx.showToast({ title: res.message, icon: 'none' }); return; }
+      this.setData({ submitting: false });
+      if (res.code !== 0) {
+        const msg = res.message || '';
+        const reason = /起送/.test(msg) ? 'min_order' : /院感|不可配送/.test(msg) ? 'infection'
+          : /库存|无货/.test(msg) ? 'stock' : /可售|上架/.test(msg) ? 'not_listed' : 'other';
+        this.track('checkout_fail', { failureReason: reason, departmentId: dept.id });
+        wx.showToast({ title: msg, icon: 'none' });
+        return;
+      }
+      wx.removeStorageSync('order_idem_key');
       // 订单已创建（待支付），立即拉起微信支付
       this.setData({
         showCheckout: false, cart: [], cartCount: 0, cartSubtotal: '0.00',
@@ -583,8 +644,8 @@ Page({
   },
 
   dismissNotice() {
-    const cfg = this.data.config;
-    if (cfg) wx.setStorageSync('notice_' + cfg.id, true);
+    const key = this.data.noticeVersionKey || (this.data.config ? 'notice_' + this.data.config.id : '');
+    if (key) wx.setStorageSync(key, true);
     this.setData({ showNotice: false });
   },
 

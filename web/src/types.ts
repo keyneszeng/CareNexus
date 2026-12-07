@@ -62,6 +62,7 @@ export interface TenantConfig {
   bannerTitle: string;
   bannerSub: string;
   notice: { enabled: boolean; title: string; items: string[] };
+  deliveryNotice?: { title: string; items: { key: string; label: string; content: string }[]; version: number };
   autoPrint: boolean;
   printCopies: number;
   campuses: Campus[];
@@ -217,7 +218,39 @@ export interface DeptPerf {
 
 export interface AuditLog {
   id: number; tenantId: string; actor: string; actorRole: string;
-  action: string; targetType: string; targetId: string; detail: string; createdAt: string;
+  action: string; targetType: string; targetId: string; detail: string;
+  beforeValue: string; afterValue: string; createdAt: string;
+}
+// ===== PRD v1.0 补齐：库存台账 / 对账 / 推荐 / 返还 =====
+export interface InventoryRow {
+  id: number; tenantId: string; campusId: string; merchantId: string; warehouseCode: string;
+  productId: string; productName: string; sku: string; campusName: string; merchantName: string;
+  totalQty: number; lockedQty: number; soldQty: number; safetyQty: number;
+  available: number; lowStock: boolean; updatedAt: string;
+}
+export interface InventoryAlert {
+  productId: string; campusId: string; productName: string; sku: string;
+  campusName: string; available: number; safety: number;
+}
+export interface PaymentTransaction {
+  id: string; tenantId: string; orderId: string; channel: string; outTradeNo: string;
+  transactionId: string; amount: number; status: string; paidAt: string;
+  reconcileStatus: string; reconcileNote: string; createdAt: string;
+}
+export interface ReconcileResult {
+  date: string; orderCount: number; txCount: number; matched: number; exceptionCount: number;
+  exceptions: { type: string; orderId: string; txId?: string; amount?: number;
+    orderAmount?: number; txAmount?: number }[];
+}
+export interface RecommendationRule {
+  id: string; tenantId: string; departmentId: string; departmentName: string;
+  ruleType: 'specific_product' | 'dept_tag' | 'scene_pack'; refId: string; refValue: string;
+  weight: number; sort: number; status: string; createdAt: string;
+}
+export interface RebateBill {
+  id: string; tenantId: string; month: string; departmentId: string; departmentName: string;
+  points: number; amount: number; status: string; financeReviewer: string; reviewedAt: string;
+  paymentStatus: string; paidAt: string; usageNote: string; createdAt: string;
 }
 
 // ===== 多商户与结算 =====

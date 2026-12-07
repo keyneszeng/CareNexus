@@ -1,4 +1,4 @@
-<view class="page">
+<view class="page {{themeClass}}">
   <!-- 顶部栏 -->
   <view class="topbar">
     <view class="topbar-main">
@@ -79,13 +79,13 @@
     </view>
 
     <view wx:for="{{products}}" wx:key="id" class="card item {{item.soldOut ? 'soldout' : ''}}">
-      <view class="item-main">
+      <view class="item-main" data-id="{{item.id}}" bindtap="onProductTap">
         <view class="bold">{{item.name}}</view>
         <view class="muted">{{item.spec}}</view>
         <view class="muted">余量 {{item.stock}} 件 · {{item.refundPolicy || '未拆封可退'}}</view>
         <view class="tags">
           <text wx:if="{{item.serviceTag}}" class="tag service">服务</text>
-          <text wx:if="{{item.soldOut}}" class="tag">售罄</text>
+          <text wx:if="{{item.soldOut}}" class="tag unavailable">{{item.unavailableReason || '售罄'}}</text>
           <text wx:for="{{item.deliveryAttrs}}" wx:for-item="attr" wx:key="*this" class="tag">{{attr}}</text>
         </view>
         <view class="price">¥{{item.priceText}}</view>
@@ -426,8 +426,15 @@
   <!-- ============ 弹窗：配送说明 ============ -->
   <view wx:if="{{showNotice}}" class="mask center">
     <view class="dialog">
-      <view class="bold">{{config.notice.title}}</view>
-      <view wx:for="{{config.notice.items}}" wx:key="*this" class="notice-item">{{index + 1}}. {{item}}</view>
+      <view class="bold">{{deliveryNotice.title || config.notice.title}}</view>
+      <block wx:if="{{deliveryNotice.items && deliveryNotice.items.length}}">
+        <view wx:for="{{deliveryNotice.items}}" wx:key="key" class="notice-item">
+          <text class="notice-label">{{item.label}}：</text>{{item.content}}
+        </view>
+      </block>
+      <block wx:else>
+        <view wx:for="{{config.notice.items}}" wx:key="*this" class="notice-item">{{index + 1}}. {{item}}</view>
+      </block>
       <view id="btn-notice-ok" class="btn" style="margin-top: 24rpx;" bindtap="dismissNotice">我已知晓</view>
     </view>
   </view>

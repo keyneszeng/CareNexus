@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, money } from '../api';
 import { Department, TenantConfig } from '../types';
 import { UI_PRESETS } from '../theme';
-import { BTN, INPUT, LABEL, Modal, toast } from '../ui';
+import { BTN, INPUT, LABEL, Modal, Tag, toast } from '../ui';
 
 export default function Config({ user, config, refresh }: {
   user: { role: string }; config: TenantConfig | null; tick: number; refresh: () => void;
@@ -17,6 +17,8 @@ export default function Config({ user, config, refresh }: {
   const [bannerSub, setBannerSub] = useState('');
   const [noticeTitle, setNoticeTitle] = useState('');
   const [noticeItems, setNoticeItems] = useState('');
+  const [deliveryTitle, setDeliveryTitle] = useState('');
+  const [deliveryItems, setDeliveryItems] = useState<Record<string, string>>({ time: '', handover: '', fee: '', refund: '' });
   const [addDept, setAddDept] = useState(false);
   const [deptCampus, setDeptCampus] = useState('');
   const [deptName, setDeptName] = useState('');
@@ -36,6 +38,8 @@ export default function Config({ user, config, refresh }: {
     setBannerSub(config.bannerSub);
     setNoticeTitle(config.notice.title);
     setNoticeItems(config.notice.items.join('\n'));
+    setDeliveryTitle(config.deliveryNotice?.title || config.notice.title);
+    setDeliveryItems(Object.fromEntries((config.deliveryNotice?.items || []).map(i => [i.key, i.content])));
     setAutoPrintOn(config.autoPrint);
     setPrintCopies(String(config.printCopies));
     setDeptCampus(config.campuses[0]?.id || '');
@@ -108,6 +112,18 @@ export default function Config({ user, config, refresh }: {
     const j = await api('/tenant/notice', { method: 'PATCH', body: { title: noticeTitle.trim(), items } });
     if (j.code !== 0) { toast(j.message, 'error'); return; }
     toast('配送说明配置已保存', 'success');
+    refresh();
+  };
+
+  // FR-DLV-004：四条款结构化配置，版本递增后小程序首次进店强制弹窗
+  const saveDeliveryNotice = async () => {
+    if (!deliveryTitle.trim()) { toast('弹窗标题不能为空', 'error'); return; }
+    if (Object.values(deliveryItems).some(v => !v.trim())) { toast('配送时段、交接、费用、退换四条款均需填写', 'error'); return; }
+    const j = await api<{ version: number }>('/tenant/delivery-notice', {
+      method: 'PATCH', body: { title: deliveryTitle.trim(), items: deliveryItems }
+    });
+    if (j.code !== 0) { toast(j.message, 'error'); return; }
+    toast(`配送说明已保存（版本 v${j.data.version}），小程序下次打开即生效`, 'success');
     refresh();
   };
 
@@ -290,19 +306,27 @@ export default function Config({ user, config, refresh }: {
           </div>
 
           <div className="p-4 rounded-xl border border-slate-200 bg-white">
-            <h3 className="text-sm font-bold text-slate-800 mb-1">患者端进店【配送说明】强制告知弹窗</h3>
-            <p className="text-xs text-slate-500 mb-3">住院患者首次进入该医院小程序商城时自动弹出</p>
+            <div className="flex items-center justify-between mb-1">
+              <h3 className="text-sm font-bold text-slate-800">患者端进店【配送说明】强制告知弹窗</h3>
+              <Tag cls="bg-sky-50 text-sky-700 border-sky-200">当前版本 v{config.deliveryNotice?.version || 1}</Tag>
+            </div>
+            <p className="text-xs text-slate-500 mb-3">按「时段 / 交接 / 费用 / 退换」四条组织；首次进入强制弹出，确认后在住院信息页可重看</p>
             <div className="space-y-2">
               <div>
                 <label className={LABEL}>弹窗标题</label>
-                <input value={noticeTitle} onChange={e => setNoticeTitle(e.target.value)} className={INPUT} />
+                <input value={deliveryTitle} onChange={e => setDeliveryTitle(e.target.value)} className={INPUT} />
               </div>
-              <div>
-                <label className={LABEL}>说明条款（每行一条）</label>
-                <textarea rows={4} value={noticeItems} onChange={e => setNoticeItems(e.target.value)} className={`${INPUT} leading-relaxed`} />
-              </div>
-              <div className="flex justify-end">
-                <button onClick={saveNotice} className={BTN.primary}>保存配送说明配置</button>
+              {([
+                ['time', '配送时段'], ['handover', '交接规范'], ['fee', '配送费用'], ['refund', '退换政策']
+              ] as const).map(([key, label]) => (
+                <div key={key}>
+                  <label className={LABEL}>{label}</label>
+                  <input value={deliveryItems[key] || ''} onChange={e => setDeliveryItems(s => ({ ...s, [key]: e.target.value }))} className={INPUT} />
+                </div>
+              ))}
+              <div className="flex justify-end gap-2">
+                <button onClick={saveNotice} className={BTN.ghost}>旧版自由文本保存</button>
+                <button onClick={saveDeliveryNotice} className={BTN.primary}>保存四条款配置</button>
               </div>
             </div>
           </div>

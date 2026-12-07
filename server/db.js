@@ -548,6 +548,77 @@ CREATE TABLE IF NOT EXISTS delivery_tracks (
   note TEXT DEFAULT '',
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+-- ============ PRD 补齐：库存按院区 × 店铺 × 仓库三维建账 ============
+CREATE TABLE IF NOT EXISTS inventory (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL,
+  campus_id TEXT NOT NULL,
+  merchant_id TEXT DEFAULT '',
+  warehouse_code TEXT DEFAULT 'MAIN',
+  product_id TEXT NOT NULL,
+  total_qty INTEGER DEFAULT 0,
+  locked_qty INTEGER DEFAULT 0,
+  sold_qty INTEGER DEFAULT 0,
+  safety_qty INTEGER DEFAULT 0,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(tenant_id,campus_id,merchant_id,warehouse_code,product_id)
+);
+-- ============ PRD 补齐：支付流水独立成表，支持按日对账 ============
+CREATE TABLE IF NOT EXISTS payment_transactions (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  order_id TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  out_trade_no TEXT DEFAULT '',
+  transaction_id TEXT DEFAULT '',
+  amount REAL DEFAULT 0,
+  status TEXT DEFAULT 'pending',
+  paid_at TEXT DEFAULT '',
+  raw TEXT DEFAULT '',
+  reconcile_status TEXT DEFAULT 'matched',
+  reconcile_note TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(tenant_id,out_trade_no)
+);
+-- ============ PRD 补齐：病区推荐映射配置（FR-RCD-001） ============
+CREATE TABLE IF NOT EXISTS recommendation_rules (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  department_id TEXT NOT NULL,
+  rule_type TEXT NOT NULL,
+  ref_id TEXT DEFAULT '',
+  ref_value TEXT DEFAULT '',
+  weight INTEGER DEFAULT 0,
+  sort INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'active',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+-- ============ PRD 补齐：科室积分返还单（FR-RPT-004） ============
+CREATE TABLE IF NOT EXISTS rebate_bills (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  month TEXT NOT NULL,
+  department_id TEXT NOT NULL,
+  points REAL DEFAULT 0,
+  amount REAL DEFAULT 0,
+  status TEXT DEFAULT 'draft',
+  finance_reviewer TEXT DEFAULT '',
+  reviewed_at TEXT DEFAULT '',
+  payment_status TEXT DEFAULT 'unpaid',
+  paid_at TEXT DEFAULT '',
+  usage_note TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(tenant_id,month,department_id)
+);
+-- ============ PRD 补齐：关键行为埋点（第 7 章） ============
+CREATE TABLE IF NOT EXISTS analytics_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL,
+  event TEXT NOT NULL,
+  openid TEXT DEFAULT '',
+  params TEXT DEFAULT '{}',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
 CREATE INDEX IF NOT EXISTS idx_categories_tenant ON categories(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit_logs(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_products_tenant ON products(tenant_id);
@@ -556,6 +627,12 @@ CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(tenant_id,status);
 CREATE INDEX IF NOT EXISTS idx_returns_tenant ON returns(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_listings_product ON product_listings(product_id);
 CREATE INDEX IF NOT EXISTS idx_scopes_staff ON staff_scopes(staff_id);
+CREATE INDEX IF NOT EXISTS idx_inventory_lookup ON inventory(tenant_id,campus_id,product_id);
+CREATE INDEX IF NOT EXISTS idx_paytx_order ON payment_transactions(tenant_id,order_id);
+CREATE INDEX IF NOT EXISTS idx_paytx_status ON payment_transactions(tenant_id,status,paid_at);
+CREATE INDEX IF NOT EXISTS idx_reco_dept ON recommendation_rules(tenant_id,department_id,status);
+CREATE INDEX IF NOT EXISTS idx_rebate_month ON rebate_bills(tenant_id,month);
+CREATE INDEX IF NOT EXISTS idx_analytics_event ON analytics_events(tenant_id,event,created_at);
 `);
 
 // 兼容已有库：租户自动打印字段自动补列
@@ -577,7 +654,10 @@ function ensureColumns(table, cols) {
   });
 }
 ensureColumns('tenants', [
-  ['points_rate', 'REAL DEFAULT 1'], ['rebate_unit_price', 'REAL DEFAULT 0.01'], ['audience_enabled', 'INTEGER DEFAULT 0']
+  ['points_rate', 'REAL DEFAULT 1'], ['rebate_unit_price', 'REAL DEFAULT 0.01'], ['audience_enabled', 'INTEGER DEFAULT 0'],
+  // PRD FR-DLV-004：配送说明按「时段 / 交接 / 费用 / 退换」四条结构化配置
+  ['delivery_notice_title', "TEXT DEFAULT ''"], ['delivery_notice_items', "TEXT DEFAULT '[]'"],
+  ['delivery_notice_version', 'INTEGER DEFAULT 1']
 ]);
 ensureColumns('campuses', [['min_order_amount', 'REAL DEFAULT 0']]);
 ensureColumns('departments', [
@@ -605,6 +685,19 @@ ensureColumns('returns', [
 ]);
 // 权限下发矩阵拆分为读 / 写两个开关，默认全关
 ensureColumns('permission_grants', [['read_enabled', 'INTEGER DEFAULT 0']]);
+// PRD v1.0 补齐字段：均为幂等补列，不影响历史数据
+ensureColumns('patients', [
+  ['identity_type', "TEXT DEFAULT 'patient'"], ['staff_no', "TEXT DEFAULT ''"],
+  ['staff_dept_id', "TEXT DEFAULT ''"], ['verified_at', "TEXT DEFAULT ''"]
+]);
+ensureColumns('departments', [['disabled_at', "TEXT DEFAULT ''"]]);
+ensureColumns('orders', [
+  ['idempotency_key', "TEXT DEFAULT ''"], ['remark', "TEXT DEFAULT ''"],
+  ['locked_at', "TEXT DEFAULT ''"], ['auto_closed_at', "TEXT DEFAULT ''"]
+]);
+ensureColumns('stock_logs', [['ref_type', "TEXT DEFAULT ''"], ['ref_id', "TEXT DEFAULT ''"]]);
+ensureColumns('audit_logs', [['before_value', "TEXT DEFAULT ''"], ['after_value', "TEXT DEFAULT ''"]]);
+try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idem ON orders(tenant_id,idempotency_key) WHERE idempotency_key<>''"); } catch (e) { console.error('idempotency index:', e.message); }
 
 function seed() {
   if (db.prepare('SELECT COUNT(*) c FROM tenants').get().c > 0) return;
@@ -618,8 +711,9 @@ function seed() {
 
     // ---------- 租户 ----------
     const insTenant = db.prepare(`INSERT INTO tenants
-      (id,name,code,appid,sub_mchid,contact_phone,service_hours,base_fee,free_threshold,ui_preset,banner_title,banner_sub,notice_enabled,notice_title,notice_items)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+      (id,name,code,appid,sub_mchid,contact_phone,service_hours,base_fee,free_threshold,ui_preset,banner_title,banner_sub,
+       notice_enabled,notice_title,notice_items,delivery_notice_title,delivery_notice_items,delivery_notice_version)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
     insTenant.run('t_01', '协和中心医院（综合三甲）', 'XH-CENTER', 'wx_yixian_demo', '1600008899',
       '010-69156114', '07:30 - 21:30', 3.00, 38.00, 'medical_blue',
       '住院生活物资与临床护理用品院内直供',
@@ -629,7 +723,12 @@ function seed() {
         '交接规范：隔离病房及重症监护病区统一交由病区护士站代收转交。',
         '配送费说明：单笔订单满免门槛即可免除院内配送费，未满按单笔标准收取。',
         '退换保障：未拆封且不影响二次使用的日常护理用品支持病区现场申请退货。'
-      ]));
+      ]), '病区物资配送服务说明', JSON.stringify([
+        { key: 'time', label: '配送时段', content: '每日 07:30 - 21:30，下单后预计 30-45 分钟内送达对应病区。' },
+        { key: 'handover', label: '交接规范', content: '隔离病房及重症监护病区统一交由病区护士站代收转交。' },
+        { key: 'fee', label: '配送费用', content: '单笔订单满免邮门槛免配送费，未满按院区标准收取；到店自取不计配送费。' },
+        { key: 'refund', label: '退换政策', content: '未拆封且不影响二次使用的日常护理用品支持病区现场申请退货。' }
+      ], null, 0), 1);
     insTenant.run('t_02', '省立肿瘤与康复医院', 'SL-ONCOLOGY', 'wx_zhujiang_demo', '1600009912',
       '021-64175590', '08:00 - 20:30', 2.00, 29.00, 'chaoyuan_cloud',
       '静养康复护理耗材与营养膳食院内专送',
@@ -637,7 +736,12 @@ function seed() {
       JSON.stringify([
         '每日 08:00 - 20:30 提供院内病区配送服务，夜间急需请联络病区值班台。',
         '收货时请核对订单小票与商品数量，如有破损可当场拒收或发起退货。'
-      ]));
+      ]), '康复院区配送须知', JSON.stringify([
+        { key: 'time', label: '配送时段', content: '每日 08:00 - 20:30 提供院内病区配送服务，夜间急需请联络病区值班台。' },
+        { key: 'handover', label: '交接规范', content: '隔离与免疫低下病区由护士站统一交接，禁止鲜花入院。' },
+        { key: 'fee', label: '配送费用', content: '满免邮门槛免配送费；到店自取不计配送费。' },
+        { key: 'refund', label: '退换政策', content: '收货时核对小票与数量，如有破损可当场拒收或发起退货。' }
+      ], null, 0), 1);
 
     // ---------- 院区与病区（带经纬度，用于定位匹配最近院区） ----------
     // 院区起送金额：按院区配置，未达不可下单（P1-3）
@@ -874,8 +978,55 @@ function seed() {
   tx();
   // 历史订单归到对应租户的自营店铺，使结算账单有真实数据
   db.prepare("UPDATE orders SET merchant_id='m_self_' || substr(tenant_id,-2) WHERE merchant_id=''").run();
+  backfillLedgers();
+}
+
+// PRD 补齐：三维库存 / 支付流水 / 推荐映射的初始账。
+// 新库由种子数据生成；老库在 inventory 为空时按现有商品与订单回填，不改动历史数据。
+function backfillLedgers() {
+  if (db.prepare('SELECT COUNT(*) c FROM inventory').get().c === 0) {
+    const invIns = db.prepare(`INSERT OR IGNORE INTO inventory
+      (tenant_id,campus_id,merchant_id,warehouse_code,product_id,total_qty,locked_qty,sold_qty,safety_qty)
+      VALUES (?,?,?,?,?,?,?,?,?)`);
+    for (const p of db.prepare('SELECT * FROM products').all()) {
+      let camps = db.prepare('SELECT DISTINCT campus_id FROM product_listings WHERE product_id=?').all(p.id).map(r => r.campus_id);
+      if (!camps.length) {
+        const c = db.prepare('SELECT id FROM campuses WHERE tenant_id=? ORDER BY sort LIMIT 1').get(p.tenant_id);
+        if (c) camps = [c.id];
+      }
+      camps.forEach((cid, idx) => {
+        // 同一 SKU 在不同院区各自独立建账；total 为累计入库量，可用 = total - locked - sold。
+        // initial_stock 已是累计量；老库若为 0，则用当前可用 + 已售反推。
+        const sold = idx === 0 ? Number(p.sold_count || 0) : 0;
+        const total = Number(p.initial_stock || 0) || (Number(p.stock || 0) + Number(p.sold_count || 0));
+        invIns.run(p.tenant_id, cid, p.merchant_id || '', 'MAIN', p.id, total, 0, sold, Number(p.safety_stock || 0));
+      });
+    }
+  }
+  if (db.prepare('SELECT COUNT(*) c FROM payment_transactions').get().c === 0) {
+    const payIns = db.prepare(`INSERT OR IGNORE INTO payment_transactions
+      (id,tenant_id,order_id,channel,out_trade_no,transaction_id,amount,status,paid_at,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`);
+    for (const o of db.prepare("SELECT * FROM orders WHERE pay_status='paid'").all()) {
+      const channel = String(o.pay_channel || '').includes('支付宝') ? 'alipay' : 'wechat';
+      payIns.run('PTX_' + o.id, o.tenant_id, o.id, channel, o.transaction_id || o.id,
+        o.transaction_id || '', Number(o.total_amount || 0), 'success', o.pay_time || o.created_at, o.created_at);
+    }
+  }
+  if (db.prepare('SELECT COUNT(*) c FROM recommendation_rules').get().c === 0) {
+    const insRule = db.prepare(`INSERT INTO recommendation_rules
+      (id,tenant_id,department_id,rule_type,ref_id,ref_value,weight,sort,status)
+      VALUES (?,?,?,?,?,?,?,?,'active')`);
+    [
+      ['rr_01', 't_01', 'd_04', 'specific_product', 'p_04', '', 100, 1],
+      ['rr_02', 't_01', 'd_02', 'scene_pack', '', '术后康复', 90, 1],
+      ['rr_03', 't_01', 'd_05', 'dept_tag', '', '住院日用', 80, 1],
+      ['rr_04', 't_02', 'd_06', 'dept_tag', '', '临床营养', 90, 1]
+    ].forEach(r => insRule.run(...r));
+  }
 }
 
 seed();
+backfillLedgers();
 
 module.exports = { db, hashPassword, verifyPassword, fmt, ago };

@@ -25,10 +25,11 @@ import Billing from './pages/Billing';
 import ServiceOrders from './pages/ServiceOrders';
 import Campuses from './pages/Campuses';
 import PermissionGrants from './pages/PermissionGrants';
+import Recommendations from './pages/Recommendations';
 
 type TabKey = 'dashboard' | 'products' | 'orders' | 'returns' | 'whitelist' | 'config' | 'tenants' | 'profile'
   | 'deptPerf' | 'categories' | 'audience' | 'audit' | 'campuses' | 'grantManage'
-  | 'merchants' | 'supply' | 'messages' | 'decoration' | 'coupons' | 'billing' | 'serviceOrders';
+  | 'merchants' | 'supply' | 'messages' | 'decoration' | 'coupons' | 'billing' | 'serviceOrders' | 'recommendations';
 
 const MENU: { key: TabKey; label: string; perm?: keyof Perms }[] = [
   { key: 'dashboard', label: '日常运营数据看板', perm: 'dashboard' },
@@ -45,6 +46,7 @@ const MENU: { key: TabKey; label: string; perm?: keyof Perms }[] = [
   { key: 'coupons', label: '优惠券与满减营销', perm: 'config' },
   { key: 'billing', label: '租户套餐与计费', perm: 'config' },
   { key: 'serviceOrders', label: '服务包履约中心', perm: 'orders' },
+  { key: 'recommendations', label: '病区推荐规则配置', perm: 'config' },
   { key: 'whitelist', label: '白名单与角色授权', perm: 'whitelist' },
   { key: 'audience', label: '人群与职工专区（预留）', perm: 'config' },
   { key: 'campuses', label: '院区管理', perm: 'campusManage' },
@@ -210,6 +212,7 @@ export default function App() {
           {current === 'coupons' && <Coupons {...common} />}
           {current === 'billing' && <Billing {...common} />}
           {current === 'serviceOrders' && <ServiceOrders {...common} />}
+          {current === 'recommendations' && <Recommendations {...common} />}
           {current === 'audience' && <Audience />}
           {current === 'orders' && <Orders {...common} />}
           {current === 'returns' && <Returns {...common} />}

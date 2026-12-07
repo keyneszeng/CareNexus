@@ -47,7 +47,7 @@ export default function AuditLog({ tick }: { user: { role: string }; config: unk
         <table className="w-full text-xs min-w-[900px]">
           <thead className="bg-sky-50 text-sky-700">
             <tr>
-              {['时间', '操作人', '角色', '动作', '对象', '详情'].map(h =>
+              {['时间', '操作人', '角色', '动作', '对象', '详情', '变更前 / 变更后'].map(h =>
                 <th key={h} className="text-left px-3 py-2 border-b border-slate-200 font-semibold">{h}</th>
               )}
             </tr>
@@ -61,6 +61,13 @@ export default function AuditLog({ tick }: { user: { role: string }; config: unk
                 <td className="px-3 py-2 border-b border-slate-100"><span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-medium">{ACTION_LABEL[r.action] || r.action}</span></td>
                 <td className="px-3 py-2 border-b border-slate-100 font-mono text-[11px] text-slate-500">{r.targetType} / {r.targetId}</td>
                 <td className="px-3 py-2 border-b border-slate-100 text-slate-600">{r.detail}</td>
+                <td className="px-3 py-2 border-b border-slate-100 text-[11px] whitespace-nowrap">
+                  {r.beforeValue || r.afterValue
+                    ? <><span className="text-rose-600 line-through">{r.beforeValue || '-'}</span>
+                        <span className="text-slate-400 mx-1">→</span>
+                        <span className="text-emerald-700">{r.afterValue || '-'}</span></>
+                    : <span className="text-slate-400">-</span>}
+                </td>
               </tr>
             ))}
           </tbody>

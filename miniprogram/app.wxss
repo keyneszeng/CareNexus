@@ -5,6 +5,32 @@ page {
   font-size: 26rpx;
 }
 
+/* FR-OPS-004：四套主题只替换主色 / 浅底 / 描边，语义色与中性色保持不变 */
+.page {
+  --brand-primary: #0B4F9E;
+  --brand-secondary: #1768BD;
+  --brand-soft: #EEF4FC;
+  --brand-border: #BFDBFE;
+}
+.theme_emerald_care {
+  --brand-primary: #0F6E56;
+  --brand-secondary: #12805C;
+  --brand-soft: #E4F2EC;
+  --brand-border: #A9D8C5;
+}
+.theme_warm_amber {
+  --brand-primary: #B45309;
+  --brand-secondary: #92400E;
+  --brand-soft: #FBF0E2;
+  --brand-border: #F0DCC2;
+}
+.theme_chaoyuan_cloud {
+  --brand-primary: #7C2D12;
+  --brand-secondary: #5C2410;
+  --brand-soft: #F4EBE3;
+  --brand-border: #E4D5C4;
+}
+
 .card {
   background: #fff;
   border: 2rpx solid #e2e8f0;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, money } from '../api';
-import { DeptPerf, TenantConfig } from '../types';
-import { Empty, Tag, toast } from '../ui';
+import { DeptPerf, RebateBill, TenantConfig } from '../types';
+import { BTN, Empty, INPUT, LABEL, Modal, Tag, toast } from '../ui';
 
 /**
  * 科室销售业绩报表（评审文档 6.3）
@@ -14,6 +14,9 @@ export default function DeptPerformance({ config, tick }: {
   const [month, setMonth] = useState(currentMonth);
   const [campusId, setCampusId] = useState('');
   const [list, setList] = useState<DeptPerf[]>([]);
+  const [bills, setBills] = useState<RebateBill[]>([]);
+  const [billAction, setBillAction] = useState<{ bill: RebateBill; kind: 'review' | 'pay' | 'usage' } | null>(null);
+  const [billText, setBillText] = useState('');
 
   useEffect(() => {
     (async () => {
@@ -22,8 +25,34 @@ export default function DeptPerformance({ config, tick }: {
       );
       if (j.code === 0) setList(j.data.list);
       else toast(j.message, 'error');
+      const b = await api<RebateBill[]>(`/rebate-bills?month=${month}`);
+      if (b.code === 0) setBills(b.data);
     })();
   }, [month, campusId, tick]);
+
+  const generateBills = async () => {
+    const j = await api<{ month: string; created: RebateBill[] }>(`/rebate-bills/generate`, { method: 'POST', body: { month } });
+    if (j.code !== 0) return toast(j.message, 'error');
+    toast(`已生成 ${j.data.created.length} 份科室返还单`, 'success');
+    const b = await api<RebateBill[]>(`/rebate-bills?month=${month}`);
+    if (b.code === 0) setBills(b.data);
+  };
+
+  const submitBillAction = async () => {
+    if (!billAction) return;
+    if (!billText.trim()) return toast('请填写说明', 'error');
+    const { bill, kind } = billAction;
+    const path = `/rebate-bills/${bill.id}/${kind}`;
+    const body = kind === 'review' ? { approve: billText }
+      : kind === 'pay' ? { mode: billText === '挂在账' ? 'on_account' : 'paid' }
+        : { note: billText };
+    const j = await api(path, { method: 'PATCH', body });
+    if (j.code !== 0) return toast(j.message, 'error');
+    toast('操作成功，已写入审计', 'success');
+    setBillAction(null); setBillText('');
+    const b = await api<RebateBill[]>(`/rebate-bills?month=${month}`);
+    if (b.code === 0) setBills(b.data);
+  };
 
   const exportCsv = () => {
     const head = ['科室', '院区', '订单数', '销售额', '退款额', '净销售额', '积分', '环比(%)', '预计返还额', '封账状态'];
@@ -68,6 +97,7 @@ export default function DeptPerformance({ config, tick }: {
             </select>
           </div>
           <button onClick={exportCsv} className="px-3.5 py-1.5 text-xs font-semibold bg-sky-600 hover:bg-sky-700 text-white rounded-lg">导出 Excel</button>
+          <button onClick={generateBills} className="px-3.5 py-1.5 text-xs font-semibold border border-sky-600 text-sky-700 bg-white rounded-lg">生成返还单</button>
         </div>
       </div>
 
@@ -116,10 +146,55 @@ export default function DeptPerformance({ config, tick }: {
         {list.length === 0 && <Empty text="该月份暂无符合条件的科室业绩数据" />}
       </div>
 
+      <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto">
+        <div className="px-3 py-2.5 border-b border-slate-200 flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-800">科室返还单（月结 → 财务审核 → 打款/挂账 → 使用登记）</h3>
+          <span className="text-[11px] text-slate-400">返还对象仅科室活动经费，不支持个人</span>
+        </div>
+        <table className="w-full text-xs min-w-[860px]">
+          <thead className="bg-slate-50 text-slate-600">
+            <tr>{['科室', '月份', '积分', '返还额', '审核状态', '打款状态', '使用登记', '操作'].map(h =>
+              <th key={h} className="text-left px-3 py-2 border-b border-slate-200 font-semibold whitespace-nowrap">{h}</th>)}</tr>
+          </thead>
+          <tbody>{bills.map(b => (
+            <tr key={b.id}>
+              <td className="px-3 py-2 border-b border-slate-100 font-semibold">{b.departmentName || b.departmentId}</td>
+              <td className="px-3 py-2 border-b border-slate-100 font-mono">{b.month}</td>
+              <td className="px-3 py-2 border-b border-slate-100 tabular-nums">{b.points.toFixed(2)}</td>
+              <td className="px-3 py-2 border-b border-slate-100 tabular-nums font-semibold">{money(b.amount)}</td>
+              <td className="px-3 py-2 border-b border-slate-100"><Tag cls={b.status === 'approved' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'}>{b.status === 'approved' ? '已审核' : '待审核'}</Tag></td>
+              <td className="px-3 py-2 border-b border-slate-100">{b.paymentStatus === 'unpaid' ? '未返还' : b.paymentStatus === 'on_account' ? '挂账' : '已打款'}</td>
+              <td className="px-3 py-2 border-b border-slate-100 text-slate-500 max-w-[200px] truncate">{b.usageNote || '-'}</td>
+              <td className="px-3 py-2 border-b border-slate-100 whitespace-nowrap">
+                {b.status === 'draft' && <button className={BTN.ghost} onClick={() => { setBillAction({ bill: b, kind: 'review' }); setBillText(''); }}>财务审核</button>}
+                {b.status === 'approved' && b.paymentStatus === 'unpaid' && <button className={BTN.ghost} onClick={() => { setBillAction({ bill: b, kind: 'pay' }); setBillText('paid'); }}>打款 / 挂账</button>}
+                {b.paymentStatus !== 'unpaid' && <button className={BTN.ghost} onClick={() => { setBillAction({ bill: b, kind: 'usage' }); setBillText(''); }}>使用登记</button>}
+              </td>
+            </tr>
+          ))}</tbody>
+        </table>
+        {bills.length === 0 && <Empty text="该月份暂无返还单，点击「生成返还单」创建" />}
+      </div>
+
       <div className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-[11px] text-rose-800 leading-relaxed">
         <strong>合规提醒：</strong>返还对象必须是<strong>科室（科室活动经费）</strong>，不是个人；需与院方财务、纪检确认口径并保留完整审批与流水。
         禁止按医师个人销售额返点。积分系数与返还单价由财务在租户配置中设置，不写死在代码中。
       </div>
+
+      {billAction && <Modal
+        title={billAction.kind === 'review' ? '财务审核返还单' : billAction.kind === 'pay' ? '返还打款 / 挂账' : '科室活动使用登记'}
+        onClose={() => setBillAction(null)}
+        footer={<><button className={BTN.ghost} onClick={() => setBillAction(null)}>取消</button>
+          <button className={BTN.primary} onClick={submitBillAction}>确认</button></>}>
+        <div className="space-y-3">
+          <div className="text-xs text-slate-500">{billAction.bill.departmentName} · {billAction.bill.month} · 返还额 {money(billAction.bill.amount)}</div>
+          <div>
+            <label className={LABEL}>{billAction.kind === 'review' ? '审核意见' : billAction.kind === 'pay' ? '处理方式（paid / 挂在账）' : '用途说明'}</label>
+            <input className={INPUT} value={billText} onChange={e => setBillText(e.target.value)} />
+          </div>
+          <p className="text-[11px] text-slate-400">操作会写入审计日志，含操作人、时间与变更前后值。</p>
+        </div>
+      </Modal>}
     </div>
   );
 }
