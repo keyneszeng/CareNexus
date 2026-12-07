@@ -205,13 +205,22 @@ const isCode = c => r => r && r.code === c;
     '运营路径',
     '运营查看订单列表',
     'O1 GET /orders',
-    '200 且仅本病区',
+    '200 且全部订单均在运营账号已授权的病区范围内',
     async () => {
       const r = await api('/orders', { token: O1, tenant: 't_01' });
       const l = r.data || [];
-      return { code: r.code, n: l.length, allD1: l.every(o => o.departmentId === 'd_01') };
+      const allowedDepartments = db
+        .prepare('SELECT department_id FROM staff_scopes WHERE staff_id=?')
+        .all('sw_02')
+        .map(x => x.department_id);
+      return {
+        code: r.code,
+        n: l.length,
+        scopeCount: allowedDepartments.length,
+        allInScope: l.every(o => allowedDepartments.includes(o.departmentId))
+      };
     },
-    r => r.code === 0 && r.allD1
+    r => r.code === 0 && r.scopeCount > 0 && r.allInScope
   );
   await T(
     'B2',
