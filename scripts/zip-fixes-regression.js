@@ -98,7 +98,8 @@ const isCode = c => r => r && r.code === c;
   const P = (
     await api('/auth/patient-login', { method: 'POST', body: { phone: '13900139000', name: '券测试患者', appid: 'wx_yixian_demo' } })
   ).data?.token;
-  const openid = db.prepare("SELECT openid FROM patients WHERE phone='13900139000'").get()?.openid;
+  // 患者档案会在首次成功下单时创建；专项用例先于首次下单执行，故使用演示登录生成的确定性 openid 兜底。
+  const openid = db.prepare("SELECT openid FROM patients WHERE phone='13900139000'").get()?.openid || 'ph_13900139000';
   const patientHeaders = { token: P };
 
   const mkOrder = async (extra = {}) => {
