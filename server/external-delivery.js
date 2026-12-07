@@ -39,24 +39,45 @@ const RETRYABLE = new Set([ERROR_CODES.RATE_LIMITED, ERROR_CODES.UPSTREAM_ERROR,
 function error(code, message, extra = {}) {
   return { code, message: message || ERROR_MESSAGES[code] || '未知错误', ...extra };
 }
-function ok(data) { return { code: ERROR_CODES.OK, message: 'success', data }; }
-function isRetryable(code) { return RETRYABLE.has(code); }
-function maskPhone(value) { return String(value || '').replace(/(\d{3})\d{4}(\d{4})/, '$1****$2'); }
+function ok(data) {
+  return { code: ERROR_CODES.OK, message: 'success', data };
+}
+function isRetryable(code) {
+  return RETRYABLE.has(code);
+}
+function maskPhone(value) {
+  return String(value || '').replace(/(\d{3})\d{4}(\d{4})/, '$1****$2');
+}
 function safeLog(entry) {
   const e = { ts: new Date().toISOString(), module: 'external_delivery', ...entry };
-  ['secret', 'appSecret', 'app_secret', 'authorization'].forEach(k => { delete e[k]; });
+  ['secret', 'appSecret', 'app_secret', 'authorization'].forEach(k => {
+    delete e[k];
+  });
   if (e.phone) e.phone = maskPhone(e.phone);
   return JSON.stringify(e);
 }
-function makeLogger(fn = console.log) { return entry => fn('[DELIVERY] ' + safeLog(entry)); }
+function makeLogger(fn = console.log) {
+  return entry => fn('[DELIVERY] ' + safeLog(entry));
+}
 
 function hmacSign(payload, secret) {
-  return crypto.createHmac('sha256', String(secret || '')).update(String(payload || '')).digest('hex');
+  return crypto
+    .createHmac('sha256', String(secret || ''))
+    .update(String(payload || ''))
+    .digest('hex');
 }
 function buildSignPayload({ method, path, timestamp, nonce, body }) {
   return [String(method || 'POST').toUpperCase(), String(path || ''), String(timestamp), String(nonce), String(body || '')].join('\n');
 }
-function buildAuthHeaders({ appKey, secret, method = 'POST', path = '', body = '', timestamp = Date.now(), nonce = crypto.randomBytes(8).toString('hex') }) {
+function buildAuthHeaders({
+  appKey,
+  secret,
+  method = 'POST',
+  path = '',
+  body = '',
+  timestamp = Date.now(),
+  nonce = crypto.randomBytes(8).toString('hex')
+}) {
   const signature = hmacSign(buildSignPayload({ method, path, timestamp, nonce, body }), secret);
   return {
     'Content-Type': 'application/json',
@@ -75,7 +96,8 @@ function verifyCallback({ headers = {}, rawBody = '', path = '', secret, now = D
   if (!Number.isFinite(timestamp) || Math.abs(now - timestamp) > maxSkewMs) return error(ERROR_CODES.TIMESTAMP_SKEW);
   if (seenNonces && seenNonces.has(nonce)) return error(ERROR_CODES.NONCE_REPLAY);
   const expected = hmacSign(buildSignPayload({ method: 'POST', path, timestamp, nonce, body: rawBody }), secret);
-  const a = Buffer.from(expected), b = Buffer.from(signature);
+  const a = Buffer.from(expected),
+    b = Buffer.from(signature);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return error(ERROR_CODES.SIGNATURE_FAILED);
   if (seenNonces) {
     seenNonces.add(nonce);
@@ -88,7 +110,11 @@ function verifyCallback({ headers = {}, rawBody = '', path = '', secret, now = D
 function parseResponse(text) {
   if (typeof text !== 'string' || !text.trim()) return error(ERROR_CODES.RESPONSE_INVALID, '上游返回空响应');
   let json;
-  try { json = JSON.parse(text); } catch (e) { return error(ERROR_CODES.RESPONSE_INVALID, '上游响应不是合法 JSON'); }
+  try {
+    json = JSON.parse(text);
+  } catch (e) {
+    return error(ERROR_CODES.RESPONSE_INVALID, '上游响应不是合法 JSON');
+  }
   if (!json || typeof json !== 'object' || Array.isArray(json)) return error(ERROR_CODES.RESPONSE_INVALID);
   if (json.code !== undefined && json.code !== 0 && json.code !== 200) {
     return error(ERROR_CODES.UPSTREAM_ERROR, String(json.message || '上游业务失败'), { externalCode: Number(json.code) || 0 });
@@ -108,11 +134,21 @@ function classifyError(err) {
 }
 
 async function requestWithRetry({
-  url, method = 'POST', headers = {}, body = '', timeoutMs = 5000, retryMax = 2,
-  fetchImpl = fetch, sleep, logger = () => {}, signer = null, backoffBase = 200
+  url,
+  method = 'POST',
+  headers = {},
+  body = '',
+  timeoutMs = 5000,
+  retryMax = 2,
+  fetchImpl = fetch,
+  sleep,
+  logger = () => {},
+  signer = null,
+  backoffBase = 200
 }) {
   const started = Date.now();
-  let last = error(ERROR_CODES.NETWORK_ERROR), attempts = 0;
+  let last = error(ERROR_CODES.NETWORK_ERROR),
+    attempts = 0;
   for (let i = 0; i <= retryMax; i++) {
     attempts = i + 1;
     const controller = new AbortController();
@@ -146,13 +182,27 @@ async function requestWithRetry({
     }
     if (i < retryMax) {
       const wait = Math.min(backoffBase * Math.pow(2, i), 2000) + Math.floor(Math.random() * 100);
-      if (sleep) await sleep(wait); else await new Promise(r => setTimeout(r, wait));
+      if (sleep) await sleep(wait);
+      else await new Promise(r => setTimeout(r, wait));
     }
   }
   return { ...last, attempts, durationMs: Date.now() - started };
 }
 
 module.exports = {
-  ERROR_CODES, ERROR_MESSAGES, error, ok, isRetryable, maskPhone, safeLog, makeLogger,
-  hmacSign, buildSignPayload, buildAuthHeaders, verifyCallback, parseResponse, classifyError, requestWithRetry
+  ERROR_CODES,
+  ERROR_MESSAGES,
+  error,
+  ok,
+  isRetryable,
+  maskPhone,
+  safeLog,
+  makeLogger,
+  hmacSign,
+  buildSignPayload,
+  buildAuthHeaders,
+  verifyCallback,
+  parseResponse,
+  classifyError,
+  requestWithRetry
 };

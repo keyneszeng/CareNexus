@@ -18,11 +18,18 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
   const [err, setErr] = useState('');
 
   const submit = async () => {
-    if (!phone || !password) { setErr('请输入手机号与密码'); return; }
-    setBusy(true); setErr('');
+    if (!phone || !password) {
+      setErr('请输入手机号与密码');
+      return;
+    }
+    setBusy(true);
+    setErr('');
     const j = await api<{ token: string; user: User }>('/auth/login', { method: 'POST', body: { phone, password } });
     setBusy(false);
-    if (j.code !== 0) { setErr(j.message || '登录失败'); return; }
+    if (j.code !== 0) {
+      setErr(j.message || '登录失败');
+      return;
+    }
     setToken(j.data.token);
     toast(`欢迎回来，${j.data.user.name}`, 'success');
     onSuccess();
@@ -42,14 +49,25 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
         <div className="space-y-3">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">白名单手机号</label>
-            <input value={phone} onChange={e => setPhone(e.target.value)} placeholder="11 位手机号" maxLength={11} className={`${INPUT} font-mono`} />
+            <input
+              value={phone}
+              onChange={e => setPhone(e.target.value)}
+              placeholder="11 位手机号"
+              maxLength={11}
+              className={`${INPUT} font-mono`}
+            />
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">登录密码</label>
             <input
-              type="password" value={password} onChange={e => setPassword(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') submit(); }}
-              placeholder="初始密码 123456" className={INPUT}
+              type="password"
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') submit();
+              }}
+              placeholder="初始密码 123456"
+              className={INPUT}
             />
           </div>
           {err && <div className="text-xs text-rose-600">{err}</div>}
@@ -64,7 +82,11 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
             {DEMO.map(d => (
               <button
                 key={d.phone}
-                onClick={() => { setPhone(d.phone); setPassword('123456'); setErr(''); }}
+                onClick={() => {
+                  setPhone(d.phone);
+                  setPassword('123456');
+                  setErr('');
+                }}
                 className="px-2.5 py-1 text-[11px] bg-sky-50 text-sky-700 border border-sky-200 rounded-md hover:bg-sky-100"
               >
                 {d.role}

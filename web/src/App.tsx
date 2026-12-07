@@ -28,9 +28,30 @@ import Campuses from './pages/Campuses';
 import PermissionGrants from './pages/PermissionGrants';
 import Recommendations from './pages/Recommendations';
 
-type TabKey = 'dashboard' | 'products' | 'orders' | 'returns' | 'whitelist' | 'config' | 'tenants' | 'profile'
-  | 'deptPerf' | 'categories' | 'audience' | 'audit' | 'campuses' | 'grantManage'
-  | 'merchants' | 'supply' | 'messages' | 'decoration' | 'storefront' | 'coupons' | 'billing' | 'serviceOrders' | 'recommendations';
+type TabKey =
+  | 'dashboard'
+  | 'products'
+  | 'orders'
+  | 'returns'
+  | 'whitelist'
+  | 'config'
+  | 'tenants'
+  | 'profile'
+  | 'deptPerf'
+  | 'categories'
+  | 'audience'
+  | 'audit'
+  | 'campuses'
+  | 'grantManage'
+  | 'merchants'
+  | 'supply'
+  | 'messages'
+  | 'decoration'
+  | 'storefront'
+  | 'coupons'
+  | 'billing'
+  | 'serviceOrders'
+  | 'recommendations';
 
 const MENU: { key: TabKey; label: string; perm?: keyof Perms }[] = [
   { key: 'dashboard', label: '日常运营数据看板', perm: 'dashboard' },
@@ -72,15 +93,26 @@ export default function App() {
 
   const loadConfig = useCallback(async () => {
     const tid = getTenantId();
-    if (!tid || tid === 'ALL') { setConfig(null); return; }
+    if (!tid || tid === 'ALL') {
+      setConfig(null);
+      return;
+    }
     const j = await api<TenantConfig>('/tenant/config');
     setConfig(j.code === 0 ? j.data : null);
   }, []);
 
   const bootstrap = useCallback(async () => {
-    if (!getToken()) { setLoading(false); return; }
+    if (!getToken()) {
+      setLoading(false);
+      return;
+    }
     const j = await api<User & { perms: Perms }>('/auth/me');
-    if (j.code !== 0) { setToken(''); setUser(null); setLoading(false); return; }
+    if (j.code !== 0) {
+      setToken('');
+      setUser(null);
+      setLoading(false);
+      return;
+    }
     setUser(j.data);
     setPerms(j.data.perms);
     if (j.data.role === 'platform_admin') {
@@ -95,7 +127,9 @@ export default function App() {
   }, [loadConfig]);
 
   // tick 变化时重新拉取用户与租户配置（保存设置后前端 config 才能同步）
-  useEffect(() => { bootstrap(); }, [bootstrap, tick]);
+  useEffect(() => {
+    bootstrap();
+  }, [bootstrap, tick]);
 
   const onLogin = async () => {
     setLoading(true);
@@ -104,8 +138,12 @@ export default function App() {
   };
 
   const logout = () => {
-    setToken(''); setTenantId('');
-    setUser(null); setPerms(null); setTenants([]); setConfig(null);
+    setToken('');
+    setTenantId('');
+    setUser(null);
+    setPerms(null);
+    setTenants([]);
+    setConfig(null);
     setTab('dashboard');
   };
 
@@ -117,24 +155,29 @@ export default function App() {
   };
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center text-xs text-slate-400">
-        加载中…
-      </div>
-    );
+    return <div className="min-h-screen flex items-center justify-center text-xs text-slate-400">加载中…</div>;
   }
 
-  if (!user || !perms) return (<><Login onSuccess={onLogin} /><ToastHost /></>);
+  if (!user || !perms)
+    return (
+      <>
+        <Login onSuccess={onLogin} />
+        <ToastHost />
+      </>
+    );
 
   const visible = MENU.filter(m => !m.perm || perms[m.perm]);
   const current = visible.some(m => m.key === tab) ? tab : visible[0].key;
-  const scopeText = user.role === 'platform_admin'
-    ? (tid === 'ALL' ? '全平台所有医院租户' : `指定租户：${config?.name || tid}`)
-    : user.role === 'hospital_admin'
-      ? `${config?.name || ''} · 全院所有院区及病区`
-      : user.scopes.length
-        ? `管辖 ${user.scopes.length} 个病区`
-        : '暂未分配院区/病区';
+  const scopeText =
+    user.role === 'platform_admin'
+      ? tid === 'ALL'
+        ? '全平台所有医院租户'
+        : `指定租户：${config?.name || tid}`
+      : user.role === 'hospital_admin'
+        ? `${config?.name || ''} · 全院所有院区及病区`
+        : user.scopes.length
+          ? `管辖 ${user.scopes.length} 个病区`
+          : '暂未分配院区/病区';
 
   const common = { user, config, tick, refresh };
 
@@ -160,16 +203,23 @@ export default function App() {
                 className="bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-semibold text-sky-700"
               >
                 <option value="ALL">全平台全部医院汇总</option>
-                {tenants.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                {tenants.map(t => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
               </select>
             )}
-            <button onClick={logout} className={BTN.ghost}>退出</button>
+            <button onClick={logout} className={BTN.ghost}>
+              退出
+            </button>
           </div>
         </div>
         <div className="bg-sky-50/90 border-t border-sky-100 px-4 py-1.5">
           <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-sky-900">
-              <span className="font-semibold">权限范围：</span>{scopeText}
+              <span className="font-semibold">权限范围：</span>
+              {scopeText}
             </span>
             {config && (
               <span className="text-slate-500">
@@ -233,4 +283,6 @@ export default function App() {
   );
 }
 
-function money(n: number) { return `¥${Number(n || 0).toFixed(2)}`; }
+function money(n: number) {
+  return `¥${Number(n || 0).toFixed(2)}`;
+}

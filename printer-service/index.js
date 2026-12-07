@@ -22,9 +22,7 @@ const ARGS = process.argv.slice(2);
 const once = ARGS.includes('--once');
 const dryRun = ARGS.includes('--dry-run');
 const configIdx = ARGS.indexOf('--config');
-const CONFIG_PATH = configIdx >= 0
-  ? ARGS[configIdx + 1]
-  : path.join(__dirname, 'config.json');
+const CONFIG_PATH = configIdx >= 0 ? ARGS[configIdx + 1] : path.join(__dirname, 'config.json');
 
 const DEFAULT_CONFIG = {
   apiBase: 'http://127.0.0.1:8090/api/v1',
@@ -56,7 +54,9 @@ function log(msg, cfg) {
   }
 }
 
-function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function sleep(ms) {
+  return new Promise(r => setTimeout(r, ms));
+}
 
 // ---------- 后端 API ----------
 let TOKEN = '';
@@ -170,14 +170,20 @@ async function scanOnce(cfg) {
     await login(cfg);
     tenantCfg = await api('/tenant/config', 'GET', undefined, cfg);
   }
-  if (tenantCfg.code !== 0) { log('读取租户配置失败：' + tenantCfg.message, cfg); return; }
+  if (tenantCfg.code !== 0) {
+    log('读取租户配置失败：' + tenantCfg.message, cfg);
+    return;
+  }
   if (!tenantCfg.data.autoPrint) {
     log('自动打印未开启（在 Web 后台启用后本服务开始工作）', cfg);
     return;
   }
 
   const list = await api('/orders?status=pending_print', 'GET', undefined, cfg);
-  if (list.code !== 0) { log('读取订单失败：' + list.message, cfg); return; }
+  if (list.code !== 0) {
+    log('读取订单失败：' + list.message, cfg);
+    return;
+  }
   const orders = list.data || [];
 
   for (const o of orders) {
@@ -200,7 +206,9 @@ async function scanOnce(cfg) {
           sendToPrinter(pdf, cfg, tenantCfg.data.printCopies || 1);
           log(`订单 ${o.id} 已发送到打印机${cfg.printer ? ' ' + cfg.printer : '（系统默认）'}`, cfg);
         } finally {
-          try { fs.unlinkSync(pdf); } catch {}
+          try {
+            fs.unlinkSync(pdf);
+          } catch {}
         }
       }
 
@@ -235,4 +243,7 @@ async function main() {
   }
 }
 
-main().catch(e => { console.error('服务启动失败：' + e.message); process.exit(1); });
+main().catch(e => {
+  console.error('服务启动失败：' + e.message);
+  process.exit(1);
+});

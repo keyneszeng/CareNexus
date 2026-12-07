@@ -2,12 +2,16 @@ import { PrintData, deliveryModeText } from './types';
 
 // 生成 A4 配货单 HTML，按份数重复排版
 function buildPrintHtml(o: PrintData, copies: number): string {
-  const items = o.items.map(it => `
+  const items = o.items
+    .map(
+      it => `
     <tr>
       <td style="padding:7px 8px;border-bottom:1px solid #ddd;">${escapeHtml(it.name)}</td>
       <td style="padding:7px 8px;border-bottom:1px solid #ddd;text-align:center;">${it.qty}</td>
       <td style="padding:7px 8px;border-bottom:1px solid #ddd;text-align:right;">¥${(Number(it.price) * it.qty).toFixed(2)}</td>
-    </tr>`).join('');
+    </tr>`
+    )
+    .join('');
 
   const one = `
     <div class="sheet">
@@ -54,9 +58,7 @@ function buildPrintHtml(o: PrintData, copies: number): string {
 
 function escapeHtml(s: unknown): string {
   if (s === null || s === undefined) return '';
-  return String(s)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 /**

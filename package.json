@@ -2,11 +2,19 @@
   "name": "carenexus",
   "version": "1.0.0",
   "private": true,
+  "description": "多租户院内商城 SaaS：后端 API、Web 管理端、患者/骑手小程序、静默打印服务",
   "scripts": {
     "dev:server": "npm --prefix server run dev",
     "dev:web": "npm --prefix web run dev",
     "build:web": "npm --prefix web run build",
     "test:server": "npm --prefix server test",
-    "check": "npm run test:server && npm run build:web"
+    "test:regression": "node scripts/core-regression.js && node scripts/role-paths-regression.js && node scripts/zip-fixes-regression.js",
+    "test:all": "npm run test:server && npm run test:regression",
+    "check": "npm run test:server && npm run build:web",
+    "format": "prettier --write \"server/**/*.js\" \"web/src/**/*.{ts,tsx}\" \"miniprogram/**/*.js\" \"printer-service/**/*.js\" \"scripts/**/*.js\" \"*.md\" \"docs/*.md\"",
+    "format:check": "prettier --check \"server/**/*.js\" \"web/src/**/*.{ts,tsx}\" \"miniprogram/**/*.js\" \"printer-service/**/*.js\" \"scripts/**/*.js\" \"*.md\" \"docs/*.md\""
+  },
+  "devDependencies": {
+    "prettier": "^3.4.2"
   }
 }

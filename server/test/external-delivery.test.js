@@ -15,7 +15,7 @@ function mockFetch(items) {
     return {
       ok: !item.status || (item.status >= 200 && item.status < 300),
       status: item.status || 200,
-      text: async () => item.body !== undefined ? item.body : JSON.stringify({ code: 0, data: { externalOrderId: 'EXT_1' } })
+      text: async () => (item.body !== undefined ? item.body : JSON.stringify({ code: 0, data: { externalOrderId: 'EXT_1' } }))
     };
   };
 }
@@ -85,8 +85,12 @@ test('错误分类与重试判定', () => {
 test('请求重试：首次成功，不触发 sleep', async () => {
   let sleeps = 0;
   const r = await E.requestWithRetry({
-    url: 'http://example.test/orders', fetchImpl: mockFetch([{ body: JSON.stringify({ code: 0, data: { externalOrderId: 'E1' } }) }]),
-    sleep: async () => { sleeps++; }, logger: () => {}
+    url: 'http://example.test/orders',
+    fetchImpl: mockFetch([{ body: JSON.stringify({ code: 0, data: { externalOrderId: 'E1' } }) }]),
+    sleep: async () => {
+      sleeps++;
+    },
+    logger: () => {}
   });
   assert.equal(r.code, 0);
   assert.equal(r.data.externalOrderId, 'E1');
@@ -97,9 +101,13 @@ test('请求重试：首次成功，不触发 sleep', async () => {
 test('请求重试：网络失败一次后成功，attempts=2', async () => {
   let sleeps = 0;
   const r = await E.requestWithRetry({
-    url: 'http://example.test/orders', retryMax: 2,
+    url: 'http://example.test/orders',
+    retryMax: 2,
     fetchImpl: mockFetch([{ throw: Object.assign(new Error('connect refused'), { code: 'ECONNREFUSED' }) }, {}]),
-    sleep: async () => { sleeps++; }, logger: () => {}
+    sleep: async () => {
+      sleeps++;
+    },
+    logger: () => {}
   });
   assert.equal(r.code, 0);
   assert.equal(r.attempts, 2);
@@ -108,9 +116,12 @@ test('请求重试：网络失败一次后成功，attempts=2', async () => {
 
 test('请求重试：持续超时后返回 TIMEOUT，attempts=3', async () => {
   const r = await E.requestWithRetry({
-    url: 'http://example.test/orders', retryMax: 2, timeoutMs: 100,
+    url: 'http://example.test/orders',
+    retryMax: 2,
+    timeoutMs: 100,
     fetchImpl: mockFetch([{ throw: Object.assign(new Error('aborted'), { name: 'AbortError' }) }]),
-    sleep: async () => {}, logger: () => {}
+    sleep: async () => {},
+    logger: () => {}
   });
   assert.equal(r.code, E.ERROR_CODES.TIMEOUT);
   assert.equal(r.attempts, 3);
@@ -118,8 +129,17 @@ test('请求重试：持续超时后返回 TIMEOUT，attempts=3', async () => {
 
 test('请求重试：4xx 不重试', async () => {
   let calls = 0;
-  const fetchImpl = async () => { calls++; return { ok: false, status: 401, text: async () => 'unauthorized' }; };
-  const r = await E.requestWithRetry({ url: 'http://example.test/orders', retryMax: 3, fetchImpl, sleep: async () => {}, logger: () => {} });
+  const fetchImpl = async () => {
+    calls++;
+    return { ok: false, status: 401, text: async () => 'unauthorized' };
+  };
+  const r = await E.requestWithRetry({
+    url: 'http://example.test/orders',
+    retryMax: 3,
+    fetchImpl,
+    sleep: async () => {},
+    logger: () => {}
+  });
   assert.equal(r.code, E.ERROR_CODES.INVALID_PARAM);
   assert.equal(r.attempts, 1);
   assert.equal(calls, 1);
@@ -127,9 +147,11 @@ test('请求重试：4xx 不重试', async () => {
 
 test('请求重试：上游业务码非 0 可重试并最终失败', async () => {
   const r = await E.requestWithRetry({
-    url: 'http://example.test/orders', retryMax: 1,
+    url: 'http://example.test/orders',
+    retryMax: 1,
     fetchImpl: mockFetch([{ body: JSON.stringify({ code: 5001, message: '上游忙' }) }]),
-    sleep: async () => {}, logger: () => {}
+    sleep: async () => {},
+    logger: () => {}
   });
   assert.equal(r.code, E.ERROR_CODES.UPSTREAM_ERROR);
   assert.equal(r.externalCode, 5001);
@@ -144,9 +166,12 @@ test('请求重试：每次重试重新签名（nonce 不复用）', async () =>
     return { ...headers, ...signed };
   };
   await E.requestWithRetry({
-    url: 'http://example.test/orders', retryMax: 1,
+    url: 'http://example.test/orders',
+    retryMax: 1,
     fetchImpl: mockFetch([{ throw: new Error('net') }, {}]),
-    sleep: async () => {}, logger: () => {}, signer
+    sleep: async () => {},
+    logger: () => {},
+    signer
   });
   assert.equal(nonces.length, 2);
   assert.notEqual(nonces[0], nonces[1]);

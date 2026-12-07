@@ -7,8 +7,15 @@ type GrantDraft = { read: boolean; write: boolean };
 const zero: GrantDraft = { read: false, write: false };
 
 /** 权限下发：系统管理员最高权限全开；其余角色默认全关，读 / 写由上级逐项下发 */
-export default function PermissionGrants({ config, tick, refresh }: {
-  user: { role: string }; config: TenantConfig | null; tick: number; refresh: () => void;
+export default function PermissionGrants({
+  config,
+  tick,
+  refresh
+}: {
+  user: { role: string };
+  config: TenantConfig | null;
+  tick: number;
+  refresh: () => void;
 }) {
   const [data, setData] = useState<GrantMatrix | null>(null);
   const [draft, setDraft] = useState<Record<string, GrantDraft>>({});
@@ -16,12 +23,17 @@ export default function PermissionGrants({ config, tick, refresh }: {
 
   const load = async () => {
     const j = await api<GrantMatrix>('/permissions/grants');
-    if (j.code !== 0) { toast(j.message, 'error'); return; }
+    if (j.code !== 0) {
+      toast(j.message, 'error');
+      return;
+    }
     setData(j.data);
     setDraft(Object.fromEntries(j.data.modules.map(m => [m.key, { read: m.readEnabled, write: m.writeEnabled }])));
   };
 
-  useEffect(() => { load(); }, [tick]);
+  useEffect(() => {
+    load();
+  }, [tick]);
 
   const save = async () => {
     if (!data) return;
@@ -30,12 +42,17 @@ export default function PermissionGrants({ config, tick, refresh }: {
       method: 'PATCH',
       body: {
         items: data.modules.map(m => ({
-          key: m.key, read: !!draft[m.key]?.read, write: !!draft[m.key]?.write
+          key: m.key,
+          read: !!draft[m.key]?.read,
+          write: !!draft[m.key]?.write
         }))
       }
     });
     setBusy(false);
-    if (j.code !== 0) { toast(j.message, 'error'); return; }
+    if (j.code !== 0) {
+      toast(j.message, 'error');
+      return;
+    }
     toast('权限下发已保存', 'success');
     refresh();
     await load();
@@ -46,10 +63,12 @@ export default function PermissionGrants({ config, tick, refresh }: {
   };
 
   const targetName = data?.view === 'platform' ? '医院管理员' : data?.view === 'hospital' ? '运营管理员' : '本角色';
-  const dirty = !!data && data.modules.some(m => {
-    const d = draft[m.key] || zero;
-    return d.read !== m.readEnabled || d.write !== m.writeEnabled;
-  });
+  const dirty =
+    !!data &&
+    data.modules.some(m => {
+      const d = draft[m.key] || zero;
+      return d.read !== m.readEnabled || d.write !== m.writeEnabled;
+    });
 
   return (
     <div className="space-y-4">
@@ -62,17 +81,13 @@ export default function PermissionGrants({ config, tick, refresh }: {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <Tag cls={data?.view === 'ops'
-              ? 'bg-slate-100 text-slate-600 border-slate-200'
-              : 'bg-sky-50 text-sky-700 border-sky-200'}>
-              {data?.view === 'platform'
-                ? '平台 → 医院管理员'
-                : data?.view === 'hospital'
-                  ? '医院 → 运营管理员'
-                  : '运营管理员（只读）'}
+            <Tag cls={data?.view === 'ops' ? 'bg-slate-100 text-slate-600 border-slate-200' : 'bg-sky-50 text-sky-700 border-sky-200'}>
+              {data?.view === 'platform' ? '平台 → 医院管理员' : data?.view === 'hospital' ? '医院 → 运营管理员' : '运营管理员（只读）'}
             </Tag>
             {data?.canManage && (
-              <button className={BTN.primary} disabled={busy || !dirty} onClick={save}>保存下发配置</button>
+              <button className={BTN.primary} disabled={busy || !dirty} onClick={save}>
+                保存下发配置
+              </button>
             )}
           </div>
         </div>
@@ -92,22 +107,23 @@ export default function PermissionGrants({ config, tick, refresh }: {
               const d = draft[m.key] || zero;
               const on = d.read || d.write;
               return (
-                <div
-                  key={m.key}
-                  className={`p-3 rounded-lg border ${on ? 'border-sky-200 bg-sky-50' : 'border-slate-200 bg-white'}`}
-                >
+                <div key={m.key} className={`p-3 rounded-lg border ${on ? 'border-sky-200 bg-sky-50' : 'border-slate-200 bg-white'}`}>
                   <div className="text-xs text-slate-700 mb-2">{m.label}</div>
                   <div className="flex gap-4">
                     <label className="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
                       <input
-                        type="checkbox" checked={d.read} disabled={!data.canManage}
+                        type="checkbox"
+                        checked={d.read}
+                        disabled={!data.canManage}
                         onChange={e => setOne(m.key, 'read', e.target.checked)}
                       />
                       可读
                     </label>
                     <label className="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
                       <input
-                        type="checkbox" checked={d.write} disabled={!data.canManage}
+                        type="checkbox"
+                        checked={d.write}
+                        disabled={!data.canManage}
                         onChange={e => setOne(m.key, 'write', e.target.checked)}
                       />
                       可写

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 
 export const BTN = {
-  primary: 'px-3.5 py-1.5 text-xs font-semibold bg-sky-600 hover:bg-sky-700 text-white rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed',
-  ghost: 'px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition disabled:opacity-50',
+  primary:
+    'px-3.5 py-1.5 text-xs font-semibold bg-sky-600 hover:bg-sky-700 text-white rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed',
+  ghost:
+    'px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition disabled:opacity-50',
   danger: 'px-3.5 py-1.5 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-lg transition disabled:opacity-50',
   success: 'px-3.5 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition disabled:opacity-50',
   amber: 'px-3.5 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-lg transition disabled:opacity-50',
@@ -16,10 +18,16 @@ export const CARD = 'bg-white rounded-xl border border-slate-200 p-4';
 
 // ---------- Toast ----------
 type ToastType = 'success' | 'error' | 'warning' | 'info';
-interface ToastItem { id: number; msg: string; type: ToastType; }
+interface ToastItem {
+  id: number;
+  msg: string;
+  type: ToastType;
+}
 
 let pushToast: ((msg: string, type?: ToastType) => void) | null = null;
-export function toast(msg: string, type: ToastType = 'info') { pushToast?.(msg, type); }
+export function toast(msg: string, type: ToastType = 'info') {
+  pushToast?.(msg, type);
+}
 
 export function ToastHost() {
   const [list, setList] = useState<ToastItem[]>([]);
@@ -29,7 +37,9 @@ export function ToastHost() {
       setList(prev => [...prev, { id, msg, type }]);
       setTimeout(() => setList(prev => prev.filter(t => t.id !== id)), 3000);
     };
-    return () => { pushToast = null; };
+    return () => {
+      pushToast = null;
+    };
   }, []);
 
   const style: Record<ToastType, string> = {
@@ -39,13 +49,19 @@ export function ToastHost() {
     info: 'border-sky-300 text-slate-800'
   };
   const dot: Record<ToastType, string> = {
-    success: 'bg-emerald-500', error: 'bg-rose-500', warning: 'bg-amber-500', info: 'bg-sky-600'
+    success: 'bg-emerald-500',
+    error: 'bg-rose-500',
+    warning: 'bg-amber-500',
+    info: 'bg-sky-600'
   };
 
   return (
     <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none">
       {list.map(t => (
-        <div key={t.id} className={`pointer-events-auto px-4 py-2.5 rounded-xl border bg-white shadow-lg text-xs font-medium flex items-center gap-2 animate-fade-in ${style[t.type]}`}>
+        <div
+          key={t.id}
+          className={`pointer-events-auto px-4 py-2.5 rounded-xl border bg-white shadow-lg text-xs font-medium flex items-center gap-2 animate-fade-in ${style[t.type]}`}
+        >
           <span className={`w-2 h-2 rounded-full ${dot[t.type]}`} />
           <span>{t.msg}</span>
         </div>
@@ -55,8 +71,18 @@ export function ToastHost() {
 }
 
 // ---------- Modal ----------
-export function Modal({ title, children, onClose, footer, wide }: {
-  title: string; children: React.ReactNode; onClose: () => void; footer?: React.ReactNode; wide?: boolean;
+export function Modal({
+  title,
+  children,
+  onClose,
+  footer,
+  wide
+}: {
+  title: string;
+  children: React.ReactNode;
+  onClose: () => void;
+  footer?: React.ReactNode;
+  wide?: boolean;
 }) {
   return (
     <div className="fixed inset-0 z-40 bg-slate-900/45 flex items-center justify-center p-4" onClick={onClose}>
@@ -66,11 +92,17 @@ export function Modal({ title, children, onClose, footer, wide }: {
       >
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-sm font-bold text-slate-900">{title}</h3>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 text-sm font-bold">×</button>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 text-sm font-bold">
+            ×
+          </button>
         </div>
         <div className="text-xs text-slate-700 space-y-3">{children}</div>
         <div className="mt-4 flex justify-end gap-2">
-          {footer ?? <button onClick={onClose} className={BTN.ghost}>关闭</button>}
+          {footer ?? (
+            <button onClick={onClose} className={BTN.ghost}>
+              关闭
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -79,11 +111,7 @@ export function Modal({ title, children, onClose, footer, wide }: {
 
 // ---------- 空状态 ----------
 export function Empty({ text }: { text: string }) {
-  return (
-    <div className="py-10 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl bg-white">
-      {text}
-    </div>
-  );
+  return <div className="py-10 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl bg-white">{text}</div>;
 }
 
 // ---------- 通用徽标 ----------
@@ -92,7 +120,11 @@ export function Tag({ children, cls }: { children: React.ReactNode; cls: string 
 }
 
 // ---------- 范围勾选（院区·病区） ----------
-export function ScopePicker({ campuses, value, onChange }: {
+export function ScopePicker({
+  campuses,
+  value,
+  onChange
+}: {
   campuses: { id: string; name: string; departments: { id: string; name: string }[] }[];
   value: { campusId: string; departmentId: string }[];
   onChange: (next: { campusId: string; departmentId: string }[]) => void;
