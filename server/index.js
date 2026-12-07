@@ -148,6 +148,9 @@ function permOfPath(p) {
 function hasPerm(user, permKey, mode) {
   if (!user) return false;
   if (user.role === R.PLATFORM) return true;
+  // 骑手与患者不在「模块读写下发」模型内，是否可用由 requireRole 的角色白名单决定；
+  // 否则骑手推进配送状态会被模块权限矩阵误拦
+  if (user.role === R.RIDER || user.role === R.USER) return true;
   if (user.role !== R.HOSPITAL && user.role !== R.OPS) return false;
   const scope = user.role === R.HOSPITAL ? 'ALL' : (user.tenantId || '');
   const target = user.role === R.HOSPITAL ? R.HOSPITAL : R.OPS;
@@ -359,8 +362,9 @@ function trackEvent(tid, event, openid, params) {
 // 15 分钟未支付自动关单并释放预占（启动时 + 每次请求惰性扫描）
 function closeExpiredOrders() {
   try {
+    // created_at 由 fmt() 写入本地时间，必须用 localtime 对齐，否则 UTC 比较会让超时判定永不成立
     const expired = db.prepare(`SELECT * FROM orders WHERE pay_status='unpaid' AND status='pending_payment'
-      AND created_at <= datetime('now','-15 minutes')`).all();
+      AND created_at <= datetime('now','localtime','-15 minutes')`).all();
     for (const o of expired) {
       const tx = db.transaction(() => {
         db.prepare("UPDATE orders SET status='cancelled',auto_closed_at=? WHERE id=? AND status='pending_payment'").run(fmt(new Date()), o.id);
@@ -1152,11 +1156,33 @@ app.patch('/api/v1/products/:id', auth, tenant, requireRole(...MANAGERS), (req, 
     || b.qualificationNo !== undefined;
   if (requiredCerts.length && !qualificationNo && certRelevant)
     return fail(res, `该类目需填写资质证照编号：${requiredCerts.join('、')}`);
+  // 商品编辑改库存：先校验不能低于已预占，再同步三维库存账（否则下单仍按旧账）
+  let stockSync = null;
+  if (b.stock !== undefined && Number(stock) !== Number(p.stock)) {
+    const campusId = db.prepare('SELECT campus_id FROM product_listings WHERE product_id=? ORDER BY campus_id LIMIT 1').get(p.id)?.campus_id
+      || db.prepare('SELECT id FROM campuses WHERE tenant_id=? ORDER BY sort LIMIT 1').get(p.tenant_id)?.id || '';
+    if (campusId) {
+      const r = invEnsure(p.tenant_id, campusId, p.id, p.merchant_id);
+      if (Number(stock) < Number(r.locked_qty)) return fail(res, `库存不能低于已预占的 ${r.locked_qty} 件`);
+      stockSync = { campusId, inv: r };
+    }
+  }
   db.prepare('UPDATE products SET name=?,category=?,spec=?,price=?,stock=?,status=?,category_id=?,qualification_no=?,image_url=?,delivery_modes=? WHERE id=?')
     .run(b.name ? String(b.name).trim() : p.name,
       b.category !== undefined ? String(b.category) : (cat ? cat.name : p.category),
       b.spec !== undefined ? String(b.spec) : p.spec, price, stock, status, categoryId, qualificationNo,
       b.imageUrl !== undefined ? String(b.imageUrl) : p.image_url, JSON.stringify(deliveryModes), p.id);
+  if (stockSync) {
+    // products.stock 语义为「未售出总量」，inventory.total = 已售 + 未售出
+    const nextTotal = Number(stockSync.inv.sold_qty) + Number(stock);
+    db.prepare('UPDATE inventory SET total_qty=?,updated_at=? WHERE id=?').run(nextTotal, fmt(new Date()), stockSync.inv.id);
+    writeStockLog(p.tenant_id, p.id, nextTotal - Number(stockSync.inv.total_qty),
+      invAvailable(invRow(p.tenant_id, stockSync.campusId, p.id, p.merchant_id)),
+      req.user.name || 'system', '商品编辑调整库存', 'manual_adjust', p.id);
+    recordAudit(req, 'product_stock_adjust', 'product', p.id,
+      `库存 ${p.stock} → ${stock}（院区 ${stockSync.campusId}）`,
+      { before: { stock: Number(p.stock) }, after: { stock: Number(stock) } });
+  }
   if (b.deliveryModes !== undefined) {
     const before = normalizeDeliveryModes(p.delivery_modes);
     if (JSON.stringify(before) !== JSON.stringify(deliveryModes)) {
@@ -1545,6 +1571,13 @@ app.post('/api/v1/orders/:id/pay-confirm', auth, tenant, (req, res) => {
   if (!canPayOrder(req, o)) return fail(res, '无权限支付该订单', 403);
   if (o.pay_status === 'paid') return fail(res, '该订单已支付');
   if (o.status !== 'pending_payment') return fail(res, '当前订单状态不可支付');
+  // 与定时关单竞态：超时订单即使尚未被扫描到，也不允许再支付
+  const expireAt = db.prepare("SELECT datetime('now','localtime','-15 minutes') t").get().t;
+  if (String(o.created_at) <= String(expireAt)) {
+    closeExpiredOrders();
+    const cur = db.prepare('SELECT status FROM orders WHERE id=?').get(o.id);
+    return fail(res, cur?.status === 'cancelled' ? '订单已超时关闭，请重新下单' : '订单已超时，不可支付', 409);
+  }
   const isAlipay = String(o.pay_channel || '').includes('支付宝');
   const channel = isAlipay ? 'alipay' : 'wechat';
   const channelLabel = isAlipay ? '支付宝（演示模式）' : '微信支付（演示模式）';
@@ -3116,6 +3149,9 @@ app.post('/api/v1/orders/:id/accept', auth, tenant, requireRole(R.RIDER), (req, 
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!o || o.tenant_id !== req.user.tenantId) return fail(res, '订单不存在', 404);
   if (o.status !== 'prepared') return fail(res, '当前订单不可接单');
+  // 快递到家与已交外部系统的订单不进入院内骑手流程
+  if (!['bed', 'delivery'].includes(String(o.delivery_mode))) return fail(res, '该订单为快递到家，不可由院内骑手接单', 409);
+  if (o.rider_source === 'third_party') return fail(res, '该订单已交由外部配送，不可接单', 409);
   const deptIds = db.prepare('SELECT department_id FROM staff_scopes WHERE staff_id=?').all(req.user.id).map(r => r.department_id);
   if (deptIds.length && !deptIds.includes(o.department_id)) return fail(res, '不在您的管辖范围内', 403);
   const riderName = db.prepare('SELECT name FROM staff WHERE id=?').get(req.user.id)?.name || req.user.name || '配送员';
