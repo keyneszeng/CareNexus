@@ -88,6 +88,10 @@ function auth(req, res, next) {
       if (!s || s.status !== 'active') {
         return res.status(401).json({ code: 401, message: '账号已停用或已移除，请重新登录', data: null });
       }
+      // 员工角色或租户归属在登录后可能被管理员调整；旧 JWT 不得继续沿用旧身份与数据范围。
+      if (decoded.role !== s.role || decoded.tenantId !== s.tenant_id) {
+        return res.status(401).json({ code: 401, message: '账号角色或所属租户已变更，请重新登录', data: null });
+      }
     }
     req.user = decoded;
     next();
