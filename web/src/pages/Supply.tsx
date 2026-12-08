@@ -11,6 +11,10 @@ export default function Supply({ tick, refresh }: { user: { role: string }; conf
   const [products, setProducts] = useState<Product[]>([]);
   const [supplierForm, setSupplierForm] = useState(false);
   const [supplierName, setSupplierName] = useState('');
+  const [supplierContactName, setSupplierContactName] = useState('');
+  const [supplierContactPhone, setSupplierContactPhone] = useState('');
+  const [supplierQualificationNo, setSupplierQualificationNo] = useState('');
+  const [supplierToDelete, setSupplierToDelete] = useState<Supplier | null>(null);
   const [poForm, setPoForm] = useState(false);
   const [poSupplier, setPoSupplier] = useState('');
   const [poProduct, setPoProduct] = useState('');
@@ -44,6 +48,44 @@ export default function Supply({ tick, refresh }: { user: { role: string }; conf
       return;
     }
     toast(msg, 'success');
+    refresh();
+    load();
+  };
+
+  const resetSupplierForm = () => {
+    setSupplierName('');
+    setSupplierContactName('');
+    setSupplierContactPhone('');
+    setSupplierQualificationNo('');
+  };
+
+  const saveSupplier = async () => {
+    const name = supplierName.trim();
+    const contactName = supplierContactName.trim();
+    const contactPhone = supplierContactPhone.trim();
+    const qualificationNo = supplierQualificationNo.trim();
+    if (name.length < 2 || name.length > 40) return toast('供应商名称需为 2–40 字', 'error');
+    if (contactName.length < 2 || contactName.length > 20) return toast('联系人需为 2–20 字', 'error');
+    if (!/^1\d{10}$/.test(contactPhone)) return toast('联系电话格式不正确', 'error');
+    if (qualificationNo.length < 2 || qualificationNo.length > 64) return toast('资质编号需为 2–64 字', 'error');
+    const j = await api('/suppliers', {
+      method: 'POST',
+      body: { name, contactName, contactPhone, qualificationNo }
+    });
+    if (j.code !== 0) return toast(j.message, 'error');
+    toast('供应商已创建', 'success');
+    setSupplierForm(false);
+    resetSupplierForm();
+    refresh();
+    load();
+  };
+
+  const deleteSupplier = async () => {
+    if (!supplierToDelete) return;
+    const j = await api(`/suppliers/${supplierToDelete.id}`, { method: 'DELETE' });
+    if (j.code !== 0) return toast(j.message, 'error');
+    toast('供应商已删除', 'success');
+    setSupplierToDelete(null);
     refresh();
     load();
   };
@@ -145,15 +187,21 @@ export default function Supply({ tick, refresh }: { user: { role: string }; conf
       <div className={CARD}>
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-sm font-bold text-slate-800">供应商台账</h3>
-          <button onClick={() => setSupplierForm(true)} className={BTN.primary}>
+          <button
+            onClick={() => {
+              resetSupplierForm();
+              setSupplierForm(true);
+            }}
+            className={BTN.primary}
+          >
             + 新增供应商
           </button>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-xs min-w-[760px]">
+          <table className="w-full text-xs min-w-[900px]">
             <thead className="bg-slate-50 text-slate-600">
               <tr>
-                {['供应商', '联系人', '联系电话', '资质编号', '状态'].map(h => (
+                {['供应商', '联系人', '联系电话', '资质编号', '状态', '操作'].map(h => (
                   <th key={h} className="text-left px-3 py-2 border-b border-slate-200">
                     {h}
                   </th>
@@ -169,6 +217,11 @@ export default function Supply({ tick, refresh }: { user: { role: string }; conf
                   <td className="px-3 py-2 border-b border-slate-100 font-mono">{s.qualificationNo || '-'}</td>
                   <td className="px-3 py-2 border-b border-slate-100">
                     <Tag cls="bg-emerald-50 text-emerald-700 border-emerald-200">合作中</Tag>
+                  </td>
+                  <td className="px-3 py-2 border-b border-slate-100 whitespace-nowrap">
+                    <button className={BTN.ghost} onClick={() => setSupplierToDelete(s)}>
+                      删除供应商
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -298,15 +351,89 @@ export default function Supply({ tick, refresh }: { user: { role: string }; conf
               <button onClick={() => setSupplierForm(false)} className={BTN.ghost}>
                 取消
               </button>
-              <button onClick={() => act('/suppliers', { name: supplierName }, '供应商已创建')} className={BTN.primary}>
+              <button onClick={saveSupplier} className={BTN.primary}>
                 保存
               </button>
             </>
           }
         >
-          <div>
-            <label className={LABEL}>供应商名称</label>
-            <input value={supplierName} onChange={e => setSupplierName(e.target.value)} className={INPUT} />
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px] text-xs">
+              <thead className="bg-slate-50 text-slate-600">
+                <tr>
+                  {['供应商', '联系人', '联系电话', '资质编号'].map(h => (
+                    <th key={h} className="text-left px-2 py-2 border-b border-slate-200 font-semibold">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="px-2 py-2">
+                    <input
+                      aria-label="供应商"
+                      value={supplierName}
+                      onChange={e => setSupplierName(e.target.value)}
+                      placeholder="供应商名称"
+                      className={INPUT}
+                    />
+                  </td>
+                  <td className="px-2 py-2">
+                    <input
+                      aria-label="联系人"
+                      value={supplierContactName}
+                      onChange={e => setSupplierContactName(e.target.value)}
+                      placeholder="联系人"
+                      className={INPUT}
+                    />
+                  </td>
+                  <td className="px-2 py-2">
+                    <input
+                      aria-label="联系电话"
+                      value={supplierContactPhone}
+                      onChange={e => setSupplierContactPhone(e.target.value)}
+                      placeholder="11 位手机号"
+                      className={INPUT}
+                    />
+                  </td>
+                  <td className="px-2 py-2">
+                    <input
+                      aria-label="资质编号"
+                      value={supplierQualificationNo}
+                      onChange={e => setSupplierQualificationNo(e.target.value)}
+                      placeholder="资质编号"
+                      className={INPUT}
+                    />
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-[11px] text-slate-400">
+            四项均为必填；联系电话需为 11 位手机号，资质编号将随供应商台账一起展示。
+          </p>
+        </Modal>
+      )}
+
+      {supplierToDelete && (
+        <Modal
+          title="删除供应商"
+          onClose={() => setSupplierToDelete(null)}
+          footer={
+            <>
+              <button onClick={() => setSupplierToDelete(null)} className={BTN.ghost}>
+                取消
+              </button>
+              <button onClick={deleteSupplier} className={BTN.primary}>
+                确认删除
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-2 text-xs text-slate-600">
+            <p>确认删除供应商「{supplierToDelete.name}」吗？删除后不可恢复。</p>
+            <p className="text-[11px] text-slate-400">若该供应商已关联采购入库单，将被拒绝删除，请先处理关联单据。</p>
           </div>
         </Modal>
       )}

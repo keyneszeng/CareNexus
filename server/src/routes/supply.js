@@ -19,16 +19,32 @@ module.exports = function supplyRoutes(app, ctx) {
   });
   app.post('/api/v1/suppliers', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
-    const name = String(req.body?.name || '').trim();
-    if (!name) return fail(res, '请填写供应商名称');
-    const id = genId('sup_');
     const b = req.body || {};
+    const name = String(b.name || '').trim();
+    const contactName = String(b.contactName || '').trim();
+    const contactPhone = String(b.contactPhone || '').trim();
+    const qualificationNo = String(b.qualificationNo || '').trim();
+    if (name.length < 2 || name.length > 40) return fail(res, '供应商名称需为 2–40 字');
+    if (contactName.length < 2 || contactName.length > 20) return fail(res, '联系人需为 2–20 字');
+    if (!/^1\d{10}$/.test(contactPhone)) return fail(res, '联系电话格式不正确');
+    if (qualificationNo.length < 2 || qualificationNo.length > 64) return fail(res, '资质编号需为 2–64 字');
+    const id = genId('sup_');
     db.prepare(
       `INSERT INTO suppliers (id,tenant_id,name,contact_name,contact_phone,qualification_no,status)
     VALUES (?,?,?,?,?,?,'active')`
-    ).run(id, req.tid, name, String(b.contactName || ''), String(b.contactPhone || ''), String(b.qualificationNo || ''));
-    recordAudit(req, 'supplier_create', 'supplier', id, name);
+    ).run(id, req.tid, name, contactName, contactPhone, qualificationNo);
+    recordAudit(req, 'supplier_create', 'supplier', id, `${name} / ${contactName} / ${contactPhone} / ${qualificationNo}`);
     ok(res, { id });
+  });
+  app.delete('/api/v1/suppliers/:id', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+    const s = db.prepare('SELECT * FROM suppliers WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
+    if (!s) return fail(res, '供应商不存在', 404);
+    const used = db.prepare('SELECT COUNT(*) c FROM purchase_orders WHERE supplier_id=?').get(s.id).c;
+    if (used > 0) return fail(res, `该供应商已关联 ${used} 笔采购入库单，不能删除`);
+    db.prepare('DELETE FROM suppliers WHERE id=?').run(s.id);
+    recordAudit(req, 'supplier_delete', 'supplier', s.id, `删除供应商 ${s.name}`);
+    ok(res, { id: s.id, deleted: true });
   });
   app.get('/api/v1/purchase-orders', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     const tc = tenantClause(req.tid);

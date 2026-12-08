@@ -211,6 +211,43 @@ async function api(path, opt = {}) {
     ).code !== 0
   );
 
+  // ---- 供应商台账：完整字段录入、校验、回显与删除 ----
+  const supplierPayload = {
+    name: '回归供应商',
+    contactName: '张联系人',
+    contactPhone: '13800138000',
+    qualificationNo: 'SUP-REG-001'
+  };
+  const createdSupplier = await api('/suppliers', {
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: supplierPayload
+  });
+  check('供应商完整字段可保存', createdSupplier.code === 0, JSON.stringify(createdSupplier));
+  const supplierList = await api('/suppliers', { token: A, tenant: 't_01' });
+  const echoed = supplierList.data?.find(s => s.id === createdSupplier.data?.id);
+  check(
+    '供应商字段回显正确',
+    !!echoed && Object.keys(supplierPayload).every(k => echoed[k] === supplierPayload[k]),
+    JSON.stringify(echoed || null)
+  );
+  check(
+    '供应商手机号校验',
+    (
+      await api('/suppliers', {
+        method: 'POST',
+        token: A,
+        tenant: 't_01',
+        body: { ...supplierPayload, name: '校验供应商', contactPhone: '12345' }
+      })
+    ).code !== 0
+  );
+  const del = await api(`/suppliers/${createdSupplier.data?.id}`, { method: 'DELETE', token: A, tenant: 't_01' });
+  check('供应商可删除并刷新列表', del.code === 0, JSON.stringify(del));
+  const afterDel = await api('/suppliers', { token: A, tenant: 't_01' });
+  check('删除后列表不再包含该供应商', !afterDel.data?.some(s => s.id === createdSupplier.data?.id));
+
   // ---- 并发 ----
   const base = {
     items: [{ productId: 'p_01', qty: 1 }],
