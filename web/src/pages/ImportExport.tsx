@@ -27,7 +27,7 @@ function downloadCsv(filename: string, csv: string) {
   URL.revokeObjectURL(url);
 }
 
-export default function ImportExport({ tick }: { tick: number }) {
+export default function ImportExport({ tick, mode = 'both' }: { tick: number; mode?: 'import' | 'export' | 'both' }) {
   const [target, setTarget] = useState('products');
   const [filename, setFilename] = useState('manual_import.csv');
   const [csvText, setCsvText] = useState('');
@@ -115,81 +115,85 @@ export default function ImportExport({ tick }: { tick: number }) {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* 左侧：批量导入 */}
-        <div className={CARD + ' lg:col-span-2 space-y-3'}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">批量数据导入（PRD 4.13 上线前置能力）</h3>
-              <p className="text-xs text-slate-500 mt-0.5">支持带版本号 CSV 模板、先预校验（不写库）后幂等提交；导入商品默认进入「待审核」状态。</p>
+        {/* 批量导入：独立一级类目时独占整行 */}
+        {mode !== 'export' && (
+          <div className={CARD + ' ' + (mode === 'import' ? 'lg:col-span-3' : 'lg:col-span-2') + ' space-y-3'}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">批量数据导入（PRD 4.13 上线前置能力）</h3>
+                <p className="text-xs text-slate-500 mt-0.5">支持带版本号 CSV 模板、先预校验（不写库）后幂等提交；导入商品默认进入「待审核」状态。</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={() => fetchTemplate(false)} className={BTN.ghost}>填入示例</button>
+                <button onClick={() => fetchTemplate(true)} className={BTN.ghost}>下载标准模板</button>
+              </div>
             </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className={LABEL}>导入业务类型</label>
+                <select value={target} onChange={e => { setTarget(e.target.value); setPrecheck(null); }} className={INPUT}>
+                  {IMPORT_TARGETS.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className={LABEL}>选择本地 CSV 文件</label>
+                <input type="file" accept=".csv,text/csv" onChange={onFilePick} className={INPUT} />
+              </div>
+            </div>
+
+            <div>
+              <label className={LABEL}>CSV 数据预览 / 直接粘贴编辑（{filename}）</label>
+              <textarea
+                rows={7}
+                value={csvText}
+                onChange={e => { setCsvText(e.target.value); setPrecheck(null); }}
+                placeholder="点击上方「填入示例」或上传 CSV 文件…"
+                className={INPUT + ' font-mono text-[11px]'}
+              />
+            </div>
+
             <div className="flex items-center gap-2">
-              <button onClick={() => fetchTemplate(false)} className={BTN.ghost}>填入示例</button>
-              <button onClick={() => fetchTemplate(true)} className={BTN.ghost}>下载标准模板</button>
+              <button onClick={runPrecheck} disabled={busy} className={BTN.ghost}>1. 预校验（不写库）</button>
+              <button onClick={runCommit} disabled={busy} className={BTN.primary}>2. 确认幂等导入</button>
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className={LABEL}>导入业务类型</label>
-              <select value={target} onChange={e => { setTarget(e.target.value); setPrecheck(null); }} className={INPUT}>
-                {IMPORT_TARGETS.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className={LABEL}>选择本地 CSV 文件</label>
-              <input type="file" accept=".csv,text/csv" onChange={onFilePick} className={INPUT} />
-            </div>
-          </div>
-
-          <div>
-            <label className={LABEL}>CSV 数据预览 / 直接粘贴编辑（{filename}）</label>
-            <textarea
-              rows={7}
-              value={csvText}
-              onChange={e => { setCsvText(e.target.value); setPrecheck(null); }}
-              placeholder="点击上方「填入示例」或上传 CSV 文件…"
-              className={INPUT + ' font-mono text-[11px]'}
-            />
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button onClick={runPrecheck} disabled={busy} className={BTN.ghost}>1. 预校验（不写库）</button>
-            <button onClick={runCommit} disabled={busy} className={BTN.primary}>2. 确认幂等导入</button>
-          </div>
-
-          {precheck && (
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2 text-xs">
-              <div className="flex items-center gap-3 font-semibold">
-                <span>总行数：{precheck.totalRows}</span>
-                <span className="text-emerald-700">通过：{precheck.validRows}</span>
-                <span className="text-rose-600">错误：{precheck.errorRows}</span>
-              </div>
-              {precheck.errors.length > 0 && (
-                <div className="max-h-36 overflow-y-auto space-y-1 text-[11px] text-rose-700">
-                  {precheck.errors.map((e, i) => (
-                    <div key={i}>第 {e.row} 行 [{e.field}]：{e.message}</div>
-                  ))}
+            {precheck && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2 text-xs">
+                <div className="flex items-center gap-3 font-semibold">
+                  <span>总行数：{precheck.totalRows}</span>
+                  <span className="text-emerald-700">通过：{precheck.validRows}</span>
+                  <span className="text-rose-600">错误：{precheck.errorRows}</span>
                 </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* 右侧：带水印导出 */}
-        <div className={CARD + ' space-y-3'}>
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">带水印数据导出（FR-EXP-001）</h3>
-            <p className="text-xs text-slate-500 mt-0.5">严格按当前账号权限与管辖范围过滤，文件首行自动嵌入操作人、租户与时间戳水印并写审计日志。</p>
-          </div>
-          <div className="space-y-2 pt-1">
-            {EXPORT_TARGETS.map(t => (
-              <div key={t.key} className="flex items-center justify-between p-2.5 rounded-lg border border-slate-200/80 hover:bg-slate-50">
-                <span className="text-xs font-medium text-slate-700">{t.label}</span>
-                <button onClick={() => runExport(t.key)} className={BTN.ghost}>导出 CSV</button>
+                {precheck.errors.length > 0 && (
+                  <div className="max-h-36 overflow-y-auto space-y-1 text-[11px] text-rose-700">
+                    {precheck.errors.map((e, i) => (
+                      <div key={i}>第 {e.row} 行 [{e.field}]：{e.message}</div>
+                    ))}
+                  </div>
+                )}
               </div>
-            ))}
+            )}
           </div>
-        </div>
+        )}
+
+        {/* 数据导出：独立一级类目时独占整行 */}
+        {mode !== 'import' && (
+          <div className={CARD + ' ' + (mode === 'export' ? 'lg:col-span-3' : '') + ' space-y-3'}>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">带水印数据导出（FR-EXP-001）</h3>
+              <p className="text-xs text-slate-500 mt-0.5">严格按当前账号权限与管辖范围过滤，文件首行自动嵌入操作人、租户与时间戳水印并写审计日志。</p>
+            </div>
+            <div className="space-y-2 pt-1">
+              {EXPORT_TARGETS.map(t => (
+                <div key={t.key} className="flex items-center justify-between p-2.5 rounded-lg border border-slate-200/80 hover:bg-slate-50">
+                  <span className="text-xs font-medium text-slate-700">{t.label}</span>
+                  <button onClick={() => runExport(t.key)} className={BTN.ghost}>导出 CSV</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 导入导出审计日志 */}

@@ -38,9 +38,9 @@ type TabKey =
   | 'deptPerf' | 'categories' | 'audience' | 'audit' | 'campuses' | 'grantManage'
   | 'merchants' | 'supply' | 'messages' | 'decoration' | 'storefront' | 'coupons'
   | 'serviceOrders' | 'recommendations'
-  | 'compliance' | 'importExport' | 'pricing' | 'media' | 'announcements' | 'riderManage';
+  | 'compliance' | 'importExport' | 'batchImport' | 'dataExport' | 'pricing' | 'media' | 'announcements' | 'riderManage';
 
-type GroupKey = 'overview' | 'catalog' | 'trade' | 'store' | 'finance' | 'org' | 'system';
+type GroupKey = 'overview' | 'catalog' | 'trade' | 'store' | 'finance' | 'org' | 'system' | 'batchImport' | 'dataExport';
 
 interface MenuItem {
   key: TabKey;
@@ -64,8 +64,8 @@ const Ico = ({ d }: { d: string }) => (
 );
 
 /**
- * 成熟电商 SaaS 后台七大业务类目导航结构：
- * 概况与数据 / 商品与供应链 / 交易与履约 / 店铺与营销 / 多商户与财务 / 组织与权限 / 系统与平台
+ * 成熟电商 SaaS 后台一级业务类目导航结构：
+ * 概况与数据 / 商品与供应链 / 批量导入 / 数据导出 / 交易与履约 / 店铺与营销 / 多商户与财务 / 组织与权限 / 系统与平台
  */
 const MENU_GROUPS: MenuGroup[] = [
   {
@@ -86,8 +86,23 @@ const MENU_GROUPS: MenuGroup[] = [
       { key: 'categories', label: '商品分类与合规属性', shortLabel: '分类合规', perm: 'categories' },
       { key: 'supply', label: '供应链与库存台账', shortLabel: '供应链台账', perm: 'supply' },
       { key: 'compliance', label: '商品合规审核与效期', shortLabel: '合规效期', perm: 'compliance' },
-      { key: 'pricing', label: '价格管理与批量调价', shortLabel: '批量调价', perm: 'pricing' },
-      { key: 'importExport', label: '批量导入与数据导出', shortLabel: '导入导出', perm: 'importExport' }
+      { key: 'pricing', label: '价格管理与批量调价', shortLabel: '批量调价', perm: 'pricing' }
+    ]
+  },
+  {
+    key: 'batchImport',
+    label: '批量导入',
+    icon: <Ico d="M12 16V4m0 0L8 8m4-4l4 4M4 16v2.25A2.75 2.75 0 006.75 21h10.5A2.75 2.75 0 0020 18.25V16" />,
+    items: [
+      { key: 'batchImport', label: '批量数据导入', shortLabel: '批量导入', perm: 'importExport' }
+    ]
+  },
+  {
+    key: 'dataExport',
+    label: '数据导出',
+    icon: <Ico d="M12 4v12m0 0l4-4m-4 4l-4-4M4 16v2.25A2.75 2.75 0 006.75 21h10.5A2.75 2.75 0 0020 18.25V16" />,
+    items: [
+      { key: 'dataExport', label: '带水印数据导出', shortLabel: '数据导出', perm: 'importExport' }
     ]
   },
   {
@@ -166,6 +181,8 @@ export default function App() {
   const [openGroups, setOpenGroups] = useState<Record<GroupKey, boolean>>({
     overview: true,
     catalog: true,
+    batchImport: false,
+    dataExport: false,
     trade: true,
     store: false,
     finance: false,
@@ -565,7 +582,9 @@ export default function App() {
           {current === 'tenants' && <Tenants {...common} tenants={tenants} onChanged={bootstrap} />}
           {current === 'profile' && <Profile {...common} />}
           {current === 'compliance' && <Compliance {...common} />}
-          {current === 'importExport' && <ImportExport {...common} />}
+          {current === 'importExport' && <ImportExport {...common} mode="both" />}
+          {current === 'batchImport' && <ImportExport {...common} mode="import" />}
+          {current === 'dataExport' && <ImportExport {...common} mode="export" />}
           {current === 'pricing' && <Pricing {...common} />}
           {current === 'media' && <MediaAssets {...common} />}
           {current === 'announcements' && <Announcements {...common} />}
