@@ -1,6 +1,7 @@
 const Database = require('better-sqlite3');
 const crypto = require('crypto');
 const path = require('path');
+const storefrontCommon = require('./src/routes/storefront-common.js');
 
 const db = new Database(process.env.CARENA_DB_PATH || path.join(__dirname, 'saas-mall.db'));
 db.pragma('journal_mode = WAL');
@@ -74,6 +75,11 @@ CREATE TABLE IF NOT EXISTS storefront_configs (
   theme_secondary TEXT DEFAULT '',
   categories_json TEXT DEFAULT '[]',
   components_json TEXT DEFAULT '[]',
+  schema_id TEXT DEFAULT '',
+  published_at TEXT DEFAULT '',
+  published_by TEXT DEFAULT '',
+  version INTEGER DEFAULT 1,
+  source TEXT DEFAULT 'storefront',
   status TEXT DEFAULT 'active',
   updated_at TEXT DEFAULT (datetime('now','+8 hours')),
   updated_by TEXT DEFAULT '',
@@ -427,13 +433,17 @@ CREATE TABLE IF NOT EXISTS message_logs (
   status TEXT DEFAULT 'mock',
   created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
--- ============ 可视化装修（P2-1 补齐） ============
+-- ============ 统一店面装修方案库（兼容旧可视化装修） ============
 CREATE TABLE IF NOT EXISTS page_schemas (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
   page_key TEXT DEFAULT 'home',
   name TEXT DEFAULT '',
   schema_json TEXT DEFAULT '[]',
+  config_json TEXT DEFAULT '{}',
+  version INTEGER DEFAULT 1,
+  updated_at TEXT DEFAULT '',
+  updated_by TEXT DEFAULT '',
   status TEXT DEFAULT 'draft',
   published_at TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now','+8 hours'))
@@ -1024,6 +1034,91 @@ ensureColumns('purchase_order_items', [
   ['sku', "TEXT DEFAULT ''"],
   ['spec', "TEXT DEFAULT ''"]
 ]);
+
+// 统一店面装修：发布快照与方案库补列（幂等）
+ensureColumns('storefront_configs', [
+  ['schema_id', "TEXT DEFAULT ''"],
+  ['published_at', "TEXT DEFAULT ''"],
+  ['published_by', "TEXT DEFAULT ''"],
+  ['version', 'INTEGER DEFAULT 1'],
+  ['source', "TEXT DEFAULT 'storefront'"]
+]);
+ensureColumns('page_schemas', [
+  ['config_json', "TEXT DEFAULT '{}'"],
+  ['version', 'INTEGER DEFAULT 1'],
+  ['updated_at', "TEXT DEFAULT ''"],
+  ['updated_by', "TEXT DEFAULT ''"]
+]);
+
+// 统一数据结构迁移：旧 schema_json 组件数组升级为 config_json 完整载荷
+try {
+  const legacySchemas = db
+    .prepare("SELECT id,page_key,name,schema_json,config_json FROM page_schemas WHERE config_json IS NULL OR config_json IN ('','{}')")
+    .all();
+  const tenantName = tid => db.prepare('SELECT name,banner_title,banner_sub FROM tenants WHERE id=?').get(tid);
+  const insConfig = db.prepare('UPDATE page_schemas SET config_json=? WHERE id=?');
+  legacySchemas.forEach(s => {
+    const t = tenantName(s.tenant_id) || {};
+    const components = storefrontCommon.normalizeComponents(storefrontCommon.parseJson(s.schema_json, []));
+    const cfg = storefrontCommon.configFromPayload({
+      pageKey: s.page_key,
+      brand: storefrontCommon.defaultBrand(t),
+      theme: storefrontCommon.defaultTheme(),
+      categories: [],
+      components
+    });
+    insConfig.run(JSON.stringify(cfg), s.id);
+  });
+
+  // 已发布方案物化为发布快照；不覆盖已有自定义组件配置
+  const published = db
+    .prepare(`SELECT sp.campus_id, s.* FROM shop_pages sp JOIN page_schemas s ON s.id=sp.schema_id
+      WHERE sp.status='active' AND s.status='published'`)
+    .all();
+  published.forEach(s => {
+    const cur = db.prepare('SELECT id,components_json,schema_id FROM storefront_configs WHERE tenant_id=? AND campus_id=?').get(s.tenant_id, s.campus_id || '');
+    if (cur && cur.components_json && cur.components_json !== '[]' && !cur.schema_id) return;
+    const t = tenantName(s.tenant_id) || {};
+    const payload = storefrontCommon.payloadFromSchema(s, t, s.campus_id || '');
+    payload.publishedAt = s.published_at || '';
+    payload.version = Number(s.version || 1);
+    const values = [
+      payload.brand.storeName, payload.brand.logoUrl, payload.brand.bannerTitle, payload.brand.bannerSub,
+      payload.brand.bannerImage, payload.brand.noticeTitle, payload.brand.noticeContent,
+      payload.theme.primary, payload.theme.secondary, JSON.stringify(payload.categories), JSON.stringify(payload.components),
+      s.id, payload.publishedAt, '', payload.version, 'published_schema', '', ''
+    ];
+    if (cur) {
+      db.prepare(
+        `UPDATE storefront_configs SET store_name=?,logo_url=?,banner_title=?,banner_sub=?,banner_image=?,
+          notice_title=?,notice_content=?,theme_primary=?,theme_secondary=?,categories_json=?,components_json=?,
+          schema_id=?,published_at=?,published_by=?,version=?,source=? WHERE id=?`
+      ).run(...values, cur.id);
+    } else {
+      db.prepare(
+        `INSERT INTO storefront_configs
+          (tenant_id,campus_id,store_name,logo_url,banner_title,banner_sub,banner_image,notice_title,notice_content,
+           theme_primary,theme_secondary,categories_json,components_json,schema_id,published_at,published_by,version,source,status)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active')`
+      ).run(s.tenant_id, s.campus_id || '', ...values);
+    }
+  });
+
+  // 已保存的店面配置为没有方案的用户生成一份可编辑草稿
+  const configs = db.prepare("SELECT * FROM storefront_configs WHERE schema_id='' OR schema_id IS NULL").all();
+  configs.forEach(row => {
+    const name = `兼容迁移-${row.tenant_id}-${row.campus_id || '全院'}`;
+    if (db.prepare('SELECT 1 FROM page_schemas WHERE tenant_id=? AND name=?').get(row.tenant_id, name)) return;
+    const id = 'ps_mig_' + crypto.createHash('sha1').update(`${row.tenant_id}:${row.campus_id || ''}`).digest('hex').slice(0, 12);
+    const cfg = storefrontCommon.configFromPayload(storefrontCommon.payloadFromRow(row, tenantName(row.tenant_id) || {}));
+    db.prepare(
+      `INSERT INTO page_schemas (id,tenant_id,page_key,name,schema_json,config_json,version,status)
+       VALUES (?,?,'home',?,?,?,?,'draft')`
+    ).run(id, row.tenant_id, name, JSON.stringify(storefrontCommon.schemaJsonFromComponents(cfg.components)), JSON.stringify(cfg), 1);
+  });
+} catch (error) {
+  console.warn('[storefront-migration] 统一店面装修迁移跳过：', error.message);
+}
 ensureColumns('delivery_tracks', [
   ['source', "TEXT DEFAULT 'self_operated'"],
   ['provider_id', "TEXT DEFAULT ''"],
@@ -1437,7 +1532,7 @@ function seed() {
       (id,name,price_monthly,max_departments,max_products,features,status) VALUES (?,?,?,?,?,?,'active')`);
     insPlan.run('plan_basic', '基础版', 299, 10, 200, JSON.stringify(['商品与库存', '订单履约', '退货售后']));
     insPlan.run('plan_pro', '专业版', 799, 50, 1000, JSON.stringify(['基础版全部', '多商户', '供应链', '优惠券', '科室业绩报表']));
-    insPlan.run('plan_flagship', '旗舰版', 1999, 200, 5000, JSON.stringify(['专业版全部', '可视化装修', '服务包履约', '租户自助开通']));
+    insPlan.run('plan_flagship', '旗舰版', 1999, 200, 5000, JSON.stringify(['专业版全部', '统一店面装修', '服务包履约', '租户自助开通']));
     const insSub = db.prepare(`INSERT INTO tenant_subscriptions
       (id,tenant_id,plan_id,start_at,expire_at,status,auto_renew) VALUES (?,?,?,?,?,'active',1)`);
     insSub.run('sub_t01', 't_01', 'plan_pro', '2026-01-01', '2027-01-01');

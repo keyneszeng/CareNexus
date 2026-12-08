@@ -215,25 +215,33 @@
 | PATCH | `/api/v1/message/templates/:id` |
 | GET   | `/api/v1/message/logs`          |
 
-## 可视化装修
+## 统一店面装修
 
-| 方法  | 路径                                     |
-| ----- | ---------------------------------------- |
-| GET   | `/api/v1/decoration/schemas`             |
-| POST  | `/api/v1/decoration/schemas`             |
-| PATCH | `/api/v1/decoration/schemas/:id`         |
-| POST  | `/api/v1/decoration/schemas/:id/publish` |
-| POST  | `/api/v1/decoration/schemas/:id/copy`    |
-| GET   | `/api/v1/mp/decoration`                  |
+原「可视化装修」与「店面管理」已整合为同一模块。下面为统一入口：
 
-## 店面管理
+| 方法   | 路径                                  | 说明                         |
+| ------ | ------------------------------------- | ---------------------------- |
+| GET    | `/api/v1/storefront/pages`            | 查询方案库（含完整配置）     |
+| POST   | `/api/v1/storefront/pages`            | 新建页面方案草稿             |
+| PATCH  | `/api/v1/storefront/pages/:id`        | 编辑草稿并递增版本           |
+| POST   | `/api/v1/storefront/pages/:id/publish`| 按院区发布并物化发布快照     |
+| POST   | `/api/v1/storefront/pages/:id/copy`   | 复制方案                     |
+| GET    | `/api/v1/storefront/preview`          | 预览草稿或当前线上配置       |
+| GET    | `/api/v1/mp/storefront`               | 小程序唯一运行时读取口       |
 
-| 方法   | 路径                        |
-| ------ | --------------------------- |
-| GET    | `/api/v1/tenant/storefront` |
-| PATCH  | `/api/v1/tenant/storefront` |
-| DELETE | `/api/v1/tenant/storefront` |
-| GET    | `/api/v1/mp/storefront`     |
+兼容别名（保留，不建议新接入）：
+
+| 方法   | 路径                        | 说明                       |
+| ------ | --------------------------- | -------------------------- |
+| GET    | `/api/v1/tenant/storefront` | 发布快照列表               |
+| PATCH  | `/api/v1/tenant/storefront` | 快速保存并发布             |
+| DELETE | `/api/v1/tenant/storefront` | 删除院区快照，恢复默认     |
+| GET    | `/api/v1/decoration/schemas`| 旧装修方案列表             |
+| POST   | `/api/v1/decoration/schemas`| 新建旧装修方案             |
+| PATCH  | `/api/v1/decoration/schemas/:id` | 编辑旧装修方案       |
+| POST   | `/api/v1/decoration/schemas/:id/publish` | 发布旧装修方案 |
+| POST   | `/api/v1/decoration/schemas/:id/copy` | 复制旧装修方案   |
+| GET    | `/api/v1/mp/decoration`     | 只读兼容别名，`deprecated: true` |
 
 ## 优惠券
 

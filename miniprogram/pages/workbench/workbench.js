@@ -200,8 +200,11 @@ Page({
     ckHomeAddress: '',
     submitting: false,
     themeClass: '',
-    // 小程序店面管理：后端下发店名/Logo/Banner/公告/主题色/分类宫格/组件编排
+    // 统一店面装修：后端下发店名/Logo/Banner/公告/主题色/分类宫格/组件编排
     storefront: null,
+    storefrontSchemaId: '',
+    storefrontVersion: 1,
+    storefrontSource: '',
     activeComponents: {
       hero: true,
       search: true,
@@ -611,6 +614,9 @@ Page({
       const cats = (sf.categories || []).filter(c => c && c.label);
       this.setData({
         storefront: sf,
+        storefrontSchemaId: sf.schemaId || '',
+        storefrontVersion: sf.version || 1,
+        storefrontSource: sf.source || sf.componentSource || '',
         activeComponents: enabled,
         categoryEntries: cats.length ? cats : this.data.categoryEntries,
         themeVars: {

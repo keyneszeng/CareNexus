@@ -42,9 +42,10 @@
 | `categories.js`     | 商品类目       | `merchants.js`         | 多商户与结算  |
 | `products.js`       | 商品与库存     | `supply.js`            | 供应链        |
 | `orders.js`         | 订单履约       | `messages.js`          | 订阅消息      |
-| `payments.js`       | 支付与回调     | `decoration.js`        | 可视化装修    |
-| `returns.js`        | 退货售后       | `storefront.js`        | 店面管理      |
-| `staff.js`          | 白名单授权     | `coupons.js`           | 优惠券        |
+| `payments.js`       | 支付与回调     | `storefront-common.js` | 统一店面装修共享逻辑 |
+| `returns.js`        | 退货售后       | `storefront.js`        | 统一入口与兼容别名 |
+| `staff.js`          | 白名单授权     | `coupons.js`           | 优惠券营销    |
+|                     |                | `decoration.js`        | 旧装修兼容别名 |
 | `rider.js`          | 骑手端         | `billing.js`           | 租户计费      |
 | `service-orders.js` | 服务包履约     | `delivery-provider.js` | 外部配送对接  |
 

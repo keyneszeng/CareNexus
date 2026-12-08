@@ -184,6 +184,126 @@ async function api(path, opt = {}) {
   check('店面配置可读', sf.code === 0);
   const mp = await api('/mp/storefront?appid=wx_yixian_demo&campusId=');
   check('小程序店面可读', mp.code === 0);
+
+  // ---- 统一店面装修：方案库、发布物化、组件归一与旧接口兼容 ----
+  const pagesBefore = await api('/storefront/pages', { token: A, tenant: 't_01' });
+  check(
+    '统一方案库可读且含完整配置',
+    pagesBefore.code === 0 && Array.isArray(pagesBefore.data) && pagesBefore.data.every(s => !!s.config),
+    'n=' + pagesBefore.data?.length
+  );
+
+  const createdPage = await api('/storefront/pages', {
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: {
+      name: '回归统一装修方案',
+      brand: { storeName: '回归统一装修', noticeTitle: '提示', noticeContent: '统一装修回归' },
+      theme: { primary: '#123456', secondary: '#654321' },
+      categories: [{ label: '回归分类', icon: 'R', scene: '全部' }],
+      components: [
+        { type: 'wardbar', title: '病区栏', enabled: true },
+        { type: 'scenes', title: '场景入口', enabled: true },
+        { type: 'notice', title: '配送说明入口', enabled: true }
+      ]
+    }
+  });
+  check('统一方案可新建', createdPage.code === 0 && !!createdPage.data?.id, JSON.stringify(createdPage));
+  const schemaId = createdPage.data?.id;
+  const patchedPage = await api(`/storefront/pages/${schemaId}`, {
+    method: 'PATCH',
+    token: A,
+    tenant: 't_01',
+    body: { name: '回归统一装修方案V2', brand: { storeName: '回归统一装修V2' }, components: [
+      { type: 'wardbar', title: '病区栏', enabled: true },
+      { type: 'scenes', title: '场景入口', enabled: true },
+      { type: 'notice', title: '配送说明入口', enabled: true }
+    ] }
+  });
+  check('统一方案编辑递增版本', patchedPage.code === 0 && patchedPage.data?.version === 2, JSON.stringify(patchedPage));
+  const published = await api(`/storefront/pages/${schemaId}/publish`, {
+    method: 'POST', token: A, tenant: 't_01', body: { campusId: 'c_01' }
+  });
+  check('统一方案可按院区发布', published.code === 0 && published.data?.status === 'published', JSON.stringify(published));
+
+  const campusMp = await api('/mp/storefront?appid=wx_yixian_demo&campusId=c_01');
+  const campusTypes = (campusMp.data?.components || []).map(c => c.type);
+  check(
+    '发布快照对小程序生效',
+    campusMp.code === 0 &&
+      campusMp.data?.storeName === '回归统一装修V2' &&
+      campusMp.data?.source === 'published_schema' &&
+      campusMp.data?.schemaId === schemaId,
+    JSON.stringify({ storeName: campusMp.data?.storeName, source: campusMp.data?.source })
+  );
+  check(
+    '旧装修组件名已归一',
+    campusTypes.includes('hero') && campusTypes.includes('categories') && campusTypes.includes('notice') &&
+      !campusTypes.includes('wardbar') && !campusTypes.includes('scenes'),
+    campusTypes.join(',')
+  );
+  const defaultMpAfterPublish = await api('/mp/storefront?appid=wx_yixian_demo&campusId=');
+  check(
+    '院区发布不影响全院默认',
+    defaultMpAfterPublish.code === 0 && defaultMpAfterPublish.data?.storeName !== '回归统一装修V2',
+    'storeName=' + defaultMpAfterPublish.data?.storeName
+  );
+
+  const preview = await api(`/storefront/preview?campusId=c_01&schemaId=${schemaId}`, { token: A, tenant: 't_01' });
+  check(
+    '方案预览与发布快照内容一致',
+    preview.code === 0 && preview.data?.preview === true &&
+      preview.data?.storeName === campusMp.data?.storeName &&
+      JSON.stringify(preview.data?.components) === JSON.stringify(campusMp.data?.components),
+    'preview=' + preview.code
+  );
+
+  const legacySchema = await api('/decoration/schemas', {
+    method: 'POST', token: A, tenant: 't_01',
+    body: { name: '旧装修兼容方案', components: [{ type: 'notice', title: '配送说明入口' }, { type: 'goods', title: '精选热卖' }] }
+  });
+  const legacyPublish = await api(`/decoration/schemas/${legacySchema.data?.id}/publish`, {
+    method: 'POST', token: A, tenant: 't_01', body: { campusId: 'c_02' }
+  });
+  const legacyMp = await api('/mp/storefront?appid=wx_yixian_demo&campusId=c_02');
+  const legacyDeco = await api('/mp/decoration?appid=wx_yixian_demo&campusId=c_02');
+  check(
+    '旧装修发布仍影响统一读取口',
+    legacySchema.code === 0 && legacyPublish.code === 0 &&
+      (legacyMp.data?.components || []).some(c => c.type === 'notice') &&
+      legacyMp.data?.source === 'published_schema',
+    'mpSource=' + legacyMp.data?.source
+  );
+  check(
+    '旧小程序装修接口标记兼容',
+    legacyDeco.code === 0 && legacyDeco.data?.deprecated === true &&
+      (legacyDeco.data?.components || []).some(c => c.type === 'notice'),
+    'deprecated=' + legacyDeco.data?.deprecated
+  );
+
+  await api('/permissions/grants', {
+    method: 'PATCH', token: A, tenant: 't_01',
+    body: { targetId: 'sw_01', items: [{ key: 'config', read: true, write: true }] }
+  });
+  const mappedPerm = await api('/storefront/pages', { token: H, tenant: 't_01' });
+  check('旧 config 权限自动映射统一装修', mappedPerm.code === 0, 'code=' + mappedPerm.code);
+
+  const quick = await api('/tenant/storefront', {
+    method: 'PATCH', token: A, tenant: 't_01',
+    body: {
+      campusId: 'c_01',
+      brand: { storeName: '快速发布验证' },
+      theme: { primary: '#1E5B96', secondary: '#2E7AC4' },
+      components: [{ type: 'hero', title: '品牌头部', enabled: true }]
+    }
+  });
+  const quickMp = await api('/mp/storefront?appid=wx_yixian_demo&campusId=c_01');
+  check(
+    '旧店面管理接口保持快速发布',
+    quick.code === 0 && quickMp.data?.storeName === '快速发布验证' && quickMp.data?.source === 'quick',
+    JSON.stringify({ code: quick.code, source: quickMp.data?.source })
+  );
   const img = await api('/upload/image', {
     method: 'POST',
     token: A,

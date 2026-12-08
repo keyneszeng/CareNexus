@@ -19,8 +19,7 @@ import AuditLog from './pages/AuditLog';
 import Merchants from './pages/Merchants';
 import Supply from './pages/Supply';
 import Messages from './pages/Messages';
-import Decoration from './pages/Decoration';
-import Storefront from './pages/Storefront';
+import StorefrontBuilder from './pages/StorefrontBuilder';
 import Coupons from './pages/Coupons';
 import ServiceOrders from './pages/ServiceOrders';
 import Campuses from './pages/Campuses';
@@ -36,7 +35,7 @@ import RiderManage from './pages/RiderManage';
 type TabKey =
   | 'dashboard' | 'products' | 'orders' | 'returns' | 'whitelist' | 'config' | 'tenants' | 'profile'
   | 'deptPerf' | 'categories' | 'audience' | 'audit' | 'campuses' | 'grantManage'
-  | 'merchants' | 'supply' | 'messages' | 'decoration' | 'storefront' | 'coupons'
+  | 'merchants' | 'supply' | 'messages' | 'storefrontBuilder' | 'coupons'
   | 'serviceOrders' | 'recommendations'
   | 'compliance' | 'importExport' | 'batchImport' | 'dataExport' | 'pricing' | 'media' | 'announcements' | 'riderManage';
 
@@ -121,8 +120,7 @@ const MENU_GROUPS: MenuGroup[] = [
     label: '店铺与营销',
     icon: <Ico d="M13.5 21v-7.5a.75.75 0 01.75-.75h3a.75.75 0 01.75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349m-16.5 11.65V9.35m0 0a3.001 3.001 0 003.75-.615A2.993 2.993 0 009.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 002.25 1.016c.896 0 1.7-.393 2.25-1.016a3.001 3.001 0 003.75.614m-16.5 0a3.004 3.004 0 01-.621-4.72L4.318 3.44A1.5 1.5 0 015.378 3h13.243a1.5 1.5 0 011.06.44l1.19 1.189a3 3 0 01-.621 4.72" />,
     items: [
-      { key: 'storefront', label: '小程序店面管理', shortLabel: '店面管理', perm: 'config' },
-      { key: 'decoration', label: '小程序可视化装修', shortLabel: '页面装修', perm: 'decoration' },
+      { key: 'storefrontBuilder', label: '统一店面装修', shortLabel: '店面装修', perm: 'storefront' },
       { key: 'coupons', label: '优惠券与满减营销', shortLabel: '优惠券营销', perm: 'coupons' },
       { key: 'recommendations', label: '病区推荐规则配置', shortLabel: '病区推荐', perm: 'config' },
       { key: 'messages', label: '订阅消息与通知', shortLabel: '消息通知', perm: 'messages' },
@@ -567,8 +565,7 @@ export default function App() {
           {current === 'merchants' && <Merchants {...common} />}
           {current === 'supply' && <Supply {...common} />}
           {current === 'messages' && <Messages {...common} />}
-          {current === 'storefront' && <Storefront {...common} />}
-          {current === 'decoration' && <Decoration {...common} />}
+          {current === 'storefrontBuilder' && <StorefrontBuilder {...common} />}
           {current === 'coupons' && <Coupons {...common} />}
           {current === 'serviceOrders' && <ServiceOrders {...common} />}
           {current === 'recommendations' && <Recommendations {...common} />}

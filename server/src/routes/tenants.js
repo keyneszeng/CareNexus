@@ -286,18 +286,26 @@ module.exports = function tenantRoutes(app, ctx) {
     );
     // 若应用了自定义品牌模板，同步主辅色到全院默认店面配置，小程序即时生效
     if (preset === 'custom' && customUi && customUi.primary) {
-      const sf = db.prepare("SELECT id FROM storefront_configs WHERE tenant_id=? AND campus_id=''").get(req.tid);
+      const primary = customUi.primary;
+      const secondary = customUi.secondary || customUi.primary;
+      const sf = db.prepare("SELECT id,schema_id FROM storefront_configs WHERE tenant_id=? AND campus_id=''").get(req.tid);
       if (sf) {
-        db.prepare('UPDATE storefront_configs SET theme_primary=?, theme_secondary=? WHERE id=?').run(
-          customUi.primary,
-          customUi.secondary || customUi.primary,
-          sf.id
-        );
+        db.prepare('UPDATE storefront_configs SET theme_primary=?, theme_secondary=? WHERE id=?').run(primary, secondary, sf.id);
+        if (sf.schema_id) {
+          const schema = db.prepare('SELECT config_json FROM page_schemas WHERE id=?').get(sf.schema_id);
+          if (schema?.config_json) {
+            try {
+              const cfg = JSON.parse(schema.config_json);
+              cfg.theme = { ...(cfg.theme || {}), primary, secondary };
+              db.prepare('UPDATE page_schemas SET config_json=? WHERE id=?').run(JSON.stringify(cfg), sf.schema_id);
+            } catch (_) {}
+          }
+        }
       } else {
         db.prepare(
           `INSERT INTO storefront_configs (tenant_id,campus_id,store_name,theme_primary,theme_secondary)
           VALUES (?,'',?,?,?)`
-        ).run(req.tid, cur.name, customUi.primary, customUi.secondary || customUi.primary);
+        ).run(req.tid, cur.name, primary, secondary);
       }
     }
     recordAudit(req, 'tenant_ui_update', 'tenant', req.tid, `更新视觉风格：${preset}${customUi ? '（' + customUi.name + '）' : ''}`);

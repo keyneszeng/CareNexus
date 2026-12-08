@@ -81,6 +81,12 @@ module.exports = function mediaRoutes(app, ctx) {
     if (sfRefs.length) {
       return fail(res, `该素材正被小程序店面配置引用（${sfRefs[0].store_name || sfRefs[0].id}），请先移除引用后再删除`, 400);
     }
+    const schemaRefs = db
+      .prepare('SELECT id,name FROM page_schemas WHERE tenant_id=? AND (config_json LIKE ? OR schema_json LIKE ?)')
+      .all(asset.tenant_id, `%${asset.url}%`, `%${asset.url}%`);
+    if (schemaRefs.length) {
+      return fail(res, `该素材正被统一店面装修方案引用（${schemaRefs[0].name || schemaRefs[0].id}），请先移除引用后再删除`, 400);
+    }
     db.prepare('DELETE FROM media_assets WHERE id=?').run(asset.id);
     const fname = asset.url.split('/uploads/')[1];
     if (fname) {
