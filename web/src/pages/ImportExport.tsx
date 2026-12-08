@@ -10,12 +10,34 @@ const IMPORT_TARGETS = [
   { key: 'staff', label: '员工与配送员白名单' }
 ];
 
-const EXPORT_TARGETS = [
-  { key: 'orders', label: '订单履约明细' },
-  { key: 'products', label: '商品与合规台账' },
-  { key: 'inventory', label: '院区三维库存表' },
-  { key: 'returns', label: '退货与退款记录' }
-];
+type Cell = string | number;
+type ExportColumn = { key: string; label: string };
+type ExportOption = { key: string; label: string; columns: ExportColumn[] };
+type ExportRecordOption = { id: string; cells: Cell[] };
+type ExportPreview = {
+  snapshotId: string;
+  target: string;
+  targetLabel: string;
+  columns: ExportColumn[];
+  records: { id: string; cells: Cell[] }[];
+  rowCount: number;
+  watermark: string;
+  csv: string;
+  checksum: string;
+  filename: string;
+  expiresInSeconds: number;
+};
+type ExportMeta = {
+  watermarkFormat: string;
+  watermarkPosition: string;
+  consistencyRule: string;
+};
+
+const DEFAULT_EXPORT_META: ExportMeta = {
+  watermarkFormat: '医院名称 + 操作者信息 + 时间',
+  watermarkPosition: '预览顶部水印横幅 + 表格首行 + CSV 首行「# 水印标签：...」',
+  consistencyRule: '预览与下载复用同一服务端快照：数据标签、记录行、列顺序、水印标签、CSV 原文与 SHA-256 校验值完全一致。'
+};
 
 function downloadCsv(filename: string, csv: string) {
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -40,14 +62,108 @@ export default function ImportExport({ tick, mode = 'both' }: { tick: number; mo
   const [logs, setLogs] = useState<ImportExportLog[]>([]);
   const [busy, setBusy] = useState(false);
 
+  const [exportMeta, setExportMeta] = useState<ExportMeta>(DEFAULT_EXPORT_META);
+  const [exportOptions, setExportOptions] = useState<ExportOption[]>([]);
+  const [openTarget, setOpenTarget] = useState('');
+  const [selectedTags, setSelectedTags] = useState<Record<string, string[]>>({});
+  const [recordOptions, setRecordOptions] = useState<Record<string, ExportRecordOption[]>>({});
+  const [selectedRecords, setSelectedRecords] = useState<Record<string, string[]>>({});
+  const [previews, setPreviews] = useState<Record<string, ExportPreview>>({});
+  const [exportBusy, setExportBusy] = useState(false);
+
   const loadLogs = async () => {
     const j = await api<ImportExportLog[]>('/import-export/logs');
     if (j.code === 0) setLogs(j.data);
   };
 
+  async function loadExportRecords(key: string) {
+    const j = await api<{
+      target: string;
+      label: string;
+      summaryColumns: string[];
+      records: ExportRecordOption[];
+    }>('/import-export/export-records', { method: 'POST', body: { target: key } });
+    if (j.code !== 0) return toast(j.message, 'error');
+    setRecordOptions(prev => ({ ...prev, [key]: j.data.records }));
+  }
+
+  async function loadExportOptions() {
+    const j = await api<ExportMeta & { targets: ExportOption[] }>('/import-export/export-options');
+    if (j.code !== 0) return toast(j.message, 'error');
+    setExportMeta({
+      watermarkFormat: j.data.watermarkFormat || DEFAULT_EXPORT_META.watermarkFormat,
+      watermarkPosition: j.data.watermarkPosition || DEFAULT_EXPORT_META.watermarkPosition,
+      consistencyRule: j.data.consistencyRule || DEFAULT_EXPORT_META.consistencyRule
+    });
+    setExportOptions(j.data.targets);
+    setSelectedTags(prev => {
+      const next = { ...prev };
+      j.data.targets.forEach(t => {
+        if (!next[t.key]) next[t.key] = t.columns.map(c => c.key);
+      });
+      return next;
+    });
+    if (!openTarget && j.data.targets.length) {
+      const first = j.data.targets[0].key;
+      setOpenTarget(first);
+      await loadExportRecords(first);
+    }
+  }
+
   useEffect(() => {
     loadLogs();
-  }, [tick]);
+    if (mode !== 'import') loadExportOptions();
+    // tick 变化时只刷新日志；导出选项在首次进入时加载即可
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tick, mode]);
+
+  const clearPreview = (key: string) => {
+    setPreviews(prev => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const toggleTarget = (key: string) => {
+    const next = openTarget === key ? '' : key;
+    setOpenTarget(next);
+    if (next && !recordOptions[key]) loadExportRecords(key);
+  };
+
+  const allTagKeys = (key: string) => exportOptions.find(t => t.key === key)?.columns.map(c => c.key) || [];
+
+  const toggleTag = (key: string, colKey: string) => {
+    setSelectedTags(prev => {
+      const cur = prev[key] || allTagKeys(key);
+      const exists = cur.includes(colKey);
+      return { ...prev, [key]: exists ? cur.filter(x => x !== colKey) : [...cur, colKey] };
+    });
+    clearPreview(key);
+  };
+
+  const selectAllTags = (key: string) => {
+    setSelectedTags(prev => ({ ...prev, [key]: allTagKeys(key) }));
+    clearPreview(key);
+  };
+
+  const toggleRecord = (key: string, id: string) => {
+    setSelectedRecords(prev => {
+      const cur = prev[key] || [];
+      return { ...prev, [key]: cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id] };
+    });
+    clearPreview(key);
+  };
+
+  const selectAllRecords = (key: string) => {
+    setSelectedRecords(prev => ({ ...prev, [key]: (recordOptions[key] || []).map(r => r.id) }));
+    clearPreview(key);
+  };
+
+  const clearRecords = (key: string) => {
+    setSelectedRecords(prev => ({ ...prev, [key]: [] }));
+    clearPreview(key);
+  };
 
   const fetchTemplate = async (download: boolean) => {
     const j = await api<{ filename: string; csv: string }>(`/import-export/templates/${target}`);
@@ -101,23 +217,55 @@ export default function ImportExport({ tick, mode = 'both' }: { tick: number; mo
     loadLogs();
   };
 
-  const runExport = async (expTarget: string) => {
-    const j = await api<{ filename: string; csv: string; rowCount: number; watermark: string }>('/import-export/export', {
+  const runExportPreview = async (key: string) => {
+    const tagKeys = selectedTags[key] || allTagKeys(key);
+    const recordIds = selectedRecords[key] || [];
+    if (!tagKeys.length) return toast('请至少勾选一个数据标签', 'warning');
+    if (!recordIds.length) return toast('请至少勾选一条需要导出的数据', 'warning');
+    setExportBusy(true);
+    const j = await api<ExportPreview>('/import-export/export-preview', {
       method: 'POST',
-      body: { target: expTarget }
+      body: { target: key, tagKeys, recordIds }
     });
+    setExportBusy(false);
     if (j.code !== 0) return toast(j.message, 'error');
+    setPreviews(prev => ({ ...prev, [key]: j.data }));
+    toast(`预览已生成：${j.data.rowCount} 行，请先核对水印与数据`, 'success');
+  };
+
+  const confirmDownload = async (key: string) => {
+    const pv = previews[key];
+    if (!pv) return toast('请先生成并核对预览', 'warning');
+    setExportBusy(true);
+    const j = await api<{
+      filename: string;
+      csv: string;
+      checksum: string;
+      rowCount: number;
+      watermark: string;
+    }>('/import-export/export', {
+      method: 'POST',
+      body: { snapshotId: pv.snapshotId }
+    });
+    setExportBusy(false);
+    if (j.code !== 0) {
+      if (j.code === 410) clearPreview(key);
+      return toast(j.message, 'error');
+    }
+    if (j.data.csv !== pv.csv || j.data.checksum !== pv.checksum) {
+      return toast('下载内容与预览不一致，已阻止下载，请重新预览', 'error');
+    }
     downloadCsv(j.data.filename, j.data.csv);
-    toast(`已导出 ${j.data.rowCount} 行（含操作人安全水印）`, 'success');
+    toast(`已下载 ${j.data.rowCount} 行（水印与预览一致）`, 'success');
     loadLogs();
   };
 
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* 批量导入：独立一级类目时独占整行 */}
+        {/* 批量导入 */}
         {mode !== 'export' && (
-          <div className={CARD + ' ' + (mode === 'import' ? 'lg:col-span-3' : 'lg:col-span-2') + ' space-y-3'}>
+          <div className={CARD + ' lg:col-span-3 space-y-3'}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">批量数据导入（PRD 4.13 上线前置能力）</h3>
@@ -177,21 +325,168 @@ export default function ImportExport({ tick, mode = 'both' }: { tick: number; mo
           </div>
         )}
 
-        {/* 数据导出：独立一级类目时独占整行 */}
+        {/* 带水印数据导出 */}
         {mode !== 'import' && (
-          <div className={CARD + ' ' + (mode === 'export' ? 'lg:col-span-3' : '') + ' space-y-3'}>
+          <div className={CARD + ' lg:col-span-3 space-y-4'}>
             <div>
               <h3 className="text-sm font-bold text-slate-900">带水印数据导出（FR-EXP-001）</h3>
-              <p className="text-xs text-slate-500 mt-0.5">严格按当前账号权限与管辖范围过滤，文件首行自动嵌入操作人、租户与时间戳水印并写审计日志。</p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                严格按当前账号权限与管辖范围过滤。水印标签格式：<span className="font-semibold text-slate-700">{exportMeta.watermarkFormat}</span>。
+                {exportMeta.consistencyRule}
+              </p>
+              <p className="text-[11px] text-slate-400 mt-1">水印呈现位置：{exportMeta.watermarkPosition}</p>
             </div>
-            <div className="space-y-2 pt-1">
-              {EXPORT_TARGETS.map(t => (
-                <div key={t.key} className="flex items-center justify-between p-2.5 rounded-lg border border-slate-200/80 hover:bg-slate-50">
-                  <span className="text-xs font-medium text-slate-700">{t.label}</span>
-                  <button onClick={() => runExport(t.key)} className={BTN.ghost}>导出 CSV</button>
-                </div>
-              ))}
-            </div>
+
+            {!exportOptions.length ? (
+              <Empty text="暂无可用的导出类目" />
+            ) : (
+              <div className="space-y-3">
+                {exportOptions.map(opt => {
+                  const isOpen = openTarget === opt.key;
+                  const tags = selectedTags[opt.key] || opt.columns.map(c => c.key);
+                  const recs = recordOptions[opt.key] || [];
+                  const selRecs = selectedRecords[opt.key] || [];
+                  const pv = previews[opt.key];
+                  return (
+                    <div key={opt.key} className="rounded-xl border border-slate-200/90 overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => toggleTarget(opt.key)}
+                        className="w-full flex items-center justify-between px-3.5 py-2.5 bg-slate-50/70 hover:bg-slate-50 text-left"
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-slate-800">{opt.label}</span>
+                          <Tag cls="bg-indigo-50 text-indigo-700 border-indigo-200">可选标签 {opt.columns.length} 项</Tag>
+                          <span className="text-[11px] text-slate-500">当前权限内 {recs.length} 条</span>
+                        </span>
+                        <svg className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isOpen ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                        </svg>
+                      </button>
+
+                      {isOpen && (
+                        <div className="border-t border-slate-200/80 p-3.5 space-y-3.5">
+                          {/* 1. 数据标签 */}
+                          <div>
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <label className={LABEL + ' mb-1'}>① 选择数据标签（决定导出列与列顺序）</label>
+                              <button type="button" onClick={() => selectAllTags(opt.key)} className="text-[11px] font-medium text-sky-700 hover:text-sky-900">全选标签</button>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {opt.columns.map(c => {
+                                const checked = tags.includes(c.key);
+                                return (
+                                  <label
+                                    key={c.key}
+                                    className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] cursor-pointer transition ${
+                                      checked ? 'bg-sky-50 border-sky-200 text-sky-700' : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                                    }`}
+                                  >
+                                    <input type="checkbox" checked={checked} onChange={() => toggleTag(opt.key, c.key)} className="accent-sky-600" />
+                                    {c.label}
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {/* 2. 数据记录 */}
+                          <div>
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <label className={LABEL + ' mb-1'}>② 勾选需要导出的数据记录</label>
+                              <div className="flex items-center gap-2.5 text-[11px] text-slate-500">
+                                <button type="button" onClick={() => selectAllRecords(opt.key)} className="font-medium text-sky-700 hover:text-sky-900">全选当前结果</button>
+                                <button type="button" onClick={() => clearRecords(opt.key)} className="font-medium text-slate-500 hover:text-slate-800">清空</button>
+                                <span className="tabular-nums">已选 {selRecs.length} / {recs.length}</span>
+                              </div>
+                            </div>
+                            <div className="max-h-48 overflow-y-auto rounded-lg border border-slate-200/90 divide-y divide-slate-100">
+                              {!recs.length ? (
+                                <div className="p-3 text-xs text-slate-400">当前权限范围内暂无可导出数据</div>
+                              ) : (
+                                recs.map(r => (
+                                  <label key={r.id} className="flex items-center gap-2 px-2.5 py-1.5 text-[11px] hover:bg-slate-50 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={selRecs.includes(r.id)}
+                                      onChange={() => toggleRecord(opt.key, r.id)}
+                                      className="accent-sky-600"
+                                    />
+                                    <span className="font-mono text-slate-500 shrink-0">{r.id}</span>
+                                    <span className="truncate text-slate-700">{r.cells.join(' · ')}</span>
+                                  </label>
+                                ))
+                              )}
+                            </div>
+                          </div>
+
+                          {/* 3. 预览与确认 */}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button onClick={() => runExportPreview(opt.key)} disabled={exportBusy} className={BTN.ghost}>③ 预览所选数据</button>
+                            {pv && (
+                              <button onClick={() => confirmDownload(opt.key)} disabled={exportBusy} className={BTN.primary}>
+                                确认带水印下载
+                              </button>
+                            )}
+                            {pv && <span className="text-[11px] text-slate-400">预览快照有效期 {pv.expiresInSeconds} 秒，过期需重新预览</span>}
+                          </div>
+
+                          {pv && (
+                            <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-3">
+                              <div className="rounded-lg bg-white border border-indigo-200 px-3 py-2">
+                                <div className="text-[11px] font-bold text-indigo-800">水印标签 · 预览顶部横幅</div>
+                                <div className="text-[11px] font-mono text-slate-700 break-all mt-0.5">{pv.watermark}</div>
+                                <div className="text-[10px] text-slate-500 mt-1">下载文件首行：# 水印标签：{pv.watermark}</div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                                <span>数据标签：{pv.columns.map(c => c.label).join(' / ')}</span>
+                                <span className="font-semibold text-indigo-700">记录 {pv.rowCount} 条</span>
+                                <span className="font-mono text-slate-400">SHA-256 {pv.checksum.slice(0, 16)}…</span>
+                              </div>
+
+                              <div className="overflow-x-auto rounded-lg border border-slate-200/80 bg-white">
+                                <table className="w-full text-[11px]">
+                                  <thead>
+                                    <tr className="border-b border-slate-200 text-left text-slate-500">
+                                      <th className="px-2 py-1.5">#</th>
+                                      {pv.columns.map(c => <th key={c.key} className="px-2 py-1.5 whitespace-nowrap">{c.label}</th>)}
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    <tr className="bg-indigo-50/60">
+                                      <td colSpan={pv.columns.length + 1} className="px-2 py-1.5 font-mono text-indigo-700">
+                                        水印标签：{pv.watermark}
+                                      </td>
+                                    </tr>
+                                    {pv.records.map((r, idx) => (
+                                      <tr key={r.id}>
+                                        <td className="px-2 py-1.5 text-slate-400 tabular-nums">{idx + 1}</td>
+                                        {r.cells.map((v, i) => <td key={i} className="px-2 py-1.5 text-slate-700 whitespace-nowrap">{String(v ?? '')}</td>)}
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+
+                              <div>
+                                <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
+                                  <span className="font-semibold">CSV 原文预览（与下载文件完全一致）</span>
+                                  <span className="font-mono truncate max-w-[60%]" title={pv.filename}>{pv.filename}</span>
+                                </div>
+                                <pre className="max-h-64 overflow-auto rounded-lg bg-slate-900 text-slate-100 p-3 text-[10px] leading-relaxed whitespace-pre">
+{pv.csv}
+                                </pre>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>

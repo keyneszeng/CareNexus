@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('crypto');
 /**
  * PRD v1.3 批量导入与数据导出（上线前置条件：4.13 FR-IMP-001~007 / FR-EXP-001）
  * - 4 类带版本号 CSV 模板下载（商品、库存、科室、员工）
@@ -51,6 +52,104 @@ module.exports = function importExportRoutes(app, ctx) {
     }
   };
 
+  // 导出二级类目定义：标签范围、字段取值、权限内数据加载统一由服务端提供，
+  // 前端只负责勾选与展示，避免预览与最终下载出现口径差异。
+  const EXPORT_DEFS = {
+    orders: {
+      label: '订单履约明细',
+      columns: [
+        { key: 'id', label: '订单号', get: r => r.id },
+        { key: 'status', label: '状态', get: r => r.status },
+        { key: 'patientName', label: '患者姓名', get: r => r.patient_name },
+        { key: 'bedNo', label: '床号', get: r => r.bed_no },
+        { key: 'deliveryMode', label: '配送方式', get: r => r.delivery_mode },
+        { key: 'goodsAmount', label: '商品总额', get: r => r.goods_amount },
+        { key: 'deliveryFee', label: '配送费', get: r => r.delivery_fee },
+        { key: 'totalAmount', label: '实付总额', get: r => r.total_amount },
+        { key: 'payChannel', label: '支付渠道', get: r => r.pay_channel },
+        { key: 'createdAt', label: '下单时间', get: r => r.created_at }
+      ],
+      load(req) {
+        const sc = orderScopeSql(req, 'o');
+        return db.prepare(`SELECT o.* FROM orders o WHERE 1=1 ${sc.sql} ORDER BY o.created_at DESC LIMIT 1000`).all(...sc.args);
+      }
+    },
+    products: {
+      label: '商品与合规台账',
+      columns: [
+        { key: 'sku', label: 'SKU', get: r => r.sku },
+        { key: 'name', label: '商品名称', get: r => r.name },
+        { key: 'category', label: '类目', get: r => r.category },
+        { key: 'spec', label: '规格', get: r => r.spec },
+        { key: 'price', label: '售价', get: r => r.price },
+        { key: 'costPrice', label: '成本价', get: r => r.cost_price || 0 },
+        { key: 'stock', label: '库存', get: r => r.stock },
+        { key: 'soldCount', label: '销量', get: r => r.sold_count },
+        { key: 'status', label: '上架状态', get: r => r.status },
+        { key: 'reviewStatus', label: '审核状态', get: r => r.review_status || 'approved' },
+        { key: 'qualificationNo', label: '资质证号', get: r => r.qualification_no },
+        { key: 'certExpireAt', label: '资质效期', get: r => r.cert_expire_at || '' }
+      ],
+      load(req) {
+        const sc = scopedProducts(req);
+        return db.prepare(sc.sql + ' ORDER BY p.created_at DESC').all(...sc.args);
+      }
+    },
+    inventory: {
+      label: '院区三维库存表',
+      columns: [
+        { key: 'campusName', label: '院区', get: r => r.campus_name || r.campus_id },
+        { key: 'sku', label: 'SKU', get: r => r.sku },
+        { key: 'productName', label: '商品名称', get: r => r.product_name },
+        { key: 'totalQty', label: '总量', get: r => r.total_qty },
+        { key: 'lockedQty', label: '锁定', get: r => r.locked_qty },
+        { key: 'soldQty', label: '已售', get: r => r.sold_qty },
+        {
+          key: 'availableQty',
+          label: '可用',
+          get: r => Math.max(0, Number(r.total_qty) - Number(r.locked_qty) - Number(r.sold_qty))
+        },
+        { key: 'safetyQty', label: '安全库存', get: r => r.safety_qty },
+        { key: 'updatedAt', label: '更新时间', get: r => r.updated_at }
+      ],
+      load(req) {
+        const tc = tenantClause(req.tid, 'i');
+        return db
+          .prepare(
+            `SELECT i.*, p.sku, p.name product_name, c.name campus_name FROM inventory i
+             LEFT JOIN products p ON p.id=i.product_id LEFT JOIN campuses c ON c.id=i.campus_id
+             WHERE 1=1 ${tc.sql} ORDER BY i.updated_at DESC`
+          )
+          .all(...tc.args);
+      }
+    },
+    returns: {
+      label: '退货与退款记录',
+      columns: [
+        { key: 'id', label: '退货单号', get: r => r.id },
+        { key: 'orderId', label: '原订单号', get: r => r.order_id },
+        { key: 'patientName', label: '患者姓名', get: r => r.patient_name },
+        { key: 'productName', label: '商品', get: r => r.product_name },
+        { key: 'qty', label: '数量', get: r => r.qty },
+        { key: 'refundAmount', label: '退款金额', get: r => r.refund_amount },
+        { key: 'status', label: '状态', get: r => r.status },
+        { key: 'reason', label: '原因', get: r => r.reason },
+        { key: 'createdAt', label: '申请时间', get: r => r.created_at }
+      ],
+      load(req) {
+        const sc = returnScopeSql(req, 'r');
+        return db.prepare(`SELECT r.* FROM returns r WHERE 1=1 ${sc.sql} ORDER BY r.created_at DESC LIMIT 1000`).all(...sc.args);
+      }
+    }
+  };
+
+  const WATERMARK_ROLE_LABEL = {
+    platform_admin: '平台管理员',
+    hospital_admin: '医院管理员',
+    ops_admin: '运营管理员',
+    rider: '配送员'
+  };
+
   function parseCsv(csvText) {
     const raw = String(csvText || '').replace(/^\uFEFF/, '').trim();
     if (!raw) return { headers: [], rows: [] };
@@ -97,6 +196,99 @@ module.exports = function importExportRoutes(app, ctx) {
   function csvEscape(v) {
     const s = String(v ?? '');
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+
+  const BJ_OFFSET_MS = 8 * 60 * 60 * 1000;
+  function fmtStamp(d = new Date()) {
+    const t = new Date((d instanceof Date ? d.getTime() : Number(d) || Date.now()) + BJ_OFFSET_MS);
+    const p = n => String(n).padStart(2, '0');
+    return `${t.getUTCFullYear()}-${p(t.getUTCMonth() + 1)}-${p(t.getUTCDate())} ${p(t.getUTCHours())}:${p(t.getUTCMinutes())}:${p(t.getUTCSeconds())}`;
+  }
+
+  function hospitalName(req) {
+    if (req.tid === 'ALL') return '全平台汇总';
+    const row = db.prepare('SELECT name FROM tenants WHERE id=?').get(req.tid);
+    return row?.name || req.tid || '未知医院';
+  }
+
+  function operatorInfo(req) {
+    const name = req.user.name || req.user.id || 'system';
+    const contact = req.user.phone || req.user.id || '-';
+    const role = WATERMARK_ROLE_LABEL[req.user.role] || req.user.role || '-';
+    return `${name}（${contact} / ${role}）`;
+  }
+
+  // 水印标签固定口径：医院名称 + 操作者信息 + 时间
+  function makeWatermark(req, time) {
+    return `${hospitalName(req)} + ${operatorInfo(req)} + ${time}`;
+  }
+
+  const exportSnapshots = new Map();
+  const EXPORT_SNAPSHOT_TTL_MS = 15 * 60 * 1000;
+
+  function putSnapshot(snapshot) {
+    const id = genId('snap_');
+    const nowMs = Date.now();
+    for (const [key, val] of exportSnapshots) {
+      if (!val || val.expiresAt <= nowMs) exportSnapshots.delete(key);
+    }
+    exportSnapshots.set(id, { ...snapshot, id, expiresAt: nowMs + EXPORT_SNAPSHOT_TTL_MS });
+    return id;
+  }
+
+  function getSnapshot(req, id) {
+    const snap = exportSnapshots.get(String(id || ''));
+    if (!snap) return null;
+    if (snap.expiresAt <= Date.now()) {
+      exportSnapshots.delete(String(id));
+      return null;
+    }
+    if (snap.userId !== req.user.id || snap.role !== req.user.role || snap.tenant !== req.tid) return null;
+    return snap;
+  }
+
+  /**
+   * 预览与下载共用同一构建器：标签、记录、列顺序、水印、CSV 原文全部来自这里。
+   * recordIds 为空时保持旧行为（按权限范围导出全部记录），用于兼容旧调用。
+   */
+  function buildExport(req, { target, tagKeys, recordIds, requireRecordSelection = false, now = fmtStamp(new Date()) }) {
+    const def = EXPORT_DEFS[target];
+    if (!def) return { error: '不支持的导出类型（orders/products/inventory/returns）' };
+
+    const requestedTags = Array.isArray(tagKeys) ? tagKeys.map(String) : def.columns.map(c => c.key);
+    const columns = def.columns.filter(c => requestedTags.includes(c.key));
+    if (!columns.length) return { error: '请至少勾选一个数据标签' };
+    if (requireRecordSelection && (!Array.isArray(recordIds) || !recordIds.length)) {
+      return { error: '请至少勾选一条数据记录' };
+    }
+
+    const rows = def.load(req);
+    const wanted = Array.isArray(recordIds) && recordIds.length ? new Set(recordIds.map(String)) : null;
+    const chosen = wanted ? rows.filter(r => wanted.has(String(r.id))) : rows;
+    if (!chosen.length) return { error: '请至少勾选一条数据记录' };
+
+    const records = chosen.map(r => ({ id: String(r.id), cells: columns.map(c => c.get(r)) }));
+    const watermark = makeWatermark(req, now);
+    const csv = [
+      `# 水印标签：${watermark}`,
+      columns.map(c => c.label).join(','),
+      ...records.map(r => r.cells.map(csvEscape).join(','))
+    ].join('\n');
+    const checksum = crypto.createHash('sha256').update(csv).digest('hex');
+    const filename = `carenexus_${target}_${now.replace(/[\s:-]/g, '')}.csv`;
+
+    return {
+      target,
+      targetLabel: def.label,
+      columns: columns.map(c => ({ key: c.key, label: c.label })),
+      records,
+      rowCount: records.length,
+      watermark,
+      csv,
+      checksum,
+      filename,
+      now
+    };
   }
 
   function validateRows(tid, target, rows) {
@@ -328,69 +520,104 @@ module.exports = function importExportRoutes(app, ctx) {
     ok(res, { logId, totalRows: rows.length, successRows: valid.length, inserted, updated, errors });
   });
 
-  // ---- 4. 带明文水印的按权限范围导出（FR-EXP-001 / FR-SEC-003） ----
-  app.post('/api/v1/import-export/export', auth, tenant, requireRole(...MANAGERS), (req, res) => {
-    const target = String(req.body?.target || 'orders');
-    const now = fmt(new Date());
-    const watermark = `EXPORT_WATERMARK | operator=${req.user.name}(${req.user.phone || req.user.id}) | role=${req.user.role} | tenant=${req.tid} | time=${now}`;
-    let headers = [];
-    let dataRows = [];
+  // ---- 4. 带水印导出：标签范围 / 记录勾选 / 预览快照 / 确认下载 ----
+  app.get('/api/v1/import-export/export-options', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    ok(res, {
+      watermarkFormat: '医院名称 + 操作者信息 + 时间',
+      watermarkPosition: '预览顶部横幅 + CSV 首行「# 水印标签：...」',
+      consistencyRule: '预览与下载复用同一服务端快照：数据标签、记录行、列顺序、水印标签、CSV 原文与 SHA-256 校验值完全一致。',
+      targets: Object.entries(EXPORT_DEFS).map(([key, def]) => ({
+        key,
+        label: def.label,
+        columns: def.columns.map(c => ({ key: c.key, label: c.label }))
+      }))
+    });
+  });
 
-    if (target === 'orders') {
-      const sc = orderScopeSql(req, 'o');
-      const list = db.prepare(`SELECT o.* FROM orders o WHERE 1=1 ${sc.sql} ORDER BY o.created_at DESC LIMIT 1000`).all(...sc.args);
-      headers = ['订单号', '状态', '患者姓名', '床号', '配送方式', '商品总额', '配送费', '实付总额', '支付渠道', '下单时间'];
-      dataRows = list.map(o => [
-        o.id, o.status, o.patient_name, o.bed_no, o.delivery_mode,
-        o.goods_amount, o.delivery_fee, o.total_amount, o.pay_channel, o.created_at
-      ]);
-    } else if (target === 'products') {
-      const sc = scopedProducts(req);
-      const list = db.prepare(sc.sql + ' ORDER BY p.created_at DESC').all(...sc.args);
-      headers = ['SKU', '商品名称', '类目', '规格', '售价', '成本价', '库存', '销量', '上架状态', '审核状态', '资质证号', '资质效期'];
-      dataRows = list.map(p => [
-        p.sku, p.name, p.category, p.spec, p.price, p.cost_price || 0,
-        p.stock, p.sold_count, p.status, p.review_status || 'approved', p.qualification_no, p.cert_expire_at || ''
-      ]);
-    } else if (target === 'inventory') {
-      const tc = tenantClause(req.tid, 'i');
-      const list = db
-        .prepare(
-          `SELECT i.*, p.sku, p.name product_name, c.name campus_name FROM inventory i
-           LEFT JOIN products p ON p.id=i.product_id LEFT JOIN campuses c ON c.id=i.campus_id
-           WHERE 1=1 ${tc.sql} ORDER BY i.updated_at DESC`
-        )
-        .all(...tc.args);
-      headers = ['院区', 'SKU', '商品名称', '总量', '锁定', '已售', '可用', '安全库存', '更新时间'];
-      dataRows = list.map(i => [
-        i.campus_name || i.campus_id, i.sku, i.product_name, i.total_qty, i.locked_qty, i.sold_qty,
-        Math.max(0, Number(i.total_qty) - Number(i.locked_qty) - Number(i.sold_qty)), i.safety_qty, i.updated_at
-      ]);
-    } else if (target === 'returns') {
-      const sc = returnScopeSql(req, 'r');
-      const list = db.prepare(`SELECT r.* FROM returns r WHERE 1=1 ${sc.sql} ORDER BY r.created_at DESC LIMIT 1000`).all(...sc.args);
-      headers = ['退货单号', '原订单号', '患者姓名', '商品', '数量', '退款金额', '状态', '原因', '申请时间'];
-      dataRows = list.map(r => [
-        r.id, r.order_id, r.patient_name, r.product_name, r.qty, r.refund_amount, r.status, r.reason, r.created_at
-      ]);
+  app.post('/api/v1/import-export/export-records', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    const target = String(req.body?.target || '');
+    const def = EXPORT_DEFS[target];
+    if (!def) return fail(res, '不支持的导出类型（orders/products/inventory/returns）');
+    const rows = def.load(req);
+    const summaryCols = def.columns.slice(0, 3);
+    ok(res, {
+      target,
+      label: def.label,
+      summaryColumns: summaryCols.map(c => c.label),
+      records: rows.map(r => ({ id: String(r.id), cells: summaryCols.map(c => c.get(r)) }))
+    });
+  });
+
+  app.post('/api/v1/import-export/export-preview', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    const target = String(req.body?.target || '');
+    const built = buildExport(req, {
+      target,
+      tagKeys: req.body?.tagKeys,
+      recordIds: req.body?.recordIds,
+      requireRecordSelection: true
+    });
+    if (built.error) return fail(res, built.error);
+    const snapshotId = putSnapshot({
+      ...built,
+      userId: req.user.id,
+      role: req.user.role,
+      tenant: req.tid
+    });
+    ok(res, {
+      ...built,
+      snapshotId,
+      expiresInSeconds: Math.floor(EXPORT_SNAPSHOT_TTL_MS / 1000)
+    });
+  });
+
+  // 兼容旧调用：不传 snapshotId 时按全标签、全量权限内数据即时导出。
+  app.post('/api/v1/import-export/export', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    const snapshotId = String(req.body?.snapshotId || '');
+    let built;
+    if (snapshotId) {
+      const snap = getSnapshot(req, snapshotId);
+      if (!snap) return fail(res, '预览已过期或会话不匹配，请重新预览', 410);
+      built = snap;
     } else {
-      return fail(res, '不支持的导出类型（orders/products/inventory/returns）');
+      built = buildExport(req, { target: String(req.body?.target || 'orders') });
+      if (built.error) return fail(res, built.error);
     }
 
-    const csv = [
-      `# ${watermark}`,
-      headers.map(csvEscape).join(','),
-      ...dataRows.map(r => r.map(csvEscape).join(','))
-    ].join('\n');
-    const filename = `carenexus_${target}_${now.replace(/[\s:-]/g, '')}.csv`;
     const logId = genId('exp_');
     db.prepare(
       `INSERT INTO import_export_logs
        (id,tenant_id,action_type,target,filename,total_rows,success_rows,fail_rows,watermark,operator,status,created_at)
        VALUES (?,?,?,?,?,?,?,0,?,?,?,?)`
-    ).run(logId, req.tid === 'ALL' ? 'ALL' : req.tid, 'export', target, filename, dataRows.length, dataRows.length, watermark, req.user.name || 'system', 'done', now);
-    recordAudit(req, 'data_export', target, logId, `导出 ${target} 共 ${dataRows.length} 行（已嵌入安全水印）`);
-    ok(res, { logId, filename, rowCount: dataRows.length, watermark, csv });
+    ).run(
+      logId,
+      req.tid === 'ALL' ? 'ALL' : req.tid,
+      'export',
+      built.target,
+      built.filename,
+      built.rowCount,
+      built.rowCount,
+      built.watermark,
+      req.user.name || 'system',
+      'done',
+      built.now
+    );
+    const tagText = built.columns.map(c => c.label).join(' / ');
+    recordAudit(
+      req,
+      'data_export',
+      built.target,
+      logId,
+      `导出 ${built.target} 共 ${built.rowCount} 行（标签：${tagText}；水印：${built.watermark}）`
+    );
+    ok(res, {
+      logId,
+      snapshotId: built.id || null,
+      filename: built.filename,
+      rowCount: built.rowCount,
+      watermark: built.watermark,
+      checksum: built.checksum,
+      csv: built.csv
+    });
   });
 
   // ---- 5. 导入导出审计日志 ----

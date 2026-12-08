@@ -320,6 +320,96 @@ async function api(path, opt = {}) {
     'deptName=' + String(d01?.deptName)
   );
 
+  // ---- 带水印导出：标签勾选 / 记录勾选 / 预览快照一致性 ----
+  const expOpt = await api('/import-export/export-options', { token: A, tenant: 't_01' });
+  const orderOpt = expOpt.data?.targets?.find(t => t.key === 'orders');
+  check(
+    '导出选项返回四类标签范围',
+    expOpt.code === 0 && (expOpt.data.targets || []).length === 4 && expOpt.data.watermarkFormat === '医院名称 + 操作者信息 + 时间',
+    'targets=' + (expOpt.data?.targets || []).length
+  );
+  check(
+    '订单类目标签范围明确',
+    !!orderOpt && orderOpt.columns.length === 10 && orderOpt.columns.some(c => c.key === 'patientName'),
+    orderOpt ? orderOpt.columns.map(c => c.label).join('/') : ''
+  );
+
+  const expRecords = await api('/import-export/export-records', {
+    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders' }
+  });
+  const otherOrderId = (expRecords.data?.records || []).map(r => r.id).find(id => id && id !== oid);
+  check(
+    '订单记录可逐条勾选',
+    expRecords.code === 0 && (expRecords.data.records || []).some(r => r.id === oid),
+    'records=' + (expRecords.data?.records || []).length
+  );
+
+  const tagKeys = ['id', 'status', 'patientName'];
+  const expPreview = await api('/import-export/export-preview', {
+    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders', tagKeys, recordIds: [oid] }
+  });
+  check(
+    '按标签与记录生成预览',
+    expPreview.code === 0 && expPreview.data.rowCount === 1 && expPreview.data.columns.length === 3,
+    JSON.stringify({ code: expPreview.code, rows: expPreview.data?.rowCount, cols: expPreview.data?.columns?.length })
+  );
+  check(
+    '预览水印标签格式正确',
+    /^.+\s\+\s.+\s\+\s\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(expPreview.data?.watermark || '') &&
+      expPreview.data.watermark.includes('协和中心医院') &&
+      expPreview.data.watermark.includes('平台管理员'),
+    expPreview.data?.watermark || ''
+  );
+  check(
+    '预览只含所选标签与记录',
+    expPreview.data.csv.includes('患者姓名') &&
+      !expPreview.data.csv.includes('配送方式') &&
+      expPreview.data.csv.includes(oid) &&
+      (!otherOrderId || !expPreview.data.csv.includes(otherOrderId)),
+    'oid=' + oid + ' other=' + String(otherOrderId)
+  );
+  check(
+    '预览 CSV 首行显示水印位置',
+    expPreview.data.csv.split('\n')[0] === `# 水印标签：${expPreview.data.watermark}`
+  );
+  const noTag = await api('/import-export/export-preview', {
+    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders', tagKeys: [], recordIds: [oid] }
+  });
+  check('未勾选数据标签时拒绝预览', noTag.code !== 0);
+  const noRecord = await api('/import-export/export-preview', {
+    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders', tagKeys, recordIds: [] }
+  });
+  check('未勾选数据记录时拒绝预览', noRecord.code !== 0);
+
+  const expDownload = await api('/import-export/export', {
+    method: 'POST', token: A, tenant: 't_01', body: { snapshotId: expPreview.data.snapshotId }
+  });
+  check(
+    '下载内容与预览完全一致',
+    expDownload.code === 0 &&
+      expDownload.data.csv === expPreview.data.csv &&
+      expDownload.data.checksum === expPreview.data.checksum &&
+      expDownload.data.rowCount === 1 &&
+      expDownload.data.filename === expPreview.data.filename,
+    'checksum=' + String(expDownload.data?.checksum).slice(0, 12)
+  );
+  const crossTenantDownload = await api('/import-export/export', {
+    method: 'POST', token: A, tenant: 't_02', body: { snapshotId: expPreview.data.snapshotId }
+  });
+  check('预览快照不可跨租户下载', crossTenantDownload.code === 410, 'code=' + crossTenantDownload.code);
+  const legacyExport = await api('/import-export/export', {
+    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders' }
+  });
+  check(
+    '旧版全量导出保持兼容',
+    legacyExport.code === 0 && String(legacyExport.data.csv.split('\n')[0]).startsWith('# 水印标签：')
+  );
+  const expLogs = await api('/import-export/logs', { token: A, tenant: 't_01' });
+  check(
+    '导出审计记录水印标签',
+    (expLogs.data || []).some(l => l.filename === expDownload.data.filename && l.watermark === expPreview.data.watermark)
+  );
+
   // ---- 演示短信验证码与员工自助改密 ----
   const sms = await api('/auth/sms/send', { method: 'POST', body: { phone: '13800000001' } });
   check('演练短信验证码固定为 654321', sms.data?.demoCode === '654321', 'demoCode=' + sms.data?.demoCode);
