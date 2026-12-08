@@ -1,3 +1,3 @@
-<view class="wrap">
+<view class="wrap" style="--font-scale:{{fontScale}};">
   <view class="muted">正在进入院内商城…</view>
 </view>

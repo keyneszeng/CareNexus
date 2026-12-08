@@ -146,6 +146,10 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [menuQuery, setMenuQuery] = useState('');
+  const [fontScale, setFontScale] = useState(() => {
+    const saved = Number(localStorage.getItem('carenexus_font_scale'));
+    return Number.isFinite(saved) && saved >= 0.85 && saved <= 1.6 ? saved : 1;
+  });
   const [openGroups, setOpenGroups] = useState<Record<GroupKey, boolean>>({
     overview: true,
     catalog: true,
@@ -158,6 +162,11 @@ export default function App() {
   const tid = getTenantId();
 
   const refresh = useCallback(() => setTick(t => t + 1), []);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--app-font-scale', String(fontScale));
+    localStorage.setItem('carenexus_font_scale', String(fontScale));
+  }, [fontScale]);
 
   const loadConfig = useCallback(async () => {
     const curTid = getTenantId();
@@ -268,7 +277,7 @@ export default function App() {
     setOpenGroups(prev => ({ ...prev, [gk]: !prev[gk] }));
   };
 
-  const common = { user, config, tick, refresh };
+  const common = { user, config, tick, refresh, fontScale, setFontScale };
 
   const sidebarContent = (
     <div className="h-full flex flex-col bg-[#0F172A] text-slate-300 select-none">

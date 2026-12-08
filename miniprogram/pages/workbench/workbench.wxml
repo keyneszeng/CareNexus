@@ -1,4 +1,4 @@
-<view class="page {{themeClass}}" style="--brand-primary:{{themeVars.primary}};--brand-secondary:{{themeVars.secondary}};">
+<view class="page {{themeClass}}" style="--brand-primary:{{themeVars.primary}};--brand-secondary:{{themeVars.secondary}};--font-scale:{{fontScale}};">
   <!-- 顶部栏 -->
   <view class="topbar">
     <view class="topbar-main">
@@ -482,6 +482,20 @@
         <view class="muted">下单、接单、送达、退款四类提醒；未配置模板时使用演练日志</view>
       </block>
       <view wx:else class="muted">手机号：{{user.phone}}</view>
+    </view>
+
+    <view class="card">
+      <view class="row" style="justify-content:space-between;align-items:center;">
+        <view class="bold">文字大小适配</view>
+        <view class="link">{{fontScalePct}}%</view>
+      </view>
+      <view class="muted" style="margin-top:8rpx;">拖动滑块调整系统内文字大小，设置保存在本机</view>
+      <slider min="85" max="160" step="5" value="{{fontScalePct}}" show-value activeColor="{{themeVars.primary}}" backgroundColor="#E2E8F0" bindchange="onFontScaleChange" style="margin-top:12rpx;" />
+      <view class="row" style="gap:12rpx;margin-top:12rpx;">
+        <view class="btn ghost mini" data-scale="100" bindtap="onFontScalePreset">标准</view>
+        <view class="btn ghost mini" data-scale="120" bindtap="onFontScalePreset">大</view>
+        <view class="btn ghost mini" data-scale="140" bindtap="onFontScalePreset">超大</view>
+      </view>
     </view>
 
     <!-- 底部导航收敛为 4 项后，订单与服务包从「我的」进入 -->

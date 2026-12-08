@@ -2,7 +2,7 @@ page {
   background-color: #ffffff;
   color: #1e293b;
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  font-size: 26rpx;
+  font-size: calc(26rpx * var(--font-scale, 1));
 }
 
 /* 院内商城参照版式：深蓝顶栏 / 亮蓝操作 / 浅蓝区块 / 橙色强调 */
@@ -56,7 +56,7 @@ page {
   background: linear-gradient(180deg, var(--brand-secondary) 0%, var(--brand-primary) 100%);
   color: #fff;
   border-radius: 999rpx;
-  font-size: 26rpx;
+  font-size: calc(26rpx * var(--font-scale, 1));
   font-weight: 600;
   padding: 18rpx 28rpx;
   text-align: center;
@@ -77,7 +77,7 @@ page {
   display: inline-block;
   padding: 4rpx 14rpx;
   border-radius: 999rpx;
-  font-size: 22rpx;
+  font-size: calc(22rpx * var(--font-scale, 1));
   font-weight: 600;
   border: 2rpx solid;
 }
@@ -91,7 +91,7 @@ page {
 .tag.rose { background: #fff1f2; color: #be123c; border-color: #fecdd3; }
 .tag.slate { background: #f1f5f9; color: #475569; border-color: #e2e8f0; }
 
-.muted { color: #94a3b8; font-size: 22rpx; }
+.muted { color: #94a3b8; font-size: calc(22rpx * var(--font-scale, 1)); }
 .bold { font-weight: 700; }
 .mono { font-family: Menlo, Consolas, monospace; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
@@ -119,8 +119,8 @@ page {
   border: 2rpx solid #d6e6f5;
   border-radius: 16rpx;
   padding: 16rpx 20rpx;
-  font-size: 26rpx;
+  font-size: calc(26rpx * var(--font-scale, 1));
   background: #fff;
 }
 
-.label { font-size: 24rpx; color: #475569; margin-bottom: 8rpx; display: block; }
+.label { font-size: calc(24rpx * var(--font-scale, 1)); color: #475569; margin-bottom: 8rpx; display: block; }

@@ -4,12 +4,16 @@ import { ROLE_NAME } from '../theme';
 import { BTN, CARD, INPUT, LABEL, toast } from '../ui';
 
 export default function Profile({
-  user
+  user,
+  fontScale,
+  setFontScale
 }: {
   user: { id: string; name: string; phone: string; role: string; tenantId: string; scopes: { campusId: string; departmentId: string }[] };
   config: unknown;
   tick: number;
   refresh: () => void;
+  fontScale: number;
+  setFontScale: (v: number) => void;
 }) {
   const [oldPwd, setOldPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
@@ -73,6 +77,40 @@ export default function Profile({
       <div>
         <h2 className="text-base font-bold text-slate-900">用户信息与账号安全设置</h2>
         <p className="text-xs text-slate-500 mt-0.5">系统初始默认密码为 123456，修改密码须通过绑定手机号短信验证码校验</p>
+      </div>
+
+      <div className={`${CARD} space-y-3`}>
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-800">文字大小适配</h3>
+          <span className="text-xs font-semibold text-sky-700">{Math.round(fontScale * 100)}%</span>
+        </div>
+        <p className="text-[11px] text-slate-500">拖动滑块调整系统内文字大小，设置仅保存在当前浏览器。</p>
+        <input
+          aria-label="文字大小"
+          type="range"
+          min={0.85}
+          max={1.6}
+          step={0.05}
+          value={fontScale}
+          onChange={e => setFontScale(Number(e.target.value))}
+          className="w-full accent-sky-600"
+        />
+        <div className="flex gap-2">
+          {[
+            { label: '标准', value: 1 },
+            { label: '大', value: 1.2 },
+            { label: '超大', value: 1.4 }
+          ].map(p => (
+            <button
+              key={p.label}
+              type="button"
+              className={BTN.ghost + ' flex-1'}
+              onClick={() => setFontScale(p.value)}
+            >
+              {p.label} {Math.round(p.value * 100)}%
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className={`${CARD} grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs`}>

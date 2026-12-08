@@ -90,6 +90,8 @@ Page({
     tabs: [],
     tab: '',
     loading: true,
+    fontScale: 1,
+    fontScalePct: 100,
     matchedCampus: null,
     patientProfile: null,
     campuses: [],
@@ -218,7 +220,19 @@ Page({
   },
 
   onShow() {
+    const scale = app.globalData.fontScale || 1;
+    this.setData({ fontScale: scale, fontScalePct: Math.round(scale * 100) });
     this.init();
+  },
+
+  onFontScaleChange(e) {
+    const next = app.setFontScale(Number(e.detail.value) / 100);
+    this.setData({ fontScale: next, fontScalePct: Math.round(next * 100) });
+  },
+
+  onFontScalePreset(e) {
+    const next = app.setFontScale(Number(e.currentTarget.dataset.scale) / 100);
+    this.setData({ fontScale: next, fontScalePct: Math.round(next * 100) });
   },
 
   // 第 7 章埋点：只记录业务参数，不做个人画像与付费排序

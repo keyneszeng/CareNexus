@@ -13,7 +13,8 @@ App({
     user: null,
     tenantId: '',
     config: null,
-    matchedCampus: null
+    matchedCampus: null,
+    fontScale: 1
   },
 
   onLaunch() {
@@ -25,7 +26,17 @@ App({
     g.token = wx.getStorageSync('mall_token') || '';
     g.user = wx.getStorageSync('mall_user') || null;
     g.matchedCampus = wx.getStorageSync('mall_matched') || null;
+    const savedScale = Number(wx.getStorageSync('mall_font_scale'));
+    g.fontScale = Number.isFinite(savedScale) && savedScale >= 0.85 && savedScale <= 1.6 ? savedScale : 1;
     this.resolveTenant();
+  },
+
+  setFontScale(scale) {
+    const n = Number(scale);
+    const next = Number.isFinite(n) && n >= 0.85 && n <= 1.6 ? n : 1;
+    this.globalData.fontScale = next;
+    wx.setStorageSync('mall_font_scale', next);
+    return next;
   },
 
   resolveTenant(cb) {

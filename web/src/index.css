@@ -3,6 +3,7 @@
 @tailwind utilities;
 
 @layer base {
+  html { font-size: calc(16px * var(--app-font-scale, 1)); }
   body {
     font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto, sans-serif;
     margin: 0;
@@ -78,7 +79,7 @@ main table {
 }
 main table thead th {
   font-weight: 600;
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--app-font-scale, 1));
   color: #475569;
   letter-spacing: 0.01em;
   background-color: #F8FAFC;
@@ -104,5 +105,5 @@ main textarea:focus {
 }
 
 /* 适老化与可访问性 */
-.field-error { display: block; color: var(--color-danger); font-size: 12px; margin-top: 4px; }
+.field-error { display: block; color: var(--color-danger); font-size: calc(12px * var(--app-font-scale, 1)); margin-top: 4px; }
 .tap-44 { min-height: 44px; min-width: 44px; }

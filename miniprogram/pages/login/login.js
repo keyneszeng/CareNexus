@@ -16,12 +16,13 @@ Page({
     err: '',
     busy: false,
     demoStaff: DEMO_STAFF,
-    brand: ''
+    brand: '',
+    fontScale: 1
   },
 
   onShow() {
     const cfg = app.globalData.config;
-    this.setData({ brand: cfg ? cfg.brand : '' });
+    this.setData({ brand: cfg ? cfg.brand : '', fontScale: app.globalData.fontScale || 1 });
   },
 
   switchMode(e) {
