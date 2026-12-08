@@ -500,6 +500,102 @@ async function api(path, opt = {}) {
       scopedDownload.data.filter?.summary === scopedPreview.data.filter.summary
   );
 
+  // ---- 商品上架合规审核：同院 H/O 互审，不受上下级层级限制 ----
+  const makeReviewProduct = async suffix =>
+    api('/products', {
+      method: 'POST',
+      token: A,
+      tenant: 't_01',
+      body: {
+        name: `互审测试商品${suffix}`,
+        sku: `SKU-REVIEW-${suffix}-${Date.now()}`,
+        category: '临床护理',
+        spec: '标准装',
+        price: 12,
+        costPrice: 6,
+        stock: 10,
+        deliveryModes: ['bed'],
+        qualificationNo: 'REVIEW-TEST-001',
+        certExpireAt: '2028-12-31'
+      }
+    });
+
+  const rp1 = await makeReviewProduct('A');
+  const noPermSubmit = await api(`/compliance/products/${rp1.data?.id}/submit-review`, {
+    method: 'POST', token: O, tenant: 't_01'
+  });
+  check('未获合规写权限不可提审', noPermSubmit.code === 403, 'code=' + noPermSubmit.code);
+
+  const grantPerm = await api('/permissions/grants', {
+    method: 'PATCH',
+    token: A,
+    tenant: 'ALL',
+    body: {
+      items: [
+        { key: 'compliance', read: true, write: true },
+        { key: 'grantManage', read: true, write: true }
+      ]
+    }
+  });
+  const grantOps = await api('/permissions/grants', {
+    method: 'PATCH',
+    token: H,
+    tenant: 't_01',
+    body: { targetId: 'sw_02', items: [{ key: 'compliance', read: true, write: true }] }
+  });
+  check('同院互审权限已下发', grantPerm.code === 0 && grantOps.code === 0);
+
+  const hSubmit = await api(`/compliance/products/${rp1.data?.id}/submit-review`, {
+    method: 'POST', token: H, tenant: 't_01'
+  });
+  check('医院管理员可提审', hSubmit.code === 0, JSON.stringify(hSubmit));
+  const selfReview = await api(`/compliance/products/${rp1.data?.id}/review`, {
+    method: 'POST', token: H, tenant: 't_01', body: { action: 'approve' }
+  });
+  check('不能审核本人提审的商品', selfReview.code === 403, 'code=' + selfReview.code);
+  const oApprove = await api(`/compliance/products/${rp1.data?.id}/review`, {
+    method: 'POST', token: O, tenant: 't_01', body: { action: 'approve' }
+  });
+  check(
+    '运营管理员可审批医院管理员提审',
+    oApprove.code === 0 && oApprove.data.reviewStatus === 'approved' && oApprove.data.status === 'on_sale',
+    JSON.stringify(oApprove)
+  );
+
+  const rp2 = await makeReviewProduct('B');
+  const oSubmit = await api(`/compliance/products/${rp2.data?.id}/submit-review`, {
+    method: 'POST', token: O, tenant: 't_01'
+  });
+  const hApprove = await api(`/compliance/products/${rp2.data?.id}/review`, {
+    method: 'POST', token: H, tenant: 't_01', body: { action: 'approve' }
+  });
+  check(
+    '医院管理员可审批运营管理员提审',
+    oSubmit.code === 0 && hApprove.code === 0 && hApprove.data.reviewStatus === 'approved',
+    JSON.stringify({ submit: oSubmit.code, approve: hApprove.code })
+  );
+
+  const rp3 = await makeReviewProduct('C');
+  await api(`/compliance/products/${rp3.data?.id}/submit-review`, { method: 'POST', token: H, tenant: 't_01' });
+  const H2 = await login('13920001001');
+  const crossTenantReview = await api(`/compliance/products/${rp3.data?.id}/review`, {
+    method: 'POST', token: H2, tenant: 't_02', body: { action: 'approve' }
+  });
+  check('跨医院租户不可审批', crossTenantReview.code !== 0, 'code=' + crossTenantReview.code);
+
+  const rp4 = await makeReviewProduct('D');
+  const platformSubmit = await api(`/compliance/products/${rp4.data?.id}/submit-review`, {
+    method: 'POST', token: A, tenant: 't_01'
+  });
+  check('平台账号不参与同院互审提审', platformSubmit.code === 403, 'code=' + platformSubmit.code);
+
+  const rp5 = await makeReviewProduct('E');
+  await api(`/compliance/products/${rp5.data?.id}/submit-review`, { method: 'POST', token: H, tenant: 't_01' });
+  const riderReview = await api(`/compliance/products/${rp5.data?.id}/review`, {
+    method: 'POST', token: R, tenant: 't_01', body: { action: 'approve' }
+  });
+  check('配送员不可审批上架合规', riderReview.code === 403, 'code=' + riderReview.code);
+
   // ---- 演示短信验证码与员工自助改密 ----
   const sms = await api('/auth/sms/send', { method: 'POST', body: { phone: '13800000001' } });
   check('演练短信验证码固定为 654321', sms.data?.demoCode === '654321', 'demoCode=' + sms.data?.demoCode);

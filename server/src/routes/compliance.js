@@ -7,6 +7,7 @@ module.exports = function complianceRoutes(app, ctx) {
   const {
     db,
     fmt,
+    R,
     MANAGERS,
     ok,
     fail,
@@ -29,6 +30,30 @@ module.exports = function complianceRoutes(app, ctx) {
       if (w.word && raw.includes(w.word)) hits.push({ word: w.word, category: w.category });
     }
     return hits;
+  }
+
+  // 同院互审：提审人与审批人均须为同一医院账号内的医院管理员 / 运营管理员，
+  // 不校验二者上下级层级；仅保留“不能自己审自己”的互斥规则。
+  const REVIEW_ROLES = [R.HOSPITAL, R.OPS];
+
+  function ensureHospitalReviewActor(req, res) {
+    const u = req.user;
+    if (!REVIEW_ROLES.includes(u.role)) {
+      fail(res, '仅同一医院账号内的医院管理员或运营管理员可提审与审批', 403);
+      return true;
+    }
+    if (!u.tenantId || req.tid === 'ALL' || u.tenantId !== req.tid) {
+      fail(res, '仅可在本医院账号内提审与审批', 403);
+      return true;
+    }
+    return false;
+  }
+
+  function getEligibleSubmitter(product) {
+    if (!product.submitted_by) return null;
+    const s = db.prepare('SELECT id,tenant_id,role FROM staff WHERE id=?').get(product.submitted_by);
+    if (!s || s.tenant_id !== product.tenant_id || !REVIEW_ROLES.includes(s.role)) return null;
+    return s;
   }
 
   // ---- 1. 医疗禁用词库 CRUD + 文案校验（FR-GDS-008） ----
@@ -73,7 +98,7 @@ module.exports = function complianceRoutes(app, ctx) {
     ok(res, { ok: hits.length === 0, hits });
   });
 
-  // ---- 2. 商品上架审核流（FR-GDS-007：提交人 ≠ 审核人互斥校验） ----
+  // ---- 2. 商品上架审核流（FR-GDS-007：同院 H/O 互审，提交人 ≠ 审核人） ----
   app.get('/api/v1/compliance/reviews', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     const tc = tenantClause(req.tid, 'p');
     const status = String(req.query.reviewStatus || '').trim();
@@ -102,8 +127,9 @@ module.exports = function complianceRoutes(app, ctx) {
   });
 
   app.post('/api/v1/compliance/products/:id/submit-review', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    if (ensureHospitalReviewActor(req, res)) return;
     const p = db.prepare('SELECT * FROM products WHERE id=?').get(req.params.id);
-    if (!p || (req.tid !== 'ALL' && p.tenant_id !== req.tid)) return fail(res, '商品不存在', 404);
+    if (!p || p.tenant_id !== req.tid) return fail(res, '商品不存在', 404);
     const hits = checkForbiddenText(p.tenant_id, `${p.name} ${p.spec || ''}`);
     if (hits.length) {
       return fail(res, `商品标题或规格命中医疗禁用词：${hits.map(h => h.word).join('、')}，请修改后再提审`);
@@ -117,13 +143,19 @@ module.exports = function complianceRoutes(app, ctx) {
   });
 
   app.post('/api/v1/compliance/products/:id/review', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    if (ensureHospitalReviewActor(req, res)) return;
     const p = db.prepare('SELECT * FROM products WHERE id=?').get(req.params.id);
-    if (!p || (req.tid !== 'ALL' && p.tenant_id !== req.tid)) return fail(res, '商品不存在', 404);
+    if (!p || p.tenant_id !== req.tid) return fail(res, '商品不存在', 404);
     const action = String(req.body?.action || '').trim();
     const reason = String(req.body?.reason || '').trim();
     if (!['approve', 'reject'].includes(action)) return fail(res, '无效的审核动作（approve/reject）');
+    // 提审人须为同院医院管理员或运营管理员；不再校验与审批人的上下级关系。
+    const submitter = getEligibleSubmitter(p);
+    if (!submitter) {
+      return fail(res, '该商品的提审人不是本院医院管理员或运营管理员，无法审批', 403);
+    }
     // FR-GDS-007：提交人与审核人不能为同一人
-    if (p.submitted_by && p.submitted_by === req.user.id) {
+    if (p.submitted_by === req.user.id) {
       return fail(res, '提交人与审核人不能为同一账号，请由其他管理员复核（PRD FR-GDS-007）', 403);
     }
     if (action === 'approve') {

@@ -198,7 +198,7 @@ export default function Compliance({ user, config, tick }: { user: User; config:
         <div className={CARD}>
           <div className="text-xs text-slate-500">待合规审核商品</div>
           <div className="text-2xl font-bold text-amber-600 mt-1 tabular-nums">{pendingCnt}</div>
-          <div className="text-[11px] text-slate-400 mt-1">FR-GDS-007 提交人≠审核人</div>
+          <div className="text-[11px] text-slate-400 mt-1">同院医院管理员 / 运营管理员互审，提交人≠审核人</div>
         </div>
         <div className={CARD}>
           <div className="text-xs text-slate-500">医疗禁用词库</div>
@@ -240,7 +240,7 @@ export default function Compliance({ user, config, tick }: { user: User; config:
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-slate-900">商品上架合规审核</h3>
-              <p className="text-xs text-slate-500 mt-0.5">强制校验：提交人与审核人不可为同一账号；审核通过时自动复检医疗禁用词与资质证照有效期。</p>
+              <p className="text-xs text-slate-500 mt-0.5">同一医院账号内的医院管理员与运营管理员可互相提审与审批，不受上下级层级限制；提交人与审核人不可为同一账号。审核通过时自动复检医疗禁用词与资质证照有效期。</p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <button onClick={scanExpiredCerts} className={BTN.amber}>扫描过期资质自动下架</button>
