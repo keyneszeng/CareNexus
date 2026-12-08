@@ -102,7 +102,13 @@ module.exports = function productRoutes(app, ctx) {
     const name = String(b.name || '').trim(),
       sku = String(b.sku || '').trim();
     if (!name || !sku) return fail(res, '请填写商品名称与 SKU');
+    const fwHits = db.prepare('SELECT word FROM forbidden_words WHERE tenant_id=?').all(req.tid).filter(w => w.word && (`${name} ${b.spec || ''}`).includes(w.word));
+    if (fwHits.length) return fail(res, `商品标题或规格命中医疗禁用词：${fwHits.map(h => h.word).join('、')}`);
     if (db.prepare('SELECT 1 FROM products WHERE tenant_id=? AND sku=?').get(req.tid, sku)) return fail(res, '该租户下 SKU 已存在');
+    const barcode = String(b.barcode || '').trim();
+    if (barcode && db.prepare('SELECT 1 FROM products WHERE tenant_id=? AND barcode=?').get(req.tid, barcode)) {
+      return fail(res, `条码「${barcode}」在当前租户下已存在，请核对（FR-INV-007）`);
+    }
     const price = Number(b.price),
       stock = parseInt(b.stock, 10);
     if (!Number.isFinite(price) || price < 0) return fail(res, '单价必须是非负数字');
@@ -140,8 +146,8 @@ module.exports = function productRoutes(app, ctx) {
     const tx = db.transaction(() => {
       db.prepare(
         `INSERT INTO products
-      (id,tenant_id,sku,name,category,spec,price,initial_stock,stock,sold_count,status,category_id,goods_type,qualification_no,image_url,delivery_modes)
-      VALUES (?,?,?,?,?,?,?,?,?,0,'on_sale',?,?,?,?,?)`
+      (id,tenant_id,sku,name,category,spec,price,cost_price,initial_stock,stock,sold_count,status,category_id,goods_type,qualification_no,cert_expire_at,barcode,image_url,delivery_modes)
+      VALUES (?,?,?,?,?,?,?,?,?,?,0,'on_sale',?,?,?,?,?,?,?)`
       ).run(
         id,
         req.tid,
@@ -150,11 +156,14 @@ module.exports = function productRoutes(app, ctx) {
         cat ? cat.name : String(b.category || ''),
         String(b.spec || ''),
         price,
+        Number(b.costPrice || 0) || 0,
         finalStock,
         finalStock,
         cat ? cat.id : '',
         goodsType,
         qualificationNo,
+        String(b.certExpireAt || ''),
+        String(b.barcode || ''),
         String(b.imageUrl || ''),
         JSON.stringify(deliveryModes)
       );
@@ -222,17 +231,25 @@ module.exports = function productRoutes(app, ctx) {
         stockSync = { campusId, inv: r };
       }
     }
+    const nextName = b.name ? String(b.name).trim() : p.name;
+    const nextSpec = b.spec !== undefined ? String(b.spec) : p.spec;
+    const patchFwHits = db.prepare('SELECT word FROM forbidden_words WHERE tenant_id=?').all(p.tenant_id).filter(w => w.word && (`${nextName} ${nextSpec}`).includes(w.word));
+    if (patchFwHits.length) return fail(res, `商品标题或规格命中医疗禁用词：${patchFwHits.map(h => h.word).join('、')}`);
     db.prepare(
-      'UPDATE products SET name=?,category=?,spec=?,price=?,stock=?,status=?,category_id=?,qualification_no=?,image_url=?,delivery_modes=? WHERE id=?'
+      'UPDATE products SET name=?,category=?,spec=?,price=?,cost_price=?,stock=?,status=?,category_id=?,qualification_no=?,cert_expire_at=?,barcode=?,off_shelf_reason=?,image_url=?,delivery_modes=? WHERE id=?'
     ).run(
-      b.name ? String(b.name).trim() : p.name,
+      nextName,
       b.category !== undefined ? String(b.category) : cat ? cat.name : p.category,
-      b.spec !== undefined ? String(b.spec) : p.spec,
+      nextSpec,
       price,
+      b.costPrice !== undefined ? Number(b.costPrice) || 0 : Number(p.cost_price || 0),
       stock,
       status,
       categoryId,
       qualificationNo,
+      b.certExpireAt !== undefined ? String(b.certExpireAt) : (p.cert_expire_at || ''),
+      b.barcode !== undefined ? String(b.barcode) : (p.barcode || ''),
+      b.offShelfReason !== undefined ? String(b.offShelfReason) : (p.off_shelf_reason || ''),
       b.imageUrl !== undefined ? String(b.imageUrl) : p.image_url,
       JSON.stringify(deliveryModes),
       p.id
@@ -376,5 +393,17 @@ module.exports = function productRoutes(app, ctx) {
         .all(...args)
         .map(camel)
     );
+  });
+
+  // FR-INV-007：条码扫码识别商品（入库/拣货/盘点扫码核对）
+  app.get('/api/v1/products/scan', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    const code = String(req.query.barcode || req.query.code || '').trim();
+    if (!code) return fail(res, '请提供条码或 SKU');
+    const tc = tenantClause(req.tid);
+    const p = db
+      .prepare(`SELECT * FROM products WHERE (barcode=? OR sku=?) ${tc.sql} LIMIT 1`)
+      .get(code, code, ...tc.args);
+    if (!p) return fail(res, `未找到条码/SKU「${code}」对应的商品`, 404);
+    ok(res, withListings([p])[0]);
   });
 };

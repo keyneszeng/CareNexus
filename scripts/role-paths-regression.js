@@ -601,7 +601,7 @@ const isCode = c => r => r && r.code === c;
     '409 且状态保持 prepared',
     async () => {
       await api('/products/p_01', { method: 'PATCH', token: A, tenant: 't_01', body: { deliveryModes: ['bed', 'express', 'pickup'] } });
-      const o = (await api('/orders', { method: 'POST', token: P, body: badOrder({ deliveryMode: 'express' }) })).data?.id;
+      const o = (await api('/orders', { method: 'POST', token: P, body: badOrder({ deliveryMode: 'express', homeAddress: '北京市朝阳区建国路88号院1号楼' }) })).data?.id;
       await api(`/orders/${o}/pay-confirm`, { method: 'POST', token: P, body: {} });
       await api(`/orders/${o}/print-and-advance`, { method: 'POST', token: A, tenant: 't_01', body: {} });
       await api(`/orders/${o}/advance`, { method: 'POST', token: A, tenant: 't_01', body: { nextStatus: 'prepared' } });

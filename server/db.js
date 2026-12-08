@@ -714,6 +714,221 @@ CREATE INDEX IF NOT EXISTS idx_paytx_status ON payment_transactions(tenant_id,st
 CREATE INDEX IF NOT EXISTS idx_reco_dept ON recommendation_rules(tenant_id,department_id,status);
 CREATE INDEX IF NOT EXISTS idx_rebate_month ON rebate_bills(tenant_id,month);
 CREATE INDEX IF NOT EXISTS idx_analytics_event ON analytics_events(tenant_id,event,created_at);
+
+-- ============ PRD v1.3 补齐表：合规禁用词 / 批号效期 / 调价 / 素材库 / 导入导出 / 公告 / 排班 / 异常工单 / 登录日志 / 出院后管理预留 ============
+CREATE TABLE IF NOT EXISTS forbidden_words (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  word TEXT NOT NULL,
+  category TEXT DEFAULT 'medical_claim',
+  created_by TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','+8 hours')),
+  UNIQUE(tenant_id, word)
+);
+CREATE TABLE IF NOT EXISTS inventory_lots (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  campus_id TEXT NOT NULL,
+  product_id TEXT NOT NULL,
+  lot_no TEXT NOT NULL,
+  production_date TEXT DEFAULT '',
+  expire_date TEXT NOT NULL,
+  qty INTEGER DEFAULT 0,
+  locked_qty INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'active',
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+CREATE TABLE IF NOT EXISTS price_adjustments (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  target_type TEXT DEFAULT 'category',
+  target_id TEXT DEFAULT '',
+  adjust_type TEXT DEFAULT 'percent',
+  adjust_value REAL DEFAULT 0,
+  affected_count INTEGER DEFAULT 0,
+  snapshot_json TEXT DEFAULT '[]',
+  reason TEXT DEFAULT '',
+  status TEXT DEFAULT 'applied',
+  operator TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','+8 hours')),
+  rolled_back_at TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS media_assets (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  category TEXT DEFAULT 'goods',
+  url TEXT NOT NULL,
+  size_bytes INTEGER DEFAULT 0,
+  mime_type TEXT DEFAULT 'image/png',
+  uploaded_by TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+CREATE TABLE IF NOT EXISTS import_export_logs (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  action_type TEXT NOT NULL,
+  target TEXT NOT NULL,
+  filename TEXT DEFAULT '',
+  total_rows INTEGER DEFAULT 0,
+  success_rows INTEGER DEFAULT 0,
+  fail_rows INTEGER DEFAULT 0,
+  watermark TEXT DEFAULT '',
+  operator TEXT DEFAULT '',
+  status TEXT DEFAULT 'done',
+  detail_json TEXT DEFAULT '{}',
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+CREATE TABLE IF NOT EXISTS announcements (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  campus_id TEXT DEFAULT '',
+  title TEXT NOT NULL,
+  content TEXT NOT NULL,
+  level TEXT DEFAULT 'normal',
+  display_mode TEXT DEFAULT 'bar',
+  start_at TEXT DEFAULT '',
+  end_at TEXT DEFAULT '',
+  status TEXT DEFAULT 'active',
+  created_by TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+CREATE TABLE IF NOT EXISTS rider_shifts (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  rider_id TEXT NOT NULL,
+  campus_id TEXT DEFAULT '',
+  shift_date TEXT NOT NULL,
+  shift_slot TEXT DEFAULT '08:00-20:00',
+  online_status TEXT DEFAULT 'online',
+  max_load INTEGER DEFAULT 10,
+  note TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+CREATE TABLE IF NOT EXISTS order_exceptions (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  order_id TEXT NOT NULL,
+  exception_type TEXT NOT NULL,
+  responsibility TEXT DEFAULT 'platform',
+  resolution TEXT DEFAULT 'refund',
+  compensation_amount REAL DEFAULT 0,
+  note TEXT DEFAULT '',
+  status TEXT DEFAULT 'open',
+  operator TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','+8 hours')),
+  resolved_at TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS login_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT DEFAULT '',
+  account_id TEXT DEFAULT '',
+  phone TEXT DEFAULT '',
+  role TEXT DEFAULT '',
+  ip TEXT DEFAULT '',
+  user_agent TEXT DEFAULT '',
+  success INTEGER DEFAULT 1,
+  message TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+-- 第 5 章：出院后患者管理数据模型预留（二期启用）
+CREATE TABLE IF NOT EXISTS patient_profile (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  hospital_map_token TEXT DEFAULT '',
+  disease_tags TEXT DEFAULT '[]',
+  discharged_at TEXT DEFAULT '',
+  followup_status TEXT DEFAULT 'none',
+  home_address TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+CREATE TABLE IF NOT EXISTS followup_plan (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  patient_id TEXT NOT NULL,
+  planned_at TEXT NOT NULL,
+  content_type TEXT DEFAULT 'rehab',
+  assignee TEXT DEFAULT '',
+  status TEXT DEFAULT 'pending',
+  source TEXT DEFAULT 'discharge',
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+CREATE TABLE IF NOT EXISTS followup_record (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  plan_id TEXT NOT NULL,
+  executed_at TEXT DEFAULT '',
+  executor TEXT DEFAULT '',
+  result TEXT DEFAULT '',
+  feedback TEXT DEFAULT '',
+  is_abnormal INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+CREATE TABLE IF NOT EXISTS health_metric (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  patient_id TEXT NOT NULL,
+  metric_type TEXT NOT NULL,
+  value_text TEXT DEFAULT '',
+  collected_at TEXT DEFAULT '',
+  source TEXT DEFAULT 'manual',
+  is_abnormal INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+CREATE TABLE IF NOT EXISTS caregiver (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  patient_id TEXT NOT NULL,
+  caregiver_user_id TEXT NOT NULL,
+  relation TEXT DEFAULT '',
+  scope_json TEXT DEFAULT '[]',
+  authorized_at TEXT DEFAULT '',
+  status TEXT DEFAULT 'active',
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+-- FR-CS-006：评价表结构预留（二期启用）
+CREATE TABLE IF NOT EXISTS order_reviews (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  order_id TEXT NOT NULL,
+  product_id TEXT NOT NULL,
+  openid TEXT DEFAULT '',
+  rating INTEGER DEFAULT 5,
+  content TEXT DEFAULT '',
+  images_json TEXT DEFAULT '[]',
+  status TEXT DEFAULT 'published',
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+-- FR-INV-006：正式入库单据（提交不可篡改，仅允许冲红）
+CREATE TABLE IF NOT EXISTS inbound_orders (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  campus_id TEXT NOT NULL,
+  supplier_id TEXT DEFAULT '',
+  inbound_type TEXT DEFAULT 'purchase',
+  items_json TEXT DEFAULT '[]',
+  total_qty INTEGER DEFAULT 0,
+  total_cost REAL DEFAULT 0,
+  status TEXT DEFAULT 'confirmed',
+  reversed_by TEXT DEFAULT '',
+  reversed_at TEXT DEFAULT '',
+  reverse_reason TEXT DEFAULT '',
+  operator TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+-- FR-MSG-003：消息频次控制与退订状态
+CREATE TABLE IF NOT EXISTS message_subscriptions (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  openid TEXT NOT NULL,
+  scene TEXT DEFAULT 'all',
+  unsubscribed INTEGER DEFAULT 0,
+  weekly_limit INTEGER DEFAULT 2,
+  updated_at TEXT DEFAULT (datetime('now','+8 hours')),
+  UNIQUE(tenant_id, openid, scene)
+);
 `);
 
 // 兼容已有库：租户自动打印字段自动补列
@@ -852,6 +1067,23 @@ for (const sql of [
   "ALTER TABLE message_templates ADD COLUMN title TEXT DEFAULT ''",
   "ALTER TABLE message_templates ADD COLUMN content_template TEXT DEFAULT ''",
   "ALTER TABLE tenants ADD COLUMN ui_custom_json TEXT DEFAULT ''"
+]) {
+  try { db.exec(sql); } catch {}
+}
+
+// PRD v1.3 兼容旧库：补齐商品成本/条码/资质效期/审核状态与订单发票预留字段
+for (const sql of [
+  "ALTER TABLE products ADD COLUMN cost_price REAL DEFAULT 0",
+  "ALTER TABLE products ADD COLUMN barcode TEXT DEFAULT ''",
+  "ALTER TABLE products ADD COLUMN cert_expire_at TEXT DEFAULT ''",
+  "ALTER TABLE products ADD COLUMN review_status TEXT DEFAULT 'approved'",
+  "ALTER TABLE products ADD COLUMN submitted_by TEXT DEFAULT ''",
+  "ALTER TABLE products ADD COLUMN reviewed_by TEXT DEFAULT ''",
+  "ALTER TABLE products ADD COLUMN off_shelf_reason TEXT DEFAULT ''",
+  "ALTER TABLE orders ADD COLUMN invoice_json TEXT DEFAULT ''",
+  "ALTER TABLE orders ADD COLUMN home_address TEXT DEFAULT ''",
+  "ALTER TABLE message_logs ADD COLUMN retry_count INTEGER DEFAULT 0",
+  "ALTER TABLE message_logs ADD COLUMN error_reason TEXT DEFAULT ''"
 ]) {
   try { db.exec(sql); } catch {}
 }
@@ -1661,5 +1893,15 @@ function backfillLedgers() {
 
 seed();
 backfillLedgers();
+
+
+// 默认医疗合规禁用词库初始化（FR-GDS-008）
+if (db.prepare('SELECT COUNT(*) c FROM forbidden_words').get().c === 0) {
+  const insFw = db.prepare('INSERT OR IGNORE INTO forbidden_words (id,tenant_id,word,category,created_by) VALUES (?,?,?,?,?)');
+  const words = ['治疗', '治愈', '疗效', '根治', '包治', '替代药物', '保证康复', '药到病除'];
+  for (const tid of ['t_01', 't_02']) {
+    words.forEach((w, i) => insFw.run(`fw_${tid}_${i + 1}`, tid, w, 'medical_claim', 'system'));
+  }
+}
 
 module.exports = { db, hashPassword, verifyPassword, fmt, ago };

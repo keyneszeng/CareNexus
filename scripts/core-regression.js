@@ -245,18 +245,18 @@ async function api(path, opt = {}) {
   const changed = await api('/auth/password', {
     method: 'POST',
     token: A,
-    body: { oldPassword: '123456', newPassword: 'reg_new_pass', smsCode: '654321' }
+    body: { oldPassword: '123456', newPassword: 'RegNewPass123', smsCode: '654321' }
   });
   check('员工可凭验证码自行改密', changed.code === 0, JSON.stringify(changed));
   const reused = await api('/auth/password', {
     method: 'POST',
     token: A,
-    body: { oldPassword: 'reg_new_pass', newPassword: 'reg_new_pass2', smsCode: '654321' }
+    body: { oldPassword: 'RegNewPass123', newPassword: 'RegNewPass456', smsCode: '654321' }
   });
   check('短信验证码一次性使用', reused.code !== 0, JSON.stringify(reused));
   const relogin = await api('/auth/login', {
     method: 'POST',
-    body: { phone: '13800000001', password: 'reg_new_pass' }
+    body: { phone: '13800000001', password: 'RegNewPass123' }
   });
   check('新密码可登录', !!relogin.data?.token);
 

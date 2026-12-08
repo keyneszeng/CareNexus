@@ -193,6 +193,11 @@ Page({
     subscribed: false,
     deliveryNotice: null,
     noticeVersionKey: '',
+    announcements: [],
+    barAnnouncement: null,
+    popupAnnouncement: null,
+    showAnnouncementPopup: false,
+    ckHomeAddress: '',
     submitting: false,
     themeClass: '',
     // 小程序店面管理：后端下发店名/Logo/Banner/公告/主题色/分类宫格/组件编排
@@ -281,7 +286,8 @@ Page({
           ckBed: p.bedNo || '',
           ckFloor: (p.bedNo || '').split('-')[0] || '',
           ckRoom: (p.bedNo || '').split('-')[1] || '',
-          ckBedNo: (p.bedNo || '').split('-')[2] || ''
+          ckBedNo: (p.bedNo || '').split('-')[2] || '',
+          ckHomeAddress: wx.getStorageSync('ck_home_address') || ''
         });
       });
     }
@@ -521,7 +527,73 @@ Page({
   },
 
   // 店面配置：院区级优先、全院默认兜底；组件编排开启即按配置渲染
+  // FR-NTC-001/002：拉取院区生效事务性公告（顶部通知条 + 未读强弹窗）
+  loadAnnouncements(campusId) {
+    if (!app.globalData.appid) return;
+    app.api(
+      '/mp/announcements?appid=' + app.globalData.appid + '&campusId=' + encodeURIComponent(campusId || ''),
+      'GET',
+      {},
+      res => {
+        if (res.code !== 0 || !Array.isArray(res.data)) return;
+        const list = res.data;
+        const bar = list.find(a => a.displayMode === 'bar') || list[0] || null;
+        const popup = list.find(a => a.displayMode === 'popup' && !wx.getStorageSync('ann_seen_' + a.id)) || null;
+        this.setData({
+          announcements: list,
+          barAnnouncement: bar,
+          popupAnnouncement: popup,
+          showAnnouncementPopup: !!popup
+        });
+      }
+    );
+  },
+
+  callServicePhone() {
+    const phone = (this.data.config && this.data.config.contactPhone) || '';
+    if (!phone) {
+      wx.showToast({ title: '暂未配置客服电话', icon: 'none' });
+      return;
+    }
+    wx.makePhoneCall({ phoneNumber: phone, fail: () => {} });
+  },
+
+  openAnnouncementDetail() {
+    const a = this.data.barAnnouncement;
+    if (!a) return;
+    this.setData({ popupAnnouncement: a, showAnnouncementPopup: true });
+  },
+
+  closeAnnouncementPopup() {
+    const a = this.data.popupAnnouncement;
+    if (a && a.id) wx.setStorageSync('ann_seen_' + a.id, 1);
+    this.setData({ showAnnouncementPopup: false });
+  },
+
+  onCkHomeAddress(e) {
+    this.setData({ ckHomeAddress: e.detail.value });
+  },
+
+  chooseWechatAddress() {
+    if (!wx.chooseAddress) {
+      wx.showToast({ title: '当前环境不支持微信地址簿，请手动输入', icon: 'none' });
+      return;
+    }
+    wx.chooseAddress({
+      success: res => {
+        const addr = [res.provinceName, res.cityName, res.countyName, res.detailInfo].filter(Boolean).join('');
+        this.setData({
+          ckHomeAddress: addr,
+          ckPatient: this.data.ckPatient || res.userName || '',
+          ckPhone: this.data.ckPhone || res.telNumber || ''
+        });
+      },
+      fail: () => {}
+    });
+  },
+
   loadStorefront(campusId) {
+    this.loadAnnouncements(campusId);
     if (!app.globalData.appid) return;
     app.api('/mp/storefront?appid=' + app.globalData.appid + '&campusId=' + encodeURIComponent(campusId || ''), 'GET', {}, res => {
       if (res.code !== 0 || !res.data) return;
@@ -827,11 +899,22 @@ Page({
       wx.showToast({ title: '联系电话格式不正确', icon: 'none' });
       return;
     }
-    if (!d.ckFloor.trim() || !d.ckRoom.trim() || !d.ckBedNo.trim()) {
-      wx.showToast({ title: '请按 楼层-房号-床号 三段填写床号', icon: 'none' });
-      return;
+    const isExpress = d.ckMode === 'express';
+    const homeAddress = (d.ckHomeAddress || '').trim();
+    let bedNo = '';
+    if (isExpress) {
+      if (homeAddress.length < 5) {
+        wx.showToast({ title: '请填写完整的出院居家收货地址（至少 5 字）', icon: 'none' });
+        return;
+      }
+      wx.setStorageSync('ck_home_address', homeAddress);
+    } else {
+      if (!d.ckFloor.trim() || !d.ckRoom.trim() || !d.ckBedNo.trim()) {
+        wx.showToast({ title: '请按 楼层-房号-床号 三段填写床号', icon: 'none' });
+        return;
+      }
+      bedNo = [d.ckFloor.trim(), d.ckRoom.trim(), d.ckBedNo.trim()].join('-');
     }
-    const bedNo = [d.ckFloor.trim(), d.ckRoom.trim(), d.ckBedNo.trim()].join('-');
     const items = d.cart.map(c => ({ productId: c.productId, qty: c.qty }));
     if (!items.length) {
       wx.showToast({ title: '购物车为空', icon: 'none' });
@@ -850,6 +933,7 @@ Page({
         patientName: d.ckPatient.trim(),
         contactPhone: d.ckPhone.trim(),
         bedNo,
+        homeAddress,
         departmentId: dept.id,
         deliveryMode: d.ckMode,
         payChannel: d.ckPayChannel,

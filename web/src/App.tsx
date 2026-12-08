@@ -26,12 +26,19 @@ import ServiceOrders from './pages/ServiceOrders';
 import Campuses from './pages/Campuses';
 import PermissionGrants from './pages/PermissionGrants';
 import Recommendations from './pages/Recommendations';
+import Compliance from './pages/Compliance';
+import ImportExport from './pages/ImportExport';
+import Pricing from './pages/Pricing';
+import MediaAssets from './pages/MediaAssets';
+import Announcements from './pages/Announcements';
+import RiderManage from './pages/RiderManage';
 
 type TabKey =
   | 'dashboard' | 'products' | 'orders' | 'returns' | 'whitelist' | 'config' | 'tenants' | 'profile'
   | 'deptPerf' | 'categories' | 'audience' | 'audit' | 'campuses' | 'grantManage'
   | 'merchants' | 'supply' | 'messages' | 'decoration' | 'storefront' | 'coupons'
-  | 'serviceOrders' | 'recommendations';
+  | 'serviceOrders' | 'recommendations'
+  | 'compliance' | 'importExport' | 'pricing' | 'media' | 'announcements' | 'riderManage';
 
 type GroupKey = 'overview' | 'catalog' | 'trade' | 'store' | 'finance' | 'org' | 'system';
 
@@ -77,7 +84,10 @@ const MENU_GROUPS: MenuGroup[] = [
     items: [
       { key: 'products', label: '商品与库存管理', shortLabel: '商品管理', perm: 'products' },
       { key: 'categories', label: '商品分类与合规属性', shortLabel: '分类合规', perm: 'categories' },
-      { key: 'supply', label: '供应链与库存台账', shortLabel: '供应链台账', perm: 'supply' }
+      { key: 'supply', label: '供应链与库存台账', shortLabel: '供应链台账', perm: 'supply' },
+      { key: 'compliance', label: '商品合规审核与效期', shortLabel: '合规效期', perm: 'compliance' },
+      { key: 'pricing', label: '价格管理与批量调价', shortLabel: '批量调价', perm: 'pricing' },
+      { key: 'importExport', label: '批量导入与数据导出', shortLabel: '导入导出', perm: 'importExport' }
     ]
   },
   {
@@ -87,7 +97,8 @@ const MENU_GROUPS: MenuGroup[] = [
     items: [
       { key: 'orders', label: '订单履约调度', shortLabel: '订单履约', perm: 'orders' },
       { key: 'returns', label: '退货与售后审核', shortLabel: '退货售后', perm: 'returns' },
-      { key: 'serviceOrders', label: '服务包履约中心', shortLabel: '服务包履约', perm: 'serviceOrders' }
+      { key: 'serviceOrders', label: '服务包履约中心', shortLabel: '服务包履约', perm: 'serviceOrders' },
+      { key: 'riderManage', label: '配送员与异常工单', shortLabel: '配送与异常', perm: 'riderManage' }
     ]
   },
   {
@@ -99,7 +110,9 @@ const MENU_GROUPS: MenuGroup[] = [
       { key: 'decoration', label: '小程序可视化装修', shortLabel: '页面装修', perm: 'decoration' },
       { key: 'coupons', label: '优惠券与满减营销', shortLabel: '优惠券营销', perm: 'coupons' },
       { key: 'recommendations', label: '病区推荐规则配置', shortLabel: '病区推荐', perm: 'config' },
-      { key: 'messages', label: '订阅消息与通知', shortLabel: '消息通知', perm: 'messages' }
+      { key: 'messages', label: '订阅消息与通知', shortLabel: '消息通知', perm: 'messages' },
+      { key: 'media', label: '媒体素材库', shortLabel: '素材库', perm: 'media' },
+      { key: 'announcements', label: '事务性公告管理', shortLabel: '事务性公告', perm: 'announcements' }
     ]
   },
   {
@@ -551,6 +564,12 @@ export default function App() {
           {current === 'config' && <Config {...common} />}
           {current === 'tenants' && <Tenants {...common} tenants={tenants} onChanged={bootstrap} />}
           {current === 'profile' && <Profile {...common} />}
+          {current === 'compliance' && <Compliance {...common} />}
+          {current === 'importExport' && <ImportExport {...common} />}
+          {current === 'pricing' && <Pricing {...common} />}
+          {current === 'media' && <MediaAssets {...common} />}
+          {current === 'announcements' && <Announcements {...common} />}
+          {current === 'riderManage' && <RiderManage {...common} />}
         </main>
       </div>
 

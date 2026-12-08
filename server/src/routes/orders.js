@@ -88,19 +88,27 @@ module.exports = function orderRoutes(app, ctx) {
     for (const it of items) {
       if (!Number.isInteger(it.qty) || it.qty <= 0) return fail(res, '商品数量必须是正整数');
     }
-    const patientName = String(b.patientName || '').trim();
-    const phone = String(b.contactPhone || '').trim();
-    const bedRaw = String(b.bedNo || '').trim();
-    const remark = String(b.remark || '').trim();
-    if (!patientName || !phone || !bedRaw) return fail(res, '请填写姓名、联系电话与床号');
-    if (patientName.length < 2 || patientName.length > 20) return fail(res, '收货人姓名需为 2–20 字符');
-    if (!/^1\d{10}$/.test(phone)) return fail(res, '联系电话格式不正确');
-    if (remark.length > 50) return fail(res, '备注不能超过 50 字');
-    const bed = normalizeBedNo(bedRaw);
-    if (!bed.ok) return fail(res, bed.message);
     const rawMode = b.deliveryMode;
     const mode = rawMode === undefined || rawMode === '' ? 'bed' : normalizeDeliveryMode(rawMode);
     if (!mode) return fail(res, '配送方式无效（配送到病床/快递到家/到店自取）');
+    const patientName = String(b.patientName || '').trim();
+    const phone = String(b.contactPhone || '').trim();
+    const bedRaw = String(b.bedNo || '').trim();
+    const homeAddress = String(b.homeAddress || '').trim();
+    const remark = String(b.remark || '').trim();
+    if (!patientName || !phone) return fail(res, '请填写姓名与联系电话');
+    if (patientName.length < 2 || patientName.length > 20) return fail(res, '收货人姓名需为 2–20 字符');
+    if (!/^1\d{10}$/.test(phone)) return fail(res, '联系电话格式不正确');
+    if (remark.length > 50) return fail(res, '备注不能超过 50 字');
+    let bed = { ok: true, std: '居家配送' };
+    if (mode === 'express') {
+      // FR-PAT-004：出院后快递到家，填写家庭地址，不再要求病区床号
+      if (homeAddress.length < 5) return fail(res, '请填写完整的出院居家收货地址（至少 5 字）');
+    } else {
+      if (!bedRaw) return fail(res, '请填写姓名、联系电话与床号');
+      bed = normalizeBedNo(bedRaw);
+      if (!bed.ok) return fail(res, bed.message);
+    }
     const dept = db.prepare('SELECT * FROM departments WHERE id=? AND tenant_id=?').get(b.departmentId, tid);
     if (!dept) return fail(res, '配送病区无效');
     if (dept.status === 'disabled') return fail(res, '该病区已停用，请选择其他病区');
@@ -215,7 +223,7 @@ module.exports = function orderRoutes(app, ctx) {
         serviceStatus,
         fmt(new Date())
       );
-      db.prepare('UPDATE orders SET idempotency_key=?,remark=?,locked_at=? WHERE id=?').run(idem, remark, fmt(new Date()), id);
+      db.prepare('UPDATE orders SET idempotency_key=?,remark=?,home_address=?,locked_at=? WHERE id=?').run(idem, remark, homeAddress, fmt(new Date()), id);
       if (userCouponId) {
         db.prepare("UPDATE user_coupons SET status='used',used_at=?,order_id=? WHERE id=?").run(fmt(new Date()), id, userCouponId);
         db.prepare('UPDATE coupons SET used=used+1 WHERE id=?').run(templateCouponId);

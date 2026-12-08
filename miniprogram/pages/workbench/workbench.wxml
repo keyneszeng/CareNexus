@@ -38,6 +38,13 @@
       </view>
     </view>
 
+    <!-- FR-NTC-001/002：事务性公告顶部通知条 -->
+    <view wx:if="{{barAnnouncement}}" class="ann-bar ann-{{barAnnouncement.level || 'normal'}}" bindtap="openAnnouncementDetail">
+      <text class="ann-tag">{{barAnnouncement.level === 'urgent' ? '紧急公告' : barAnnouncement.level === 'important' ? '重要通知' : '院内公告'}}</text>
+      <text class="ann-text">{{barAnnouncement.title}}：{{barAnnouncement.content}}</text>
+      <text class="ann-arrow">›</text>
+    </view>
+
     <!-- 配送状态细条：病区 / 床号仍常驻可切换 -->
     <view class="ward-strip">
       <view class="ward-strip-main">
@@ -502,6 +509,9 @@
     <view wx:if="{{role === 'user'}}" class="card me-links">
       <view class="me-link" data-k="orders" bindtap="switchTab"><text class="me-link-icon">📋</text><text>我的订单</text><text class="me-link-arrow">›</text></view>
       <view class="me-link" data-k="service" bindtap="switchTab"><text class="me-link-icon">🩺</text><text>服务包</text><text class="me-link-arrow">›</text></view>
+      <view wx:if="{{barAnnouncement}}" class="me-link" bindtap="openAnnouncementDetail"><text class="me-link-icon">📢</text><text>院内事务性公告</text><text class="me-link-arrow">›</text></view>
+      <view class="me-link" bindtap="callServicePhone"><text class="me-link-icon">📞</text><text>客服电话（{{config.serviceHours || '08:00-21:00'}}）</text><text class="me-link-arrow">›</text></view>
+      <button class="me-link me-contact-btn" open-type="contact"><text class="me-link-icon">💬</text><text>在线微信客服</text><text class="me-link-arrow">›</text></button>
     </view>
 
     <view wx:if="{{role !== 'user'}}" class="card">
@@ -558,6 +568,21 @@
     </view>
   </view>
 
+  <!-- ============ 弹窗：事务性公告强提醒（FR-NTC-002） ============ -->
+  <view wx:if="{{showAnnouncementPopup && popupAnnouncement}}" class="mask center notice-mask">
+    <view class="notice-card">
+      <view class="ann-modal-head">
+        <text class="ann-tag ann-tag-{{popupAnnouncement.level || 'normal'}}">{{popupAnnouncement.level === 'urgent' ? '紧急公告' : popupAnnouncement.level === 'important' ? '重要通知' : '院内公告'}}</text>
+        <text class="notice-title">{{popupAnnouncement.title}}</text>
+      </view>
+      <view class="ann-modal-body">{{popupAnnouncement.content}}</view>
+      <view wx:if="{{popupAnnouncement.startAt || popupAnnouncement.endAt}}" class="muted" style="margin-top: 12rpx;">
+        生效时段：{{popupAnnouncement.startAt || '立即生效'}} ~ {{popupAnnouncement.endAt || '长期有效'}}
+      </view>
+      <button class="btn primary" style="margin-top: 24rpx;" bindtap="closeAnnouncementPopup">我已知晓</button>
+    </view>
+  </view>
+
   <!-- ============ 弹窗：结算 ============ -->
   <view wx:if="{{showCheckout}}" class="mask">
     <view class="sheet">
@@ -577,7 +602,19 @@
         <text class="label">联系电话 <text class="req">*</text></text>
         <input id="ck-phone" class="input" type="number" maxlength="11" placeholder="配送员联系您需要" value="{{ckPhone}}" bindinput="onCkPhone" />
       </view>
-      <view style="margin-top: 16rpx;">
+      <view class="row mode-row" style="margin-top: 20rpx;">
+        <view wx:for="{{deliveryOptions}}" wx:key="value"
+          class="mode {{ckMode === item.value ? 'on' : ''}} {{item.disabled ? 'disabled' : ''}}"
+          data-mode="{{item.value}}" data-disabled="{{item.disabled}}" bindtap="setMode">{{item.label}}</view>
+      </view>
+      <view wx:if="{{ckMode === 'express'}}" style="margin-top: 16rpx;">
+        <view class="row" style="margin-bottom: 8rpx;">
+          <text class="label" style="margin-bottom: 0;">出院居家收货地址 <text class="req">*</text></text>
+          <text class="addr-pick-btn" bindtap="chooseWechatAddress">微信一键填入 ›</text>
+        </view>
+        <textarea class="input home-addr-input" placeholder="省市区、街道小区及门牌号（出院居家快递到家无需填病区床号）" value="{{ckHomeAddress}}" bindinput="onCkHomeAddress" auto-height />
+      </view>
+      <view wx:else style="margin-top: 16rpx;">
         <text class="label">床号（楼层 - 房号 - 床号）<text class="req">*</text></text>
         <view class="bed-row">
           <input class="input bed" placeholder="楼层" value="{{ckFloor}}" bindinput="onCkFloor" />
@@ -587,11 +624,6 @@
           <input class="input bed" placeholder="床号" value="{{ckBedNo}}" bindinput="onCkBedNo" />
         </view>
         <view class="muted">如 9-17-13；禁止纯自由文本，便于配送员准确找床</view>
-      </view>
-      <view class="row mode-row" style="margin-top: 20rpx;">
-        <view wx:for="{{deliveryOptions}}" wx:key="value"
-          class="mode {{ckMode === item.value ? 'on' : ''}} {{item.disabled ? 'disabled' : ''}}"
-          data-mode="{{item.value}}" data-disabled="{{item.disabled}}" bindtap="setMode">{{item.label}}</view>
       </view>
       <view wx:if="{{ckMode !== 'pickup' && minOrderAmount > 0}}" class="muted" style="margin-top: 8rpx;">本病区起送金额 ¥{{minOrderAmount}}，未达不可下单</view>
       <view class="muted" style="margin-top: 12rpx;">配送至：{{departments[deptIdx].name}}（{{campuses[campusIdx].name}}）</view>

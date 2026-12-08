@@ -36,12 +36,34 @@ export default function Messages({ tick, refresh }: { user: { role: string }; co
   const [saving, setSaving] = useState(false);
   const [delTarget, setDelTarget] = useState<MessageTemplate | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [subs, setSubs] = useState<{ id: string; openid: string; scene: string; unsubscribed: boolean; weeklyLimit: number; updatedAt: string }[]>([]);
+  const [subOpenid, setSubOpenid] = useState('');
+  const [subLimit, setSubLimit] = useState('2');
 
   const load = () => {
     api<MessageTemplate[]>('/message/templates').then(j => j.code === 0 && setTpls(j.data));
     api<MessageLog[]>('/message/logs').then(j => j.code === 0 && setLogs(j.data));
+    api<typeof subs>('/message/subscriptions').then(j => j.code === 0 && setSubs(j.data));
   };
   useEffect(load, [tick]);
+
+  const retryLog = async (id: number) => {
+    const j = await api(`/message/logs/${id}/retry`, { method: 'POST' });
+    if (j.code !== 0) return toast(j.message, 'error');
+    toast('已触发消息重发', 'success');
+    load();
+  };
+
+  const toggleSub = async (openid: string, scene: string, unsubscribed: boolean, weeklyLimit = 2) => {
+    const j = await api('/message/subscriptions/toggle', {
+      method: 'POST',
+      body: { openid, scene, unsubscribed, weeklyLimit }
+    });
+    if (j.code !== 0) return toast(j.message, 'error');
+    toast(unsubscribed ? '已设置退订拦截' : '已恢复订阅发送', 'success');
+    setSubOpenid('');
+    load();
+  };
 
   const titleOf = (scene: string, customTitle?: string) => customTitle || SCENE_LABEL[scene] || scene;
 
@@ -229,12 +251,68 @@ export default function Messages({ tick, refresh }: { user: { role: string }; co
                     {l.status === 'enabled' ? '已推送' : '演练记录'}
                   </Tag>
                 </td>
-                <td className="px-3 py-2 border-b border-slate-100">{l.createdAt}</td>
+                <td className="px-3 py-2 border-b border-slate-100 whitespace-nowrap">
+                  <span>{l.createdAt}</span>
+                  <button onClick={() => retryLog(l.id)} className="ml-2 text-[11px] text-sky-600 hover:underline">重试</button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
         {logs.length === 0 && <Empty text="暂无推送记录；订单流转后将自动记录" />}
+      </div>
+
+
+      <div className={CARD + ' space-y-3'}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">退订状态与周频次管控（PRD FR-MSG-003 / FR-PAT-003）</h3>
+            <p className="text-xs text-slate-500 mt-0.5">退订用户立即拦截不再推送，随访等场景默认每周 ≤ 2 条，可随时恢复订阅。</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <input value={subOpenid} onChange={e => setSubOpenid(e.target.value)} placeholder="用户 openid / 手机号" className={INPUT + ' !w-44'} />
+            <input type="number" value={subLimit} onChange={e => setSubLimit(e.target.value)} className={INPUT + ' !w-20'} title="每周上限条数" />
+            <button onClick={() => subOpenid.trim() && toggleSub(subOpenid.trim(), 'all', true, parseInt(subLimit, 10) || 2)} className={BTN.ghost}>
+              设为退订
+            </button>
+          </div>
+        </div>
+        {subs.length === 0 ? (
+          <Empty text="暂无用户退订或频次管控记录" />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-100 text-left text-slate-500">
+                  <th className="py-2 pr-3">用户标识</th>
+                  <th className="py-2 pr-3">场景</th>
+                  <th className="py-2 pr-3">周频次上限</th>
+                  <th className="py-2 pr-3">状态</th>
+                  <th className="py-2 text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {subs.map(item => (
+                  <tr key={item.id}>
+                    <td className="py-2 pr-3 font-mono">{item.openid}</td>
+                    <td className="py-2 pr-3">{item.scene}</td>
+                    <td className="py-2 pr-3">{item.weeklyLimit} 条/周</td>
+                    <td className="py-2 pr-3">
+                      <Tag cls={item.unsubscribed ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}>
+                        {item.unsubscribed ? '已退订' : '正常订阅'}
+                      </Tag>
+                    </td>
+                    <td className="py-2 text-right">
+                      <button onClick={() => toggleSub(item.openid, item.scene, !item.unsubscribed, item.weeklyLimit)} className={BTN.ghost}>
+                        {item.unsubscribed ? '恢复订阅' : '退订'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {form && (

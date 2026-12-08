@@ -119,7 +119,13 @@ const CONFIG_MODULES = [
   { key: 'coupons', label: '优惠券营销' },
   { key: 'serviceOrders', label: '服务包履约' },
   { key: 'audience', label: '人群与职工专区' },
-  { key: 'grantManage', label: '权限下发配置' }
+  { key: 'grantManage', label: '权限下发配置' },
+  { key: 'compliance', label: '商品合规审核与效期' },
+  { key: 'importExport', label: '批量导入与数据导出' },
+  { key: 'pricing', label: '价格管理与批量调价' },
+  { key: 'media', label: '媒体素材库' },
+  { key: 'announcements', label: '事务性公告管理' },
+  { key: 'riderManage', label: '配送员管理与异常工单' }
 ];
 const PERM_PATHS = [
   [/^\/api\/v1\/tenant\/(campuses|departments)/, 'campusManage'],
@@ -145,7 +151,17 @@ const PERM_PATHS = [
   [/^\/api\/v1\/recommendation-rules/, 'config'],
   [/^\/api\/v1\/rebate-bills/, 'deptPerf'],
   [/^\/api\/v1\/analytics/, 'dashboard'],
-  [/^\/api\/v1\/audience/, 'audience']
+  [/^\/api\/v1\/audience/, 'audience'],
+  [/^\/api\/v1\/compliance/, 'compliance'],
+  [/^\/api\/v1\/import-export/, 'importExport'],
+  [/^\/api\/v1\/pricing/, 'pricing'],
+  [/^\/api\/v1\/media/, 'media'],
+  [/^\/api\/v1\/announcements/, 'announcements'],
+  [/^\/api\/v1\/riders\/(manage|shifts)/, 'riderManage'],
+  [/^\/api\/v1\/order-exceptions/, 'riderManage'],
+  [/^\/api\/v1\/login-logs/, 'audit'],
+  [/^\/api\/v1\/inbound-orders/, 'supply'],
+  [/^\/api\/v1\/patient\//, 'config']
 ];
 function permOfPath(p) {
   const hit = PERM_PATHS.find(([re]) => re.test(String(p || '')));

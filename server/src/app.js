@@ -53,6 +53,12 @@ require('./routes/coupons.js')(app, ctx); // 优惠券营销
 require('./routes/service-orders.js')(app, ctx); // 服务包履约
 require('./routes/rider.js')(app, ctx); // 独立骑手端
 require('./routes/delivery-provider.js')(app, ctx); // 外部配送系统对接
+require('./routes/compliance.js')(app, ctx); // PRD v1.3 合规审核、禁用词与批号效期 FEFO
+require('./routes/import-export.js')(app, ctx); // PRD v1.3 批量导入与带水印导出
+require('./routes/pricing.js')(app, ctx); // PRD v1.3 价格管理与批量调价回滚
+require('./routes/media.js')(app, ctx); // PRD v1.3 媒体素材库与防误删校验
+require('./routes/announcements.js')(app, ctx); // PRD v1.3 事务性公告管理
+require('./routes/rider-manage.js')(app, ctx); // PRD v1.3 配送员排班考核、异常工单与登录日志
 
 // ================= 错误处理 =================
 app.use((req, res) => fail(res, '接口不存在', 404));

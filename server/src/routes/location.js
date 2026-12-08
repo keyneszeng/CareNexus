@@ -110,7 +110,7 @@ module.exports = function locationRoutes(app, ctx) {
   app.post('/api/v1/auth/password', auth, requireRole(...STAFF_ROLES), (req, res) => {
     const { oldPassword, newPassword, smsCode } = req.body || {};
     if (!oldPassword || !newPassword || !smsCode) return fail(res, '请完整填写原密码、新密码与验证码');
-    if (String(newPassword).length < 6) return fail(res, '新密码至少 6 位');
+    if (!/^(?=.*[A-Za-z])(?=.*\d).{8,32}$/.test(String(newPassword))) return fail(res, '新密码需为 8–32 位且同时包含字母与数字（FR-SEC-002）');
     const table = req.user.type === 'platform' ? 'platform_accounts' : 'staff';
     const row = db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(req.user.id);
     if (!row) return fail(res, '账号不存在', 404);

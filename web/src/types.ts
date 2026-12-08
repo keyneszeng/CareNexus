@@ -35,6 +35,12 @@ export interface Perms {
   config: boolean;
   tenants: boolean;
   deliveries: boolean;
+  compliance: boolean;
+  importExport: boolean;
+  pricing: boolean;
+  media: boolean;
+  announcements: boolean;
+  riderManage: boolean;
 }
 
 // 病区四级树：院区 → 楼栋 → 楼层 → 病区；独立字段 + 业务属性 + 版本
@@ -615,4 +621,155 @@ export interface ServiceVisit {
   content: string;
   staffName: string;
   nextPlan: string;
+}
+
+// ===== PRD v1.3 补齐模块类型 =====
+export interface ForbiddenWord {
+  id: string;
+  tenantId: string;
+  word: string;
+  category: string;
+  createdBy: string;
+  createdAt: string;
+}
+export interface ComplianceReviewItem {
+  id: string;
+  sku: string;
+  name: string;
+  category: string;
+  spec: string;
+  price: number;
+  costPrice: number;
+  status: string;
+  reviewStatus: string;
+  submittedBy: string;
+  reviewedBy: string;
+  qualificationNo: string;
+  certExpireAt: string;
+  certDaysLeft: number | null;
+  certAlert: boolean;
+  offShelfReason: string;
+}
+export interface InventoryLot {
+  id: string;
+  campusId: string;
+  campusName: string;
+  productId: string;
+  productName: string;
+  sku: string;
+  lotNo: string;
+  productionDate: string;
+  expireDate: string;
+  qty: number;
+  lockedQty: number;
+  status: string;
+  daysLeft: number;
+  expired: boolean;
+  nearExpiry: boolean;
+}
+export interface ImportExportLog {
+  id: string;
+  actionType: 'import' | 'export';
+  target: string;
+  filename: string;
+  totalRows: number;
+  successRows: number;
+  failRows: number;
+  watermark: string;
+  operator: string;
+  status: string;
+  createdAt: string;
+}
+export interface PricePreviewItem {
+  productId: string;
+  sku: string;
+  name: string;
+  category: string;
+  oldPrice: number;
+  newPrice: number;
+  delta: number;
+  costPrice: number;
+  marginPct: number | null;
+  marginWarning: boolean;
+}
+export interface PriceAdjustment {
+  id: string;
+  targetType: string;
+  targetId: string;
+  adjustType: string;
+  adjustValue: number;
+  affectedCount: number;
+  reason: string;
+  status: string;
+  operator: string;
+  createdAt: string;
+  rolledBackAt: string;
+  snapshot: { productId: string; sku: string; name: string; oldPrice: number; newPrice: number }[];
+}
+export interface MediaAsset {
+  id: string;
+  name: string;
+  category: string;
+  url: string;
+  sizeBytes: number;
+  mimeType: string;
+  uploadedBy: string;
+  createdAt: string;
+}
+export interface AnnouncementItem {
+  id: string;
+  campusId: string;
+  campusName: string;
+  title: string;
+  content: string;
+  level: 'normal' | 'important' | 'urgent';
+  displayMode: 'bar' | 'popup';
+  startAt: string;
+  endAt: string;
+  status: 'active' | 'inactive';
+  createdBy: string;
+  createdAt: string;
+}
+export interface RiderManageItem {
+  id: string;
+  name: string;
+  phone: string;
+  status: string;
+  scopes: { campusId: string; campusName: string; departmentId: string; deptName: string }[];
+  shiftDate: string;
+  shiftSlot: string;
+  onlineStatus: 'online' | 'busy' | 'offline';
+  maxLoad: number;
+  activeLoad: number;
+  deliveredCount: number;
+  avgDeliveryMin: number;
+  onTimeRate: number;
+  exceptionCount: number;
+}
+export interface OrderExceptionItem {
+  id: string;
+  orderId: string;
+  patientName: string;
+  bedNo: string;
+  exceptionType: string;
+  responsibility: string;
+  resolution: string;
+  compensationAmount: number;
+  note: string;
+  status: string;
+  operator: string;
+  createdAt: string;
+  resolvedAt: string;
+}
+export interface LoginLogItem {
+  id: number;
+  tenantId: string;
+  accountId: string;
+  phone: string;
+  role: string;
+  ip: string;
+  userAgent: string;
+  success: boolean;
+  message: string;
+  createdAt: string;
 }

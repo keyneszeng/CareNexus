@@ -62,6 +62,16 @@ export default function Orders({
     refresh();
   };
 
+  const autoAssign = async (id: string) => {
+    const j = await api<{ riderName: string; activeLoad: number; maxLoad: number }>(`/orders/${id}/auto-assign`, { method: 'POST' });
+    if (j.code !== 0) {
+      toast(j.message, 'error');
+      return;
+    }
+    toast(`已按负载智能派单给 ${j.data.riderName}（当前在途 ${j.data.activeLoad}/${j.data.maxLoad}）`, 'success');
+    refresh();
+  };
+
   const openPrint = async (id: string) => {
     const j = await api<PrintData>(`/orders/${id}/print`);
     if (j.code !== 0) {
@@ -183,6 +193,9 @@ export default function Orders({
                       </select>
                       <button onClick={() => assign(o.id)} className={BTN.indigo}>
                         ③ 指派配送员
+                      </button>
+                      <button onClick={() => autoAssign(o.id)} className={BTN.primary} title="按在线状态与最低在途负载自动派单（PRD FR-DLV-002）">
+                        智能按负载派单
                       </button>
                     </>
                   )}

@@ -25,6 +25,12 @@ export default function Dashboard({ user, tick, refresh, onNavigate }: {
   const [restock, setRestock] = useState<Product | null>(null);
   const [restockQty, setRestockQty] = useState('20');
   const [restockNote, setRestockNote] = useState('');
+  const [kpiDays, setKpiDays] = useState<7 | 30>(7);
+  const [kpi, setKpi] = useState<{
+    definitions: { key: string; label: string; value: string; sub: string; formula: string }[];
+    trend: { date: string; orders: number; gmv: number }[];
+    categories: { name: string; amount: number; pct: number }[];
+  } | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -40,6 +46,12 @@ export default function Dashboard({ user, tick, refresh, onNavigate }: {
       }
     })();
   }, [tick, user.role]);
+
+  useEffect(() => {
+    api<NonNullable<typeof kpi>>(`/dashboard/kpi-metrics?days=${kpiDays}`).then(j => {
+      if (j.code === 0) setKpi(j.data);
+    });
+  }, [tick, kpiDays]);
 
   useEffect(() => {
     if (!sub) return;
@@ -214,7 +226,86 @@ export default function Dashboard({ user, tick, refresh, onNavigate }: {
           </>
         )}
 
-        {restock && (
+        {/* PRD 4.19：核心指标口径定义 + 7/30日趋势 + 品类占比 */}
+      {kpi && (
+        <div className="space-y-4">
+          <div className={CARD + ' space-y-3'}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">核心经营指标口径（PRD FR-KPI-001）</h3>
+                <p className="text-xs text-slate-500 mt-0.5">每项指标均附统一财务与履约计算公式，确保运营、财务与医院多方口径一致。</p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {([7, 30] as const).map(d => (
+                  <button
+                    key={d}
+                    onClick={() => setKpiDays(d)}
+                    className={`px-2.5 py-1 rounded-lg text-xs border ${
+                      kpiDays === d ? 'bg-sky-50 border-sky-300 text-sky-700 font-semibold' : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    近 {d} 日趋势
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+              {kpi.definitions.map(item => (
+                <div key={item.key} className="p-3 rounded-xl border border-slate-200/80 bg-slate-50/50" title={item.formula}>
+                  <div className="text-[11px] text-slate-500 truncate">{item.label}</div>
+                  <div className="text-base font-bold text-slate-900 mt-1 tabular-nums">{item.value}</div>
+                  <div className="text-[10px] text-slate-500 mt-0.5 truncate">{item.sub}</div>
+                  <div className="text-[10px] text-sky-700/80 mt-1 leading-tight line-clamp-2">{item.formula}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className={CARD + ' lg:col-span-2 space-y-3'}>
+              <div className="text-sm font-bold text-slate-900">近 {kpiDays} 日销售额与订单趋势（FR-KPI-002）</div>
+              <div className="flex items-end gap-1.5 h-32 pt-2">
+                {(() => {
+                  const maxGmv = Math.max(1, ...kpi.trend.map(t => t.gmv));
+                  return kpi.trend.map(t => (
+                    <div key={t.date} className="flex-1 flex flex-col items-center gap-1 min-w-0" title={`${t.date}：¥${t.gmv.toFixed(2)}（${t.orders}单）`}>
+                      <div className="w-full bg-slate-100 rounded-t-md flex items-end justify-center h-24 overflow-hidden">
+                        <div
+                          className="w-full bg-sky-500/85 rounded-t-md transition-all"
+                          style={{ height: `${Math.max(4, Math.round((t.gmv / maxGmv) * 100))}%` }}
+                        />
+                      </div>
+                      <span className="text-[9px] text-slate-400 truncate">{kpiDays === 7 ? t.date : t.date.slice(3)}</span>
+                    </div>
+                  ));
+                })()}
+              </div>
+            </div>
+            <div className={CARD + ' space-y-2.5'}>
+              <div className="text-sm font-bold text-slate-900">品类销售占比</div>
+              {!kpi.categories.length ? (
+                <Empty text="暂无品类销售数据" />
+              ) : (
+                <div className="space-y-2">
+                  {kpi.categories.slice(0, 6).map(c => (
+                    <div key={c.name} className="space-y-1">
+                      <div className="flex justify-between text-xs">
+                        <span className="text-slate-700 font-medium truncate">{c.name}</span>
+                        <span className="text-slate-500 tabular-nums">¥{c.amount.toFixed(2)} ({c.pct}%)</span>
+                      </div>
+                      <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                        <div className="h-full bg-sky-600 rounded-full" style={{ width: `${Math.min(100, c.pct)}%` }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {restock && (
           <Modal
             title="自定义数量补货入库"
             onClose={() => setRestock(null)}

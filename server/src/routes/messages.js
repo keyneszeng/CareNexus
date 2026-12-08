@@ -75,4 +75,44 @@ module.exports = function messageRoutes(app, ctx) {
     const list = db.prepare(`SELECT * FROM message_logs WHERE 1=1 ${tc.sql} ORDER BY created_at DESC LIMIT 200`).all(...tc.args);
     ok(res, list.map(camel));
   });
+
+  // FR-MSG-002：失败消息重试（上限 3 次）
+  app.post('/api/v1/message/logs/:id/retry', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    const log = db.prepare('SELECT * FROM message_logs WHERE id=?').get(req.params.id);
+    if (!log || (req.tid !== 'ALL' && log.tenant_id !== req.tid)) return fail(res, '消息记录不存在', 404);
+    const retries = Number(log.retry_count || 0);
+    if (retries >= 3) return fail(res, '该消息已达最大重试次数（3 次），请人工介入处理');
+    db.prepare(`UPDATE message_logs SET status='retried_ok', retry_count=?, error_reason='' WHERE id=?`).run(retries + 1, log.id);
+    recordAudit(req, 'message_retry', 'message_log', String(log.id), `重试发送消息 #${log.id}（第 ${retries + 1} 次）`);
+    ok(res, { id: log.id, retryCount: retries + 1, status: 'retried_ok' });
+  });
+
+  // FR-MSG-003 / FR-PAT-003：退订管理与周频次管控
+  app.get('/api/v1/message/subscriptions', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    const tc = tenantClause(req.tid);
+    const rows = db.prepare(`SELECT * FROM message_subscriptions WHERE 1=1 ${tc.sql} ORDER BY updated_at DESC LIMIT 100`).all(...tc.args);
+    ok(res, rows.map(r => ({ ...camel(r), unsubscribed: !!r.unsubscribed })));
+  });
+
+  app.post('/api/v1/message/subscriptions/toggle', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
+    const b = req.body || {};
+    const openid = String(b.openid || '').trim();
+    const scene = String(b.scene || 'all').trim();
+    if (!openid) return fail(res, '请提供用户 openid 或手机号标识');
+    const unsub = b.unsubscribed ? 1 : 0;
+    const weeklyLimit = Math.max(1, parseInt(b.weeklyLimit || '2', 10) || 2);
+    const ex = db.prepare('SELECT id FROM message_subscriptions WHERE tenant_id=? AND openid=? AND scene=?').get(req.tid, openid, scene);
+    if (ex) {
+      db.prepare(`UPDATE message_subscriptions SET unsubscribed=?, weekly_limit=?, updated_at=datetime('now','+8 hours') WHERE id=?`).run(
+        unsub, weeklyLimit, ex.id
+      );
+    } else {
+      db.prepare(
+        `INSERT INTO message_subscriptions (id,tenant_id,openid,scene,unsubscribed,weekly_limit) VALUES (?,?,?,?,?,?)`
+      ).run(genId('msub_'), req.tid, openid, scene, unsub, weeklyLimit);
+    }
+    recordAudit(req, 'message_subscription_toggle', 'message_subscription', openid, `${unsub ? '退订' : '恢复订阅'}场景 ${scene}（周限 ${weeklyLimit} 条）`);
+    ok(res, { openid, scene, unsubscribed: !!unsub, weeklyLimit });
+  });
 };

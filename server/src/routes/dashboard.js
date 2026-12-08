@@ -128,4 +128,96 @@ module.exports = function dashboardRoutes(app, ctx) {
       : [];
     ok(res, { products, logs });
   });
+
+  // FR-KPI-001 / FR-KPI-002：指标口径公式定义 + 7/30日趋势 + 品类占比
+  app.get('/api/v1/dashboard/kpi-metrics', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    const s = dashboardScope(req);
+    const days = parseInt(req.query.days, 10) === 30 ? 30 : 7;
+    const allOrders = db.prepare(`SELECT * FROM orders o WHERE o.status!='cancelled' ${s.osql}`).all(...s.oargs);
+    const gmvWithFee = allOrders.reduce((acc, o) => acc + Number(o.total_amount || 0), 0);
+    const gmvGoods = allOrders.reduce((acc, o) => acc + Number(o.goods_amount || 0), 0);
+    const refunded = db
+      .prepare(`SELECT COALESCE(SUM(r.refund_amount),0) s FROM returns r WHERE r.status='refund_succeeded' ${s.rsql}`)
+      .get(...s.rargs).s;
+    const netSales = Math.max(0, gmvWithFee - refunded);
+    const aov = allOrders.length ? gmvWithFee / allOrders.length : 0;
+
+    // 履约准时率（已送达且 <= 45 分钟）
+    const delivered = allOrders.filter(o => ['delivered', 'completed'].includes(o.status));
+    let onTime = 0;
+    delivered.forEach(o => {
+      const a = Date.parse(o.created_at);
+      const b = Date.parse(o.delivered_at);
+      if (!Number.isFinite(a) || !Number.isFinite(b) || (b - a) / 60000 <= 45) onTime++;
+    });
+    const fulfillmentRate = delivered.length ? Math.round((onTime / delivered.length) * 1000) / 10 : 100;
+    const refundRate = gmvWithFee > 0 ? Math.round((refunded / gmvWithFee) * 1000) / 10 : 0;
+
+    // 复购率（下单 >= 2 次的顾客 / 总下单顾客）
+    const buyerCnt = new Map();
+    allOrders.forEach(o => {
+      const k = o.openid || o.contact_phone || o.patient_name;
+      if (k) buyerCnt.set(k, (buyerCnt.get(k) || 0) + 1);
+    });
+    const repeatBuyers = [...buyerCnt.values()].filter(c => c >= 2).length;
+    const repurchaseRate = buyerCnt.size ? Math.round((repeatBuyers / buyerCnt.size) * 1000) / 10 : 0;
+
+    // 缺货率（在售商品 stock=0 / 在售总数）
+    const onSaleTotal = db.prepare(`SELECT COUNT(*) c FROM products p WHERE p.status='on_sale' ${s.psql}`).get(...s.pargs).c;
+    const outOfStock = db.prepare(`SELECT COUNT(*) c FROM products p WHERE p.status='on_sale' AND p.stock<=0 ${s.psql}`).get(...s.pargs).c;
+    const stockoutRate = onSaleTotal ? Math.round((outOfStock / onSaleTotal) * 1000) / 10 : 0;
+
+    // 近 N 日趋势
+    const trend = [];
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(Date.now() + 8 * 3600000 - i * 86400000).toISOString().slice(0, 10);
+      const dayOrders = allOrders.filter(o => String(o.created_at || '').startsWith(d));
+      trend.push({
+        date: d.slice(5),
+        orders: dayOrders.length,
+        gmv: Math.round(dayOrders.reduce((acc, o) => acc + Number(o.total_amount || 0), 0) * 100) / 100
+      });
+    }
+
+    // 品类销售占比
+    const catMap = new Map();
+    const orderIds = allOrders.map(o => o.id);
+    if (orderIds.length) {
+      const ph = orderIds.map(() => '?').join(',');
+      const items = db
+        .prepare(
+          `SELECT oi.qty, oi.price, COALESCE(p.category, '其他') category
+           FROM order_items oi LEFT JOIN products p ON p.id=oi.product_id
+           WHERE oi.order_id IN (${ph})`
+        )
+        .all(...orderIds);
+      items.forEach(it => {
+        const amt = Number(it.qty) * Number(it.price);
+        catMap.set(it.category, (catMap.get(it.category) || 0) + amt);
+      });
+    }
+    const catTotal = [...catMap.values()].reduce((a, b) => a + b, 0) || 1;
+    const categories = [...catMap.entries()]
+      .map(([name, amount]) => ({
+        name,
+        amount: Math.round(amount * 100) / 100,
+        pct: Math.round((amount / catTotal) * 1000) / 10
+      }))
+      .sort((a, b) => b.amount - a.amount);
+
+    ok(res, {
+      days,
+      definitions: [
+        { key: 'gmv', label: 'GMV（含配送费）', value: `¥${gmvWithFee.toFixed(2)}`, sub: `不含配送费 ¥${gmvGoods.toFixed(2)}`, formula: '非取消订单实付总额合计（下单时点统计）' },
+        { key: 'netSales', label: '净销售额', value: `¥${netSales.toFixed(2)}`, sub: `累计退款 ¥${refunded.toFixed(2)}`, formula: '净销售额 = GMV − 退款成功金额' },
+        { key: 'aov', label: '客单价（AOV）', value: `¥${aov.toFixed(2)}`, sub: `有效订单 ${allOrders.length} 笔`, formula: '客单价 = GMV ÷ 有效订单数' },
+        { key: 'fulfillmentRate', label: '履约准时率', value: `${fulfillmentRate}%`, sub: `已送达 ${delivered.length} 笔`, formula: '45分钟内送达订单数 ÷ 已送达总订单数' },
+        { key: 'refundRate', label: '退款率', value: `${refundRate}%`, sub: `按金额口径`, formula: '退款成功金额 ÷ GMV × 100%' },
+        { key: 'repurchaseRate', label: '顾客复购率', value: `${repurchaseRate}%`, sub: `复购 ${repeatBuyers}/${buyerCnt.size} 人`, formula: '下单 ≥2 次顾客数 ÷ 下单去重顾客数' },
+        { key: 'stockoutRate', label: '在售缺货率', value: `${stockoutRate}%`, sub: `缺货 ${outOfStock}/${onSaleTotal} SKU`, formula: '库存为 0 的在售 SKU 数 ÷ 在售 SKU 总数' }
+      ],
+      trend,
+      categories
+    });
+  });
 };
