@@ -10,12 +10,10 @@ const BILL_STATUS: Record<string, { label: string; cls: string }> = {
 };
 
 /** 多商户与结算：自营 / 入驻店铺、店铺等级、分成账期、月结账单（评审文档 P1-1） */
-export default function Merchants({ user, tick, refresh }: {
-  user: { role: string }; config: unknown; tick: number; refresh: () => void;
-}) {
+export default function Merchants({ user, tick, refresh }: { user: { role: string }; config: unknown; tick: number; refresh: () => void }) {
   const [list, setList] = useState<Merchant[]>([]);
   const [bills, setBills] = useState<SettlementBill[]>([]);
-  const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
+  const [period, setPeriod] = useState(new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 7));
   const [form, setForm] = useState(false);
   const [name, setName] = useState('');
   const [type, setType] = useState('partner');
@@ -29,14 +27,32 @@ export default function Merchants({ user, tick, refresh }: {
 
   const act = async (path: string, method: string, body: unknown = {}, msg = '操作成功') => {
     const j = await api(path, { method, body });
-    if (j.code !== 0) { toast(j.message, 'error'); return; }
-    toast(msg, 'success'); refresh(); load();
+    if (j.code !== 0) {
+      toast(j.message, 'error');
+      return;
+    }
+    toast(msg, 'success');
+    refresh();
+    load();
   };
   const create = async () => {
-    if (!name.trim()) { toast('请填写店铺名称', 'error'); return; }
-    const j = await api('/merchants', { method: 'POST', body: { name: name.trim(), type, commissionRate: Number(rate), level: 'standard' } });
-    if (j.code !== 0) { toast(j.message, 'error'); return; }
-    toast('店铺已创建', 'success'); setForm(false); setName(''); refresh(); load();
+    if (!name.trim()) {
+      toast('请填写店铺名称', 'error');
+      return;
+    }
+    const j = await api('/merchants', {
+      method: 'POST',
+      body: { name: name.trim(), type, commissionRate: Number(rate), level: 'standard' }
+    });
+    if (j.code !== 0) {
+      toast(j.message, 'error');
+      return;
+    }
+    toast('店铺已创建', 'success');
+    setForm(false);
+    setName('');
+    refresh();
+    load();
   };
 
   return (
@@ -46,14 +62,21 @@ export default function Merchants({ user, tick, refresh }: {
           <h2 className="text-base font-bold text-slate-900">多商户店铺与结算中心</h2>
           <p className="text-xs text-slate-500 mt-0.5">自营 / 入驻店铺、店铺等级与分成比例、结算账期与月结账单</p>
         </div>
-        <button onClick={() => setForm(true)} className={BTN.primary} disabled={user.role === 'ops_admin'}>+ 新增入驻店铺</button>
+        <button onClick={() => setForm(true)} className={BTN.primary} disabled={user.role === 'ops_admin'}>
+          + 新增入驻店铺
+        </button>
       </div>
 
       <div className={CARD + ' overflow-x-auto'}>
         <table className="w-full text-xs min-w-[880px]">
           <thead className="bg-slate-50 text-slate-600">
-            <tr>{['店铺名称', '类型', '等级', '分成比例', '商品数', '订单数', '结算周期', '状态'].map(h =>
-              <th key={h} className="text-left px-3 py-2 border-b border-slate-200">{h}</th>)}</tr>
+            <tr>
+              {['店铺名称', '类型', '等级', '分成比例', '商品数', '订单数', '结算周期', '状态'].map(h => (
+                <th key={h} className="text-left px-3 py-2 border-b border-slate-200">
+                  {h}
+                </th>
+              ))}
+            </tr>
           </thead>
           <tbody>
             {list.map(m => (
@@ -66,7 +89,13 @@ export default function Merchants({ user, tick, refresh }: {
                 <td className="px-3 py-2 border-b border-slate-100 tabular-nums">{m.orderCount}</td>
                 <td className="px-3 py-2 border-b border-slate-100">{m.settlementCycle === 'monthly' ? '月结' : '周结'}</td>
                 <td className="px-3 py-2 border-b border-slate-100">
-                  <Tag cls={m.status === 'active' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'}>
+                  <Tag
+                    cls={
+                      m.status === 'active'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                    }
+                  >
                     {m.status === 'active' ? '营业中' : '已停用'}
                   </Tag>
                 </td>
@@ -88,15 +117,25 @@ export default function Merchants({ user, tick, refresh }: {
               <label className={LABEL}>账期</label>
               <input type="month" value={period} onChange={e => setPeriod(e.target.value)} className={INPUT} />
             </div>
-            <button onClick={() => act('/settlements/generate', 'POST', { period }, `${period} 结算单已生成`)}
-              className={BTN.primary} disabled={user.role === 'ops_admin'}>生成月结账单</button>
+            <button
+              onClick={() => act('/settlements/generate', 'POST', { period }, `${period} 结算单已生成`)}
+              className={BTN.primary}
+              disabled={user.role === 'ops_admin'}
+            >
+              生成月结账单
+            </button>
           </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs min-w-[940px]">
             <thead className="bg-slate-50 text-slate-600">
-              <tr>{['账期', '店铺', '订单数', '销售额', '退款额', '平台分成', '结算金额', '状态', '操作'].map(h =>
-                <th key={h} className="text-left px-3 py-2 border-b border-slate-200">{h}</th>)}</tr>
+              <tr>
+                {['账期', '店铺', '订单数', '销售额', '退款额', '平台分成', '结算金额', '状态', '操作'].map(h => (
+                  <th key={h} className="text-left px-3 py-2 border-b border-slate-200">
+                    {h}
+                  </th>
+                ))}
+              </tr>
             </thead>
             <tbody>
               {bills.map(b => {
@@ -110,10 +149,20 @@ export default function Merchants({ user, tick, refresh }: {
                     <td className="px-3 py-2 border-b border-slate-100 tabular-nums text-rose-600">{money(b.refundAmt)}</td>
                     <td className="px-3 py-2 border-b border-slate-100 tabular-nums">{money(b.commission)}</td>
                     <td className="px-3 py-2 border-b border-slate-100 font-bold tabular-nums">{money(b.settlementAmount)}</td>
-                    <td className="px-3 py-2 border-b border-slate-100"><Tag cls={st.cls}>{st.label}</Tag></td>
                     <td className="px-3 py-2 border-b border-slate-100">
-                      {b.status === 'pending' && <button onClick={() => act(`/settlements/${b.id}/confirm`, 'PATCH', {}, '结算单已确认')} className={BTN.primary}>确认</button>}
-                      {b.status === 'confirmed' && <button onClick={() => act(`/settlements/${b.id}/pay`, 'PATCH', {}, '已标记打款')} className={BTN.success}>标记打款</button>}
+                      <Tag cls={st.cls}>{st.label}</Tag>
+                    </td>
+                    <td className="px-3 py-2 border-b border-slate-100">
+                      {b.status === 'pending' && (
+                        <button onClick={() => act(`/settlements/${b.id}/confirm`, 'PATCH', {}, '结算单已确认')} className={BTN.primary}>
+                          确认
+                        </button>
+                      )}
+                      {b.status === 'confirmed' && (
+                        <button onClick={() => act(`/settlements/${b.id}/pay`, 'PATCH', {}, '已标记打款')} className={BTN.success}>
+                          标记打款
+                        </button>
+                      )}
                       {b.status === 'paid' && <span className="text-slate-400">已归档</span>}
                     </td>
                   </tr>
@@ -126,16 +175,35 @@ export default function Merchants({ user, tick, refresh }: {
       </div>
 
       {form && (
-        <Modal title="新增入驻店铺" onClose={() => setForm(false)}
-          footer={<><button onClick={() => setForm(false)} className={BTN.ghost}>取消</button>
-            <button onClick={create} className={BTN.primary}>创建店铺</button></>}>
-          <div><label className={LABEL}>店铺名称</label><input value={name} onChange={e => setName(e.target.value)} className={INPUT} /></div>
-          <div><label className={LABEL}>店铺类型</label>
+        <Modal
+          title="新增入驻店铺"
+          onClose={() => setForm(false)}
+          footer={
+            <>
+              <button onClick={() => setForm(false)} className={BTN.ghost}>
+                取消
+              </button>
+              <button onClick={create} className={BTN.primary}>
+                创建店铺
+              </button>
+            </>
+          }
+        >
+          <div>
+            <label className={LABEL}>店铺名称</label>
+            <input value={name} onChange={e => setName(e.target.value)} className={INPUT} />
+          </div>
+          <div>
+            <label className={LABEL}>店铺类型</label>
             <select value={type} onChange={e => setType(e.target.value)} className={INPUT}>
-              <option value="partner">入驻店铺</option><option value="self">自营店铺（每租户限一个）</option>
+              <option value="partner">入驻店铺</option>
+              <option value="self">自营店铺（每租户限一个）</option>
             </select>
           </div>
-          <div><label className={LABEL}>平台分成比例（%）</label><input type="number" min="0" max="100" value={rate} onChange={e => setRate(e.target.value)} className={INPUT} /></div>
+          <div>
+            <label className={LABEL}>平台分成比例（%）</label>
+            <input type="number" min="0" max="100" value={rate} onChange={e => setRate(e.target.value)} className={INPUT} />
+          </div>
           <div className="text-[11px] text-slate-500">店铺等级、结算周期可在创建后由医院管理员调整；所有变更写入审计日志。</div>
         </Modal>
       )}

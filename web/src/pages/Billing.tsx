@@ -17,8 +17,13 @@ export default function Billing({ user, tick, refresh }: { user: { role: string 
 
   const subscribe = async (planId: string) => {
     const j = await api<{ expireAt: string }>('/subscription/subscribe', { method: 'POST', body: { planId } });
-    if (j.code !== 0) { toast(j.message, 'error'); return; }
-    toast(`已订阅至 ${j.data.expireAt}`, 'success'); refresh(); load();
+    if (j.code !== 0) {
+      toast(j.message, 'error');
+      return;
+    }
+    toast(`已订阅至 ${j.data.expireAt}`, 'success');
+    refresh();
+    load();
   };
 
   return (
@@ -38,15 +43,27 @@ export default function Billing({ user, tick, refresh }: { user: { role: string 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-slate-800">当前订阅</h3>
-            <p className="text-xs text-slate-500 mt-0.5">{sub ? `${sub.planName} · 到期 ${sub.expireAt} · 剩余 ${sub.daysLeft} 天` : '尚未订阅套餐'}</p>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {sub ? `${sub.planName} · 到期 ${sub.expireAt} · 剩余 ${sub.daysLeft} 天` : '尚未订阅套餐'}
+            </p>
           </div>
-          {sub && <Tag cls={sub.daysLeft <= 30 ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}>
-            {sub.daysLeft <= 30 ? '即将到期' : '服务正常'}
-          </Tag>}
+          {sub && (
+            <Tag
+              cls={sub.daysLeft <= 30 ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}
+            >
+              {sub.daysLeft <= 30 ? '即将到期' : '服务正常'}
+            </Tag>
+          )}
         </div>
-        {sub && <div className="flex flex-wrap gap-1.5 mt-3">
-          {(sub.features || []).map(f => <span key={f} className="px-2 py-1 rounded-md bg-slate-50 border border-slate-200 text-[11px] text-slate-600">{f}</span>)}
-        </div>}
+        {sub && (
+          <div className="flex flex-wrap gap-1.5 mt-3">
+            {(sub.features || []).map(f => (
+              <span key={f} className="px-2 py-1 rounded-md bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+                {f}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       <div>
@@ -58,13 +75,25 @@ export default function Billing({ user, tick, refresh }: { user: { role: string 
                 <span className="text-sm font-bold text-slate-900">{p.name}</span>
                 {sub?.planId === p.id && <Tag cls="bg-sky-50 text-sky-700 border-sky-200">当前套餐</Tag>}
               </div>
-              <div className="text-2xl font-bold text-sky-700 tabular-nums">{money(p.priceMonthly)}<span className="text-xs font-normal text-slate-400"> / 月</span></div>
-              <div className="text-[11px] text-slate-500">支持 {p.maxDepartments} 个病区 · {p.maxProducts} 个商品</div>
-              <div className="flex-1 space-y-1">
-                {(p.features || []).map(f => <div key={f} className="text-[11px] text-slate-600">✓ {f}</div>)}
+              <div className="text-2xl font-bold text-sky-700 tabular-nums">
+                {money(p.priceMonthly)}
+                <span className="text-xs font-normal text-slate-400"> / 月</span>
               </div>
-              <button onClick={() => subscribe(p.id)} className={sub?.planId === p.id ? BTN.ghost : BTN.primary}
-                disabled={user.role === 'ops_admin'}>
+              <div className="text-[11px] text-slate-500">
+                支持 {p.maxDepartments} 个病区 · {p.maxProducts} 个商品
+              </div>
+              <div className="flex-1 space-y-1">
+                {(p.features || []).map(f => (
+                  <div key={f} className="text-[11px] text-slate-600">
+                    ✓ {f}
+                  </div>
+                ))}
+              </div>
+              <button
+                onClick={() => subscribe(p.id)}
+                className={sub?.planId === p.id ? BTN.ghost : BTN.primary}
+                disabled={user.role === 'ops_admin'}
+              >
                 {sub?.planId === p.id ? '续订一年' : '订阅此套餐'}
               </button>
             </div>
@@ -76,16 +105,26 @@ export default function Billing({ user, tick, refresh }: { user: { role: string 
         <h3 className="text-sm font-bold text-slate-800 mb-3">账单记录</h3>
         <table className="w-full text-xs min-w-[640px]">
           <thead className="bg-slate-50 text-slate-600">
-            <tr>{['账期', '金额', '状态', '支付时间'].map(h => <th key={h} className="text-left px-3 py-2 border-b border-slate-200">{h}</th>)}</tr>
-          </thead>
-          <tbody>{bills.map(b => (
-            <tr key={b.id}>
-              <td className="px-3 py-2 border-b border-slate-100 font-mono">{b.period}</td>
-              <td className="px-3 py-2 border-b border-slate-100 font-bold tabular-nums">{money(b.amount)}</td>
-              <td className="px-3 py-2 border-b border-slate-100"><Tag cls="bg-emerald-50 text-emerald-700 border-emerald-200">已支付</Tag></td>
-              <td className="px-3 py-2 border-b border-slate-100">{b.paidAt}</td>
+            <tr>
+              {['账期', '金额', '状态', '支付时间'].map(h => (
+                <th key={h} className="text-left px-3 py-2 border-b border-slate-200">
+                  {h}
+                </th>
+              ))}
             </tr>
-          ))}</tbody>
+          </thead>
+          <tbody>
+            {bills.map(b => (
+              <tr key={b.id}>
+                <td className="px-3 py-2 border-b border-slate-100 font-mono">{b.period}</td>
+                <td className="px-3 py-2 border-b border-slate-100 font-bold tabular-nums">{money(b.amount)}</td>
+                <td className="px-3 py-2 border-b border-slate-100">
+                  <Tag cls="bg-emerald-50 text-emerald-700 border-emerald-200">已支付</Tag>
+                </td>
+                <td className="px-3 py-2 border-b border-slate-100">{b.paidAt}</td>
+              </tr>
+            ))}
+          </tbody>
         </table>
         {bills.length === 0 && <Empty text="暂无账单记录" />}
       </div>

@@ -3,9 +3,13 @@ import { api } from '../api';
 import { ROLE_NAME } from '../theme';
 import { BTN, CARD, INPUT, LABEL, toast } from '../ui';
 
-export default function Profile({ user }: {
+export default function Profile({
+  user
+}: {
   user: { id: string; name: string; phone: string; role: string; tenantId: string; scopes: { campusId: string; departmentId: string }[] };
-  config: unknown; tick: number; refresh: () => void;
+  config: unknown;
+  tick: number;
+  refresh: () => void;
 }) {
   const [oldPwd, setOldPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
@@ -18,28 +22,50 @@ export default function Profile({ user }: {
   const sendCode = async () => {
     if (countdown > 0) return;
     const j = await api<{ demoCode: string; expiresIn: number }>('/auth/sms/send', { method: 'POST', body: { phone: user.phone } });
-    if (j.code !== 0) { toast(j.message, 'error'); return; }
+    if (j.code !== 0) {
+      toast(j.message, 'error');
+      return;
+    }
     setDemoCode(j.data.demoCode);
     toast(`验证码已发送至 ${user.phone}（演示环境直接展示）`, 'success');
     setCountdown(60);
     const timer = setInterval(() => {
       setCountdown(c => {
-        if (c <= 1) { clearInterval(timer); return 0; }
+        if (c <= 1) {
+          clearInterval(timer);
+          return 0;
+        }
         return c - 1;
       });
     }, 1000);
   };
 
   const submit = async () => {
-    if (!oldPwd || !newPwd || !confirmPwd || !sms) { toast('请完整填写原密码、新密码与验证码', 'warning'); return; }
-    if (newPwd.length < 6) { toast('新密码至少 6 位', 'error'); return; }
-    if (newPwd !== confirmPwd) { toast('两次输入的新密码不一致', 'error'); return; }
+    if (!oldPwd || !newPwd || !confirmPwd || !sms) {
+      toast('请完整填写原密码、新密码与验证码', 'warning');
+      return;
+    }
+    if (newPwd.length < 6) {
+      toast('新密码至少 6 位', 'error');
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      toast('两次输入的新密码不一致', 'error');
+      return;
+    }
     setBusy(true);
     const j = await api('/auth/password', { method: 'POST', body: { oldPassword: oldPwd, newPassword: newPwd, smsCode: sms } });
     setBusy(false);
-    if (j.code !== 0) { toast(j.message, 'error'); return; }
+    if (j.code !== 0) {
+      toast(j.message, 'error');
+      return;
+    }
     toast('密码修改成功，下次登录请使用新密码', 'success');
-    setOldPwd(''); setNewPwd(''); setConfirmPwd(''); setSms(''); setDemoCode('');
+    setOldPwd('');
+    setNewPwd('');
+    setConfirmPwd('');
+    setSms('');
+    setDemoCode('');
   };
 
   return (
@@ -50,14 +76,26 @@ export default function Profile({ user }: {
       </div>
 
       <div className={`${CARD} grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs`}>
-        <div><span className="text-slate-400">姓名与身份：</span><span className="font-semibold text-slate-800">{user.name}（{ROLE_NAME[user.role]}）</span></div>
-        <div><span className="text-slate-400">绑定白名单手机号：</span><span className="font-mono font-bold text-sky-700">{user.phone}</span></div>
+        <div>
+          <span className="text-slate-400">姓名与身份：</span>
+          <span className="font-semibold text-slate-800">
+            {user.name}（{ROLE_NAME[user.role]}）
+          </span>
+        </div>
+        <div>
+          <span className="text-slate-400">绑定白名单手机号：</span>
+          <span className="font-mono font-bold text-sky-700">{user.phone}</span>
+        </div>
         <div className="sm:col-span-2">
           <span className="text-slate-400">授权管辖范围：</span>
           <span className="text-slate-700">
-            {user.role === 'platform_admin' ? '全平台所有医院租户及全部院区病区'
-              : user.role === 'hospital_admin' ? '本院所有院区及病区'
-                : user.scopes.length ? `${user.scopes.length} 个病区` : '暂未分配院区/病区（请联系医院管理员配置）'}
+            {user.role === 'platform_admin'
+              ? '全平台所有医院租户及全部院区病区'
+              : user.role === 'hospital_admin'
+                ? '本院所有院区及病区'
+                : user.scopes.length
+                  ? `${user.scopes.length} 个病区`
+                  : '暂未分配院区/病区（请联系医院管理员配置）'}
           </span>
         </div>
       </div>
@@ -79,13 +117,25 @@ export default function Profile({ user }: {
           </div>
           <div>
             <label className={LABEL}>确认新密码</label>
-            <input type="password" value={confirmPwd} onChange={e => setConfirmPwd(e.target.value)} placeholder="请再次输入新密码" className={INPUT} />
+            <input
+              type="password"
+              value={confirmPwd}
+              onChange={e => setConfirmPwd(e.target.value)}
+              placeholder="请再次输入新密码"
+              className={INPUT}
+            />
           </div>
         </div>
         <div>
           <label className={LABEL}>短信验证码</label>
           <div className="flex flex-wrap items-center gap-2">
-            <input value={sms} onChange={e => setSms(e.target.value)} maxLength={6} placeholder="请输入 6 位短信验证码" className={`${INPUT} w-48 font-mono`} />
+            <input
+              value={sms}
+              onChange={e => setSms(e.target.value)}
+              maxLength={6}
+              placeholder="请输入 6 位短信验证码"
+              className={`${INPUT} w-48 font-mono`}
+            />
             <button onClick={sendCode} disabled={countdown > 0} className={BTN.ghost}>
               {countdown > 0 ? `${countdown}s 后可重发` : '获取短信验证码'}
             </button>

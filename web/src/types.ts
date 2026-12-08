@@ -1,6 +1,9 @@
 export type Role = 'platform_admin' | 'hospital_admin' | 'ops_admin' | 'rider' | 'user';
 
-export interface Scope { campusId: string; departmentId: string; }
+export interface Scope {
+  campusId: string;
+  departmentId: string;
+}
 
 export interface User {
   id: string;
@@ -37,22 +40,58 @@ export interface Perms {
 
 // 病区四级树：院区 → 楼栋 → 楼层 → 病区；独立字段 + 业务属性 + 版本
 export interface Department {
-  id: string; name: string; code: string; building: string; floor: string;
-  aliases: string[]; isIcu: boolean; isIsolation: boolean; needNurseCollect: boolean;
-  deliveryWindow: string; nursePhone: string; bedCount: number; deliveryNotice: string;
-  deliveryGroup: string; version: number; effectiveFrom: string;
+  id: string;
+  name: string;
+  code: string;
+  building: string;
+  floor: string;
+  aliases: string[];
+  isIcu: boolean;
+  isIsolation: boolean;
+  needNurseCollect: boolean;
+  deliveryWindow: string;
+  nursePhone: string;
+  bedCount: number;
+  deliveryNotice: string;
+  deliveryGroup: string;
+  version: number;
+  effectiveFrom: string;
 }
-export interface Campus { id: string; name: string; minOrderAmount: number; departments: Department[]; }
+export interface Campus {
+  id: string;
+  name: string;
+  minOrderAmount: number;
+  departments: Department[];
+}
+export interface GrantTarget {
+  id: string;
+  name: string;
+  phone: string;
+  role: string;
+  tenantId: string;
+  tenantName: string | null;
+  status: string;
+}
 export interface GrantMatrix {
   view: 'platform' | 'hospital' | 'ops';
   scope: string;
   target: string;
-  modules: { key: string; label: string; readEnabled: boolean; writeEnabled: boolean }[];
+  targets: GrantTarget[];
+  targetId: string;
+  targetName: string;
+  modules: { key: string; label: string; readEnabled: boolean; writeEnabled: boolean; inherited: boolean }[];
   canManage: boolean;
 }
 export interface CampusManageItem {
-  id: string; name: string; address: string; latitude: number; longitude: number;
-  minOrderAmount: number; departmentCount: number; orderCount: number; deletable: boolean;
+  id: string;
+  name: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  minOrderAmount: number;
+  departmentCount: number;
+  orderCount: number;
+  deletable: boolean;
 }
 
 export interface TenantConfig {
@@ -80,10 +119,18 @@ export interface TenantConfig {
 }
 
 export interface TenantSummary {
-  id: string; name: string; code: string; appid: string; subMchid: string;
-  contactPhone: string; serviceHours: string;
-  baseFee: number; freeThreshold: number;
-  staffCount: number; productCount: number; orderCount: number;
+  id: string;
+  name: string;
+  code: string;
+  appid: string;
+  subMchid: string;
+  contactPhone: string;
+  serviceHours: string;
+  baseFee: number;
+  freeThreshold: number;
+  staffCount: number;
+  productCount: number;
+  orderCount: number;
 }
 
 export interface Product {
@@ -116,12 +163,20 @@ export const DELIVERY_MODE_OPTIONS = [
 
 export function deliveryModeText(v?: string): string {
   const map: Record<string, string> = {
-    bed: '配送到病床', delivery: '配送到病床', express: '快递到家', pickup: '到店自取'
+    bed: '配送到病床',
+    delivery: '配送到病床',
+    express: '快递到家',
+    pickup: '到店自取'
   };
   return map[v || ''] || '配送到病床';
 }
 
-export interface OrderItem { productId: string; name: string; qty: number; price: number; }
+export interface OrderItem {
+  productId: string;
+  name: string;
+  qty: number;
+  price: number;
+}
 
 export interface Order {
   id: string;
@@ -186,7 +241,12 @@ export interface Staff {
   scopes: Scope[];
 }
 
-export interface Rider { id: string; name: string; phone: string; departmentIds: string[]; }
+export interface Rider {
+  id: string;
+  name: string;
+  phone: string;
+  departmentIds: string[];
+}
 
 export interface Dashboard {
   netRevenue: number;
@@ -209,127 +269,364 @@ export interface RevenueDetail {
   list: Order[];
 }
 
-export interface OrderDist { location: string; total: number; completed: number; active: number; amount: number; }
+export interface OrderDist {
+  location: string;
+  total: number;
+  completed: number;
+  active: number;
+  amount: number;
+}
 
 export interface LedgerProduct {
-  id: string; sku: string; name: string; category: string;
-  initialStock: number; soldCount: number; stock: number; price: number; addedTotal: number;
+  id: string;
+  sku: string;
+  name: string;
+  category: string;
+  initialStock: number;
+  soldCount: number;
+  stock: number;
+  price: number;
+  addedTotal: number;
 }
 
 export interface StockLog {
-  id: string; tenantId: string; productId: string; sku: string; productName: string;
-  delta: number; afterStock: number; operator: string; note: string; time: string;
+  id: string;
+  tenantId: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  delta: number;
+  afterStock: number;
+  operator: string;
+  note: string;
+  time: string;
 }
 
 export interface PrintData {
-  brand: string; orderNo: string; bedNo: string; patientName: string; contactPhone: string;
-  location: string; deliveryMode: string; goodsAmount: number; deliveryFee: number;
-  totalAmount: number; createdAt: string; printTime: string;
+  brand: string;
+  orderNo: string;
+  bedNo: string;
+  patientName: string;
+  contactPhone: string;
+  location: string;
+  deliveryMode: string;
+  goodsAmount: number;
+  deliveryFee: number;
+  totalAmount: number;
+  createdAt: string;
+  printTime: string;
   items: { name: string; qty: number; price: number }[];
 }
 
 // ===== 评审新增类型 =====
 export interface Category {
-  id: string; tenantId: string; parentId: string; level: number;
-  name: string; code: string; type: 'goods' | 'service' | 'virtual' | 'navigation';
-  qualificationType: string; requiredCerts: string[]; deliveryAttrs: string[];
-  refundPolicy: string; infectionControl: string[]; pointsRate: number;
-  audienceScope: string[]; sort: number; status: string;
+  id: string;
+  tenantId: string;
+  parentId: string;
+  level: number;
+  name: string;
+  code: string;
+  type: 'goods' | 'service' | 'virtual' | 'navigation';
+  qualificationType: string;
+  requiredCerts: string[];
+  deliveryAttrs: string[];
+  refundPolicy: string;
+  infectionControl: string[];
+  pointsRate: number;
+  audienceScope: string[];
+  sort: number;
+  status: string;
 }
 
 export interface DeptPerf {
-  deptId: string; deptName: string; campusId: string; orderCnt: number;
-  gmv: number; refundAmt: number; netGmv: number; points: number;
-  mom: number | null; rebateAmount: number; sealed: boolean;
+  deptId: string;
+  deptName: string;
+  campusId: string;
+  orderCnt: number;
+  gmv: number;
+  refundAmt: number;
+  netGmv: number;
+  points: number;
+  mom: number | null;
+  rebateAmount: number;
+  sealed: boolean;
 }
 
 export interface AuditLog {
-  id: number; tenantId: string; actor: string; actorRole: string;
-  action: string; targetType: string; targetId: string; detail: string;
-  beforeValue: string; afterValue: string; createdAt: string;
+  id: number;
+  tenantId: string;
+  actor: string;
+  actorRole: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  detail: string;
+  beforeValue: string;
+  afterValue: string;
+  createdAt: string;
 }
 // ===== PRD v1.0 补齐：库存台账 / 对账 / 推荐 / 返还 =====
 export interface InventoryRow {
-  id: number; tenantId: string; campusId: string; merchantId: string; warehouseCode: string;
-  productId: string; productName: string; sku: string; campusName: string; merchantName: string;
-  totalQty: number; lockedQty: number; soldQty: number; safetyQty: number;
-  available: number; lowStock: boolean; updatedAt: string;
+  id: number;
+  tenantId: string;
+  campusId: string;
+  merchantId: string;
+  warehouseCode: string;
+  productId: string;
+  productName: string;
+  sku: string;
+  campusName: string;
+  merchantName: string;
+  totalQty: number;
+  lockedQty: number;
+  soldQty: number;
+  safetyQty: number;
+  available: number;
+  lowStock: boolean;
+  updatedAt: string;
 }
 export interface InventoryAlert {
-  productId: string; campusId: string; productName: string; sku: string;
-  campusName: string; available: number; safety: number;
+  productId: string;
+  campusId: string;
+  productName: string;
+  sku: string;
+  campusName: string;
+  available: number;
+  safety: number;
 }
 export interface PaymentTransaction {
-  id: string; tenantId: string; orderId: string; channel: string; outTradeNo: string;
-  transactionId: string; amount: number; status: string; paidAt: string;
-  reconcileStatus: string; reconcileNote: string; createdAt: string;
+  id: string;
+  tenantId: string;
+  orderId: string;
+  channel: string;
+  outTradeNo: string;
+  transactionId: string;
+  amount: number;
+  status: string;
+  paidAt: string;
+  reconcileStatus: string;
+  reconcileNote: string;
+  createdAt: string;
 }
 export interface ReconcileResult {
-  date: string; orderCount: number; txCount: number; matched: number; exceptionCount: number;
-  exceptions: { type: string; orderId: string; txId?: string; amount?: number;
-    orderAmount?: number; txAmount?: number }[];
+  date: string;
+  orderCount: number;
+  txCount: number;
+  matched: number;
+  exceptionCount: number;
+  exceptions: { type: string; orderId: string; txId?: string; amount?: number; orderAmount?: number; txAmount?: number }[];
 }
 export interface RecommendationRule {
-  id: string; tenantId: string; departmentId: string; departmentName: string;
-  ruleType: 'specific_product' | 'dept_tag' | 'scene_pack'; refId: string; refValue: string;
-  weight: number; sort: number; status: string; createdAt: string;
+  id: string;
+  tenantId: string;
+  departmentId: string;
+  departmentName: string;
+  ruleType: 'specific_product' | 'dept_tag' | 'scene_pack';
+  refId: string;
+  refValue: string;
+  weight: number;
+  sort: number;
+  status: string;
+  createdAt: string;
 }
 export interface RebateBill {
-  id: string; tenantId: string; month: string; departmentId: string; departmentName: string;
-  points: number; amount: number; status: string; financeReviewer: string; reviewedAt: string;
-  paymentStatus: string; paidAt: string; usageNote: string; createdAt: string;
+  id: string;
+  tenantId: string;
+  month: string;
+  departmentId: string;
+  departmentName: string;
+  points: number;
+  amount: number;
+  status: string;
+  financeReviewer: string;
+  reviewedAt: string;
+  paymentStatus: string;
+  paidAt: string;
+  usageNote: string;
+  createdAt: string;
 }
 
 // ===== 多商户与结算 =====
 export interface Merchant {
-  id: string; tenantId: string; name: string; type: 'self' | 'partner'; level: string;
-  contactName: string; contactPhone: string; commissionRate: number;
-  settlementCycle: string; status: string; productCount: number; orderCount: number;
+  id: string;
+  tenantId: string;
+  name: string;
+  type: 'self' | 'partner';
+  level: string;
+  contactName: string;
+  contactPhone: string;
+  commissionRate: number;
+  settlementCycle: string;
+  status: string;
+  productCount: number;
+  orderCount: number;
 }
 export interface SettlementBill {
-  id: string; tenantId: string; merchantId: string; period: string; orderCnt: number;
-  gmv: number; refundAmt: number; commission: number; settlementAmount: number;
-  status: string; confirmedAt: string; paidAt: string;
+  id: string;
+  tenantId: string;
+  merchantId: string;
+  period: string;
+  orderCnt: number;
+  gmv: number;
+  refundAmt: number;
+  commission: number;
+  settlementAmount: number;
+  status: string;
+  confirmedAt: string;
+  paidAt: string;
 }
 // ===== 供应链 =====
 export interface Supplier {
-  id: string; tenantId: string; name: string; contactName: string;
-  contactPhone: string; qualificationNo: string; status: string;
+  id: string;
+  tenantId: string;
+  name: string;
+  contactName: string;
+  contactPhone: string;
+  qualificationNo: string;
+  status: string;
 }
 export interface PurchaseOrder {
-  id: string; tenantId: string; supplierId: string; supplierName: string; campusId: string;
-  status: string; totalAmount: number; operator: string; note: string; createdAt: string;
+  id: string;
+  tenantId: string;
+  supplierId: string;
+  supplierName: string;
+  campusId: string;
+  status: string;
+  totalAmount: number;
+  operator: string;
+  note: string;
+  createdAt: string;
   items: { id: number; productId: string; productName: string; qty: number; unitCost: number; amount: number }[];
 }
 export interface StockCheck {
-  id: string; tenantId: string; productId: string; productName: string;
-  bookStock: number; actualStock: number; difference: number; note: string; operator: string; createdAt: string;
+  id: string;
+  tenantId: string;
+  productId: string;
+  productName: string;
+  bookStock: number;
+  actualStock: number;
+  difference: number;
+  note: string;
+  operator: string;
+  createdAt: string;
 }
 // ===== 订阅消息 / 装修 / 优惠券 =====
-export interface MessageTemplate { id: string; scene: string; templateId: string; enabled: boolean; }
-export interface MessageLog { id: number; scene: string; openid: string; orderId: string; title: string; content: string; status: string; createdAt: string; }
-export interface PageSchema { id: string; pageKey: string; name: string; components: { type: string; title: string; enabled: boolean }[]; status: string; publishedAt: string; }
+export interface MessageTemplate {
+  id: string;
+  scene: string;
+  templateId: string;
+  enabled: boolean;
+}
+export interface MessageLog {
+  id: number;
+  scene: string;
+  openid: string;
+  orderId: string;
+  title: string;
+  content: string;
+  status: string;
+  createdAt: string;
+}
+export interface PageSchema {
+  id: string;
+  pageKey: string;
+  name: string;
+  components: { type: string; title: string; enabled: boolean }[];
+  status: string;
+  publishedAt: string;
+}
 
-export interface StorefrontCategory { label: string; icon: string; scene: string; hl?: boolean; }
-export interface StorefrontComponent { type: string; title: string; enabled: boolean; }
+export interface StorefrontCategory {
+  label: string;
+  icon: string;
+  scene: string;
+  hl?: boolean;
+}
+export interface StorefrontComponent {
+  type: string;
+  title: string;
+  enabled: boolean;
+}
 export interface StorefrontConfig {
-  id?: number; tenantId?: string; campusId: string;
-  storeName: string; logoUrl: string;
-  bannerTitle: string; bannerSub: string; bannerImage: string;
-  noticeTitle: string; noticeContent: string;
-  themePrimary: string; themeSecondary: string;
-  categories: StorefrontCategory[]; components: StorefrontComponent[];
-  componentSource?: string; updatedAt?: string; updatedBy?: string;
+  id?: number;
+  tenantId?: string;
+  campusId: string;
+  storeName: string;
+  logoUrl: string;
+  bannerTitle: string;
+  bannerSub: string;
+  bannerImage: string;
+  noticeTitle: string;
+  noticeContent: string;
+  themePrimary: string;
+  themeSecondary: string;
+  categories: StorefrontCategory[];
+  components: StorefrontComponent[];
+  componentSource?: string;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 export interface Coupon {
-  id: string; name: string; type: string; threshold: number; amount: number;
-  total: number; claimed: number; used: number; validFrom: string; validTo: string; status: string;
+  id: string;
+  name: string;
+  type: string;
+  threshold: number;
+  amount: number;
+  total: number;
+  claimed: number;
+  used: number;
+  validFrom: string;
+  validTo: string;
+  status: string;
 }
 // ===== 租户计费 =====
-export interface Plan { id: string; name: string; priceMonthly: number; maxDepartments: number; maxProducts: number; features: string[]; }
-export interface Subscription { id: string; planId: string; planName: string; priceMonthly: number; expireAt: string; daysLeft: number; expiring: boolean; features: string[]; }
-export interface BillingRecord { id: string; amount: number; period: string; status: string; paidAt: string; }
+export interface Plan {
+  id: string;
+  name: string;
+  priceMonthly: number;
+  maxDepartments: number;
+  maxProducts: number;
+  features: string[];
+}
+export interface Subscription {
+  id: string;
+  planId: string;
+  planName: string;
+  priceMonthly: number;
+  expireAt: string;
+  daysLeft: number;
+  expiring: boolean;
+  features: string[];
+}
+export interface BillingRecord {
+  id: string;
+  amount: number;
+  period: string;
+  status: string;
+  paidAt: string;
+}
 // ===== 服务履约 =====
-export interface ServiceOrder extends Order { serviceStatus: string; bookings: ServiceBooking[]; visitCount: number; agreementSigned: boolean; }
-export interface ServiceBooking { id: string; orderId: string; serviceDate: string; serviceTime: string; staffName: string; address: string; status: string; note: string; }
-export interface ServiceVisit { id: number; orderId: string; visitDate: string; content: string; staffName: string; nextPlan: string; }
+export interface ServiceOrder extends Order {
+  serviceStatus: string;
+  bookings: ServiceBooking[];
+  visitCount: number;
+  agreementSigned: boolean;
+}
+export interface ServiceBooking {
+  id: string;
+  orderId: string;
+  serviceDate: string;
+  serviceTime: string;
+  staffName: string;
+  address: string;
+  status: string;
+  note: string;
+}
+export interface ServiceVisit {
+  id: number;
+  orderId: string;
+  visitDate: string;
+  content: string;
+  staffName: string;
+  nextPlan: string;
+}
