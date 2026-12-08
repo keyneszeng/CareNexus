@@ -148,6 +148,22 @@ export interface TenantSummary {
   orderCount: number;
 }
 
+export interface CampusSummary {
+  id: string;
+  name: string;
+  address: string;
+  minOrderAmount: number;
+  departmentCount: number;
+  productCount: number;
+  orderCount: number;
+  pendingOrders: number;
+  todayOrders: number;
+  todayRevenue: number;
+  grossRevenue: number;
+  refundedTotal: number;
+  netRevenue: number;
+}
+
 export interface Product {
   id: string;
   tenantId: string;

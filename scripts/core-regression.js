@@ -86,6 +86,23 @@ async function api(path, opt = {}) {
   const inv = await api('/inventory', { token: A, tenant: 't_01' });
   check('三维库存台账可读', inv.code === 0 && (inv.data || []).length > 0);
 
+  // ---- 各院区经营概况与院区筛选 ----
+  await api('/permissions/grants', {
+    method: 'PATCH', token: A, tenant: 't_01',
+    body: { targetId: 'sw_01', items: [{ key: 'dashboard', read: true, write: true }] }
+  });
+  const campusSummary = await api('/dashboard/campuses-summary', { token: H, tenant: 't_01' });
+  check(
+    '各院区经营概况可读',
+    campusSummary.code === 0 &&
+      Array.isArray(campusSummary.data) &&
+      campusSummary.data.length >= 2 &&
+      campusSummary.data.every(c => typeof c.netRevenue === 'number' && typeof c.orderCount === 'number'),
+    'n=' + campusSummary.data?.length
+  );
+  const campusDash = await api('/dashboard?campusId=c_01', { token: H, tenant: 't_01' });
+  check('看板支持院区筛选', campusDash.code === 0, 'code=' + campusDash.code);
+
   // ---- 下单与支付 ----
   const idem = 'reg_' + Date.now();
   const orderBody = {
@@ -101,6 +118,10 @@ async function api(path, opt = {}) {
   const o1 = await api('/orders', { method: 'POST', token: P, body: orderBody });
   const oid = o1.data?.id;
   check('下单成功', o1.code === 0 && !!oid, oid);
+  const autoUnpaid = await api(`/orders/${oid}/auto-assign`, {
+    method: 'POST', token: A, tenant: 't_01', body: {}
+  });
+  check('未支付订单不可自动派单', autoUnpaid.code !== 0 && /未支付/.test(autoUnpaid.message || ''), autoUnpaid.message || '');
   const dup = await api('/orders', { method: 'POST', token: P, body: orderBody });
   check('幂等键返回原单', dup.code === 0 && dup.data?.id === oid && dup.data?.duplicated === true);
   check(

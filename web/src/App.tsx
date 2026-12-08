@@ -559,7 +559,7 @@ export default function App() {
 
         {/* Main Workspace Canvas */}
         <main className="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto overflow-x-auto">
-          {current === 'dashboard' && <Dashboard {...common} onNavigate={selectTab} />}
+          {current === 'dashboard' && <Dashboard {...common} tid={tid} onSwitchTenant={switchTenant} onNavigate={selectTab} />}
           {current === 'deptPerf' && <DeptPerformance {...common} />}
           {current === 'products' && <Products {...common} />}
           {current === 'categories' && <Categories {...common} />}

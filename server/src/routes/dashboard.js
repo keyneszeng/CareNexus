@@ -6,8 +6,10 @@
 module.exports = function dashboardRoutes(app, ctx) {
   const {
     db,
+    R,
     MANAGERS,
     ok,
+    scopeOf,
     auth,
     requireRole,
     tenant,
@@ -25,7 +27,23 @@ module.exports = function dashboardRoutes(app, ctx) {
     const { sql, args } = orderScopeSql(req);
     const { sql: rsql, args: rargs } = returnScopeSql(req);
     const { sql: psql, args: pargs } = productScopeClause(req);
-    return { osql: sql, oargs: args, rsql, rargs, psql, pargs };
+    const rawCampus = String(req.query.campusId || '').trim();
+    const campusId = rawCampus && rawCampus !== 'ALL' ? rawCampus : '';
+    let osql = sql,
+      oargs = [...args],
+      rSql = rsql,
+      rArgs = [...rargs],
+      pSql = psql,
+      pArgs = [...pargs];
+    if (campusId) {
+      osql += ' AND o.campus_id=?';
+      oargs.push(campusId);
+      rSql += ' AND r.campus_id=?';
+      rArgs.push(campusId);
+      pSql += ' AND EXISTS (SELECT 1 FROM product_listings pl WHERE pl.product_id=p.id AND pl.campus_id=?)';
+      pArgs.push(campusId);
+    }
+    return { osql, oargs, rsql: rSql, rargs: rArgs, psql: pSql, pargs: pArgs, campusId };
   }
 
   app.get('/api/v1/dashboard', auth, tenant, requireRole(...MANAGERS), (req, res) => {
@@ -104,7 +122,9 @@ module.exports = function dashboardRoutes(app, ctx) {
   });
 
   app.get('/api/v1/dashboard/inventory-ledger', auth, tenant, requireRole(...MANAGERS), (req, res) => {
-    const { sql, args } = scopedProducts(req);
+    const s = dashboardScope(req);
+    const sql = `SELECT p.* FROM products p WHERE 1=1 ${s.psql}`;
+    const args = s.pargs;
     const products = db
       .prepare(sql + ' ORDER BY created_at DESC')
       .all(...args)
@@ -219,5 +239,61 @@ module.exports = function dashboardRoutes(app, ctx) {
       trend,
       categories
     });
+  });
+
+  // 各院区经营概况汇总（医院管理员 / 权限内院区）
+  app.get('/api/v1/dashboard/campuses-summary', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    if (!req.tid || req.tid === 'ALL') return ok(res, []);
+    let campuses = db.prepare('SELECT * FROM campuses WHERE tenant_id=? ORDER BY sort, id').all(req.tid);
+    const sc = req.user.role === R.OPS ? scopeOf(req) : null;
+    if (sc) {
+      campuses = campuses.filter(c => sc.campusIds.includes(c.id));
+    }
+    const list = campuses.map(c => {
+      const deptCnt = db
+        .prepare(`SELECT COUNT(*) c FROM departments WHERE tenant_id=? AND campus_id=? AND (status IS NULL OR status!='disabled')`)
+        .get(req.tid, c.id).c;
+      const prodCnt = db
+        .prepare(
+          `SELECT COUNT(DISTINCT p.id) c FROM products p
+           JOIN product_listings pl ON pl.product_id=p.id
+           WHERE p.tenant_id=? AND p.status='on_sale' AND pl.campus_id=?`
+        )
+        .get(req.tid, c.id).c;
+      const gross = db
+        .prepare(`SELECT COALESCE(SUM(total_amount),0) s FROM orders WHERE tenant_id=? AND campus_id=? AND status!='cancelled'`)
+        .get(req.tid, c.id).s;
+      const refunded = db
+        .prepare(`SELECT COALESCE(SUM(refund_amount),0) s FROM returns WHERE tenant_id=? AND campus_id=? AND status='refund_succeeded'`)
+        .get(req.tid, c.id).s;
+      const orderCnt = db
+        .prepare(`SELECT COUNT(*) c FROM orders WHERE tenant_id=? AND campus_id=? AND status!='cancelled'`)
+        .get(req.tid, c.id).c;
+      const pendingCnt = db
+        .prepare(`SELECT COUNT(*) c FROM orders WHERE tenant_id=? AND campus_id=? AND status NOT IN ('completed','cancelled')`)
+        .get(req.tid, c.id).c;
+      const today = db
+        .prepare(
+          `SELECT COALESCE(SUM(total_amount),0) s, COUNT(*) c FROM orders
+           WHERE tenant_id=? AND campus_id=? AND status!='cancelled' AND date(created_at)=date('now','+8 hours')`
+        )
+        .get(req.tid, c.id);
+      return {
+        id: c.id,
+        name: c.name,
+        address: c.address || '',
+        minOrderAmount: Number(c.min_order_amount || 0),
+        departmentCount: deptCnt,
+        productCount: prodCnt,
+        orderCount: orderCnt,
+        pendingOrders: pendingCnt,
+        todayOrders: today.c,
+        todayRevenue: Math.round(today.s * 100) / 100,
+        grossRevenue: Math.round(gross * 100) / 100,
+        refundedTotal: Math.round(refunded * 100) / 100,
+        netRevenue: Math.max(0, Math.round((gross - refunded) * 100) / 100)
+      };
+    });
+    ok(res, list);
   });
 };

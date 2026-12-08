@@ -5,7 +5,7 @@
  * + 登录安全审计日志（4.17 FR-SEC-002）
  */
 module.exports = function riderManageRoutes(app, ctx) {
-  const { db, fmt, R, MANAGERS, ok, fail, auth, requireRole, tenant, tenantClause, genId, recordAudit, camel } = ctx;
+  const { db, fmt, R, MANAGERS, ok, fail, auth, requireRole, tenant, scopeOf, tenantClause, genId, recordAudit, camel } = ctx;
 
   // ---- 1. 配送员档案、排班负载与时效考核（FR-RDR-001~003） ----
   app.get('/api/v1/riders/manage', auth, tenant, requireRole(...MANAGERS), (req, res) => {
@@ -172,6 +172,9 @@ module.exports = function riderManageRoutes(app, ctx) {
   app.post('/api/v1/orders/:id/auto-assign', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     const order = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
     if (!order || (req.tid !== 'ALL' && order.tenant_id !== req.tid)) return fail(res, '订单不存在', 404);
+    if (order.pay_status !== 'paid') return fail(res, '订单尚未支付，无法派单');
+    const sc = scopeOf(req);
+    if (sc && !sc.departmentIds.includes(order.department_id)) return fail(res, '无权限操作非管辖病区的订单', 403);
     const riders = db
       .prepare(`SELECT id, name FROM staff WHERE tenant_id=? AND role=? AND status='active'`)
       .all(order.tenant_id, R.RIDER);
