@@ -23,6 +23,14 @@ module.exports = function reportRoutes(app, ctx) {
       : '';
     const scopeArgs = sc ? [...sc.departmentIds] : [];
 
+    // 科室名称以 departments.name 为准（历史 dept_snapshot 可能为空或存代号），报表与 CSV 统一显示全称
+    const deptMetaRows = db
+      .prepare(
+        `SELECT id,name,code FROM departments WHERE 1=1${req.tid === 'ALL' ? '' : ' AND tenant_id=?'}`
+      )
+      .all(...(req.tid === 'ALL' ? [] : [req.tid]));
+    const deptMeta = new Map(deptMetaRows.map(d => [d.id, d]));
+
     const gmvRows = db
       .prepare(
         `SELECT department_id deptId, dept_snapshot deptName, campus_id campusId,
@@ -80,7 +88,11 @@ module.exports = function reportRoutes(app, ctx) {
           .get(req.tid === 'ALL' ? '' : req.tid, r.deptId, month);
         return {
           deptId: r.deptId,
-          deptName: r.deptName || r.deptId,
+          deptName: (() => {
+            const meta = deptMeta.get(r.deptId);
+            const snapshot = r.deptName && r.deptName !== r.deptId && r.deptName !== meta?.code ? r.deptName : '';
+            return meta?.name || snapshot || r.deptId;
+          })(),
           campusId: r.campusId,
           orderCnt: r.orderCnt,
           gmv,

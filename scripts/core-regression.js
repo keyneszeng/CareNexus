@@ -239,6 +239,16 @@ async function api(path, opt = {}) {
   );
   check('并发支付每单只成功一次', dupPay.filter(x => x.code === 0).length === 3);
 
+  // 科室业绩报表应显示科室全称，而不是 d_01 这类内部代号
+  const perfMonth = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7);
+  const perf = await api(`/dept-performance?month=${perfMonth}`, { token: A, tenant: 't_01' });
+  const d01 = perf.data?.list?.find(x => x.deptId === 'd_01');
+  check(
+    '科室业绩报表显示科室全称',
+    !!d01 && d01.deptName !== 'd_01' && d01.deptName.includes('心血管内科'),
+    'deptName=' + String(d01?.deptName)
+  );
+
   // ---- 演示短信验证码与员工自助改密 ----
   const sms = await api('/auth/sms/send', { method: 'POST', body: { phone: '13800000001' } });
   check('演练短信验证码固定为 654321', sms.data?.demoCode === '654321', 'demoCode=' + sms.data?.demoCode);
