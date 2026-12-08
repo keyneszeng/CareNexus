@@ -5,16 +5,8 @@ import { ORDER_STEPS, stepMeta } from '../theme';
 import { BTN, Empty, INPUT, Modal, Tag, toast } from '../ui';
 import { printInHiddenFrame } from '../print';
 
-export default function Orders({
-  user,
-  config,
-  tick,
-  refresh
-}: {
-  user: { role: string };
-  config: TenantConfig | null;
-  tick: number;
-  refresh: () => void;
+export default function Orders({ user, config, tick, refresh }: {
+  user: { role: string }; config: TenantConfig | null; tick: number; refresh: () => void;
 }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [riders, setRiders] = useState<Rider[]>([]);
@@ -39,35 +31,23 @@ export default function Orders({
 
   const advance = async (id: string, nextStatus: string) => {
     const j = await api(`/orders/${id}/advance`, { method: 'POST', body: { nextStatus } });
-    if (j.code !== 0) {
-      toast(j.message, 'error');
-      return;
-    }
+    if (j.code !== 0) { toast(j.message, 'error'); return; }
     toast(`订单 ${id} 已进入「${stepMeta(nextStatus).label}」`, 'success');
     refresh();
   };
 
   const assign = async (id: string) => {
     const riderId = picked[id] || '';
-    if (!riderId) {
-      toast('请先选择配送员', 'warning');
-      return;
-    }
+    if (!riderId) { toast('请先选择配送员', 'warning'); return; }
     const j = await api<{ riderName: string }>(`/orders/${id}/assign`, { method: 'POST', body: { riderId } });
-    if (j.code !== 0) {
-      toast(j.message, 'error');
-      return;
-    }
+    if (j.code !== 0) { toast(j.message, 'error'); return; }
     toast(`已指派 ${j.data.riderName} 负责订单 ${id}`, 'success');
     refresh();
   };
 
   const openPrint = async (id: string) => {
     const j = await api<PrintData>(`/orders/${id}/print`);
-    if (j.code !== 0) {
-      toast(j.message, 'error');
-      return;
-    }
+    if (j.code !== 0) { toast(j.message, 'error'); return; }
     setPrintData(j.data);
     setPrintOrderId(id);
   };
@@ -78,10 +58,7 @@ export default function Orders({
     // 先真正打印配货单，打印对话框关闭后再推进到待配货
     printInHiddenFrame(printData, copies, async () => {
       const j = await api(`/orders/${printOrderId}/print-and-advance`, { method: 'POST', body: {} });
-      if (j.code !== 0) {
-        toast(j.message, 'error');
-        return;
-      }
+      if (j.code !== 0) { toast(j.message, 'error'); return; }
       toast(`订单 ${printOrderId} 已打印并进入配货`, 'success');
       setPrintData(null);
       refresh();
@@ -91,22 +68,20 @@ export default function Orders({
   const kw = q.trim().toLowerCase();
   const filtered = orders.filter(o => {
     const okStatus = status === 'all' || o.status === status;
-    const okQ =
-      !kw ||
-      o.id.toLowerCase().includes(kw) ||
-      o.patientName.toLowerCase().includes(kw) ||
-      o.bedNo.toLowerCase().includes(kw) ||
-      (o.contactPhone || '').includes(kw);
+    const okQ = !kw || o.id.toLowerCase().includes(kw) || o.patientName.toLowerCase().includes(kw) ||
+      o.bedNo.toLowerCase().includes(kw) || (o.contactPhone || '').includes(kw);
     return okStatus && okQ;
   });
 
-  const countOf = (key: string) => (key === 'all' ? orders.length : orders.filter(o => o.status === key).length);
+  const countOf = (key: string) => key === 'all' ? orders.length : orders.filter(o => o.status === key).length;
 
   return (
     <div className="space-y-4 animate-fade-in">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold text-slate-900">{isManager ? '订单七步履约调度中心' : '我的配送任务'}</h2>
+          <h2 className="text-base font-bold text-slate-900">
+            {isManager ? '订单七步履约调度中心' : '我的配送任务'}
+          </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             {isManager
               ? '严格顺序流转：打印配货单 → 配货完成 → 指派配送员 → 取货配送 → 送达 → 完成'
@@ -117,10 +92,7 @@ export default function Orders({
       </div>
 
       <div className="flex flex-wrap gap-1.5">
-        {[
-          { key: 'all', label: `全部 (${countOf('all')})` },
-          ...ORDER_STEPS.map(s => ({ key: s.key, label: `${s.label} (${countOf(s.key)})` }))
-        ].map(t => (
+        {[{ key: 'all', label: `全部 (${countOf('all')})` }, ...ORDER_STEPS.map(s => ({ key: s.key, label: `${s.label} (${countOf(s.key)})` }))].map(t => (
           <button
             key={t.key}
             onClick={() => setStatus(t.key)}
@@ -148,18 +120,12 @@ export default function Orders({
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {o.status === 'pending_print' && isManager && (
-                    <button onClick={() => openPrint(o.id)} className={BTN.amber}>
-                      ① 打印配货单
-                    </button>
+                    <button onClick={() => openPrint(o.id)} className={BTN.amber}>① 打印配货单</button>
                   )}
                   {o.status === 'printed' && isManager && (
                     <>
-                      <button onClick={() => openPrint(o.id)} className={BTN.ghost}>
-                        查看小票
-                      </button>
-                      <button onClick={() => advance(o.id, 'prepared')} className={BTN.primary}>
-                        ② 确认配货完成
-                      </button>
+                      <button onClick={() => openPrint(o.id)} className={BTN.ghost}>查看小票</button>
+                      <button onClick={() => advance(o.id, 'prepared')} className={BTN.primary}>② 确认配货完成</button>
                     </>
                   )}
                   {o.status === 'prepared' && isManager && (
@@ -170,43 +136,29 @@ export default function Orders({
                         className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white text-slate-800"
                       >
                         <option value="">-- 选择本院配送员 --</option>
-                        {tenantRiders.map(r => (
-                          <option key={r.id} value={r.id}>
-                            {r.name}（{r.phone}）[匹配负责病区]
-                          </option>
-                        ))}
-                        {otherRiders.map(r => (
-                          <option key={r.id} value={r.id}>
-                            {r.name}（{r.phone}）[跨区]
-                          </option>
-                        ))}
+                        {tenantRiders.map(r => <option key={r.id} value={r.id}>{r.name}（{r.phone}）[匹配负责病区]</option>)}
+                        {otherRiders.map(r => <option key={r.id} value={r.id}>{r.name}（{r.phone}）[跨区]</option>)}
                       </select>
-                      <button onClick={() => assign(o.id)} className={BTN.indigo}>
-                        ③ 指派配送员
-                      </button>
+                      <button onClick={() => assign(o.id)} className={BTN.indigo}>③ 指派配送员</button>
                     </>
                   )}
                   {o.status === 'assigned' && (
-                    <button onClick={() => advance(o.id, 'delivering')} className={BTN.purple}>
-                      ④ 配送员取货并配送
-                    </button>
+                    <button onClick={() => advance(o.id, 'delivering')} className={BTN.purple}>④ 配送员取货并配送</button>
                   )}
                   {o.status === 'delivering' && (
-                    <button onClick={() => advance(o.id, 'delivered')} className={BTN.success}>
-                      ⑤ 确认送达病区/床旁
-                    </button>
+                    <button onClick={() => advance(o.id, 'delivered')} className={BTN.success}>⑤ 确认送达病区/床旁</button>
                   )}
                   {o.status === 'delivered' && (
-                    <button onClick={() => advance(o.id, 'completed')} className={BTN.success}>
-                      ⑥ 确认订单完成
-                    </button>
+                    <button onClick={() => advance(o.id, 'completed')} className={BTN.success}>⑥ 确认订单完成</button>
                   )}
-                  {o.status === 'pending_payment' && <span className="text-xs text-amber-600 font-medium">等待用户支付</span>}
-                  {o.status === 'cancelled' && <span className="text-xs text-slate-400">订单已取消</span>}
+                  {o.status === 'pending_payment' && (
+                    <span className="text-xs text-amber-600 font-medium">等待用户支付</span>
+                  )}
+                  {o.status === 'cancelled' && (
+                    <span className="text-xs text-slate-400">订单已取消</span>
+                  )}
                   {o.status === 'completed' && isManager && (
-                    <button onClick={() => openPrint(o.id)} className={BTN.ghost}>
-                      查看配货单存根
-                    </button>
+                    <button onClick={() => openPrint(o.id)} className={BTN.ghost}>查看配货单存根</button>
                   )}
                 </div>
               </div>
@@ -214,9 +166,7 @@ export default function Orders({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs bg-slate-50/80 p-3 rounded-lg border border-slate-100">
                 <div>
                   <span className="text-slate-400">送达病区床号：</span>
-                  <span className="font-semibold text-slate-800">
-                    {o.location} · {o.bedNo}
-                  </span>
+                  <span className="font-semibold text-slate-800">{o.location} · {o.bedNo}</span>
                 </div>
                 <div>
                   <span className="text-slate-400">收货人及联系方式：</span>
@@ -234,11 +184,7 @@ export default function Orders({
                 </div>
                 <div className="md:col-span-2 text-slate-500">
                   履约方式：{deliveryModeText(o.deliveryMode)}
-                  {o.riderName && (
-                    <span className="ml-3">
-                      配送员：<span className="text-slate-700 font-medium">{o.riderName}</span>
-                    </span>
-                  )}
+                  {o.riderName && <span className="ml-3">配送员：<span className="text-slate-700 font-medium">{o.riderName}</span></span>}
                 </div>
               </div>
             </div>
@@ -251,22 +197,12 @@ export default function Orders({
         <Modal
           title={`配货单打印 · ${printData.orderNo}`}
           onClose={() => setPrintData(null)}
-          footer={
-            orders.find(o => o.id === printOrderId)?.status === 'pending_print' && isManager ? (
-              <>
-                <button onClick={() => setPrintData(null)} className={BTN.ghost}>
-                  取消
-                </button>
-                <button onClick={confirmPrint} className={BTN.amber}>
-                  确认打印并进入配货
-                </button>
+          footer={orders.find(o => o.id === printOrderId)?.status === 'pending_print' && isManager
+            ? <>
+                <button onClick={() => setPrintData(null)} className={BTN.ghost}>取消</button>
+                <button onClick={confirmPrint} className={BTN.amber}>确认打印并进入配货</button>
               </>
-            ) : (
-              <button onClick={() => setPrintData(null)} className={BTN.ghost}>
-                关闭
-              </button>
-            )
-          }
+            : <button onClick={() => setPrintData(null)} className={BTN.ghost}>关闭</button>}
         >
           <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 font-mono text-[11px] text-slate-600 space-y-0.5">
             <div>{printData.brand} · 院内配货单</div>
@@ -274,30 +210,13 @@ export default function Orders({
             <div>打印时间：{printData.printTime}</div>
           </div>
           <div className="space-y-1">
-            <div>
-              <span className="text-slate-400">送达病区床号：</span>
-              <span className="font-semibold">
-                {printData.location} · {printData.bedNo}
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-400">收货人：</span>
-              <span className="font-semibold">
-                {printData.patientName} · {printData.contactPhone}
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-400">履约方式：</span>
-              <span>{deliveryModeText(printData.deliveryMode)}</span>
-            </div>
+            <div><span className="text-slate-400">送达病区床号：</span><span className="font-semibold">{printData.location} · {printData.bedNo}</span></div>
+            <div><span className="text-slate-400">收货人：</span><span className="font-semibold">{printData.patientName} · {printData.contactPhone}</span></div>
+            <div><span className="text-slate-400">履约方式：</span><span>{deliveryModeText(printData.deliveryMode)}</span></div>
           </div>
           <table className="w-full text-left text-xs border border-slate-200 rounded-lg overflow-hidden">
             <thead className="bg-slate-50 text-slate-600">
-              <tr>
-                <th className="py-1.5 px-2">商品</th>
-                <th className="py-1.5 px-2 text-center">数量</th>
-                <th className="py-1.5 px-2 text-right">小计</th>
-              </tr>
+              <tr><th className="py-1.5 px-2">商品</th><th className="py-1.5 px-2 text-center">数量</th><th className="py-1.5 px-2 text-right">小计</th></tr>
             </thead>
             <tbody>
               {printData.items.map((it, i) => (

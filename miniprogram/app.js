@@ -1,13 +1,9 @@
-// WorkBuddy 发布的应用需要带分享码访问；正式发布换成自己的 HTTPS 域名后可移除
-const SHARE_CODE = 'T4ACGK5OAJ';
-const withShare = url => url + (url.indexOf('?') === -1 ? '?' : '&') + 'sharecode=' + SHARE_CODE;
-
 App({
   globalData: {
-    // 真机调试用固定 HTTPS 应用地址；正式发布需换自己的 HTTPS 域名并在微信后台配置 request 合法域名
-    apiBase: 'https://wbapp-vjxq5tu1s2dllhqf2ycywu.apps.workbuddy.host/api/v1',
+    // 本机 API；真机需换成可访问域名，并在微信后台配置 request 合法域名
+    apiBase: 'http://127.0.0.1:8090/api/v1',
     // 演示用 AppID → 租户映射；真实 SaaS 由服务端按小程序自身 appid 解析
-    appidMap: { wxc21090f69a556c5f: 'wx_yixian_demo' },
+    appidMap: { 'wxc21090f69a556c5f': 'wx_yixian_demo' },
     appid: 'wx_yixian_demo',
     token: '',
     user: null,
@@ -31,7 +27,7 @@ App({
   resolveTenant(cb) {
     const that = this;
     wx.request({
-      url: withShare(that.globalData.apiBase + '/tenant/resolve?appid=' + that.globalData.appid),
+      url: that.globalData.apiBase + '/tenant/resolve?appid=' + that.globalData.appid,
       success(res) {
         const d = res.data && res.data.data;
         if (d) {
@@ -40,29 +36,23 @@ App({
         }
         cb && cb(d || null);
       },
-      fail() {
-        cb && cb(null);
-      }
+      fail() { cb && cb(null); }
     });
   },
 
   api(path, method, data, cb) {
     const g = this.globalData;
     wx.request({
-      url: withShare(g.apiBase + path),
+      url: g.apiBase + path,
       method: method || 'GET',
       data: data || {},
       header: {
         'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + g.token,
+        'Authorization': 'Bearer ' + g.token,
         'X-Tenant-Id': g.tenantId || ''
       },
-      success(res) {
-        cb(res.data);
-      },
-      fail() {
-        cb({ code: -1, message: '网络错误' });
-      }
+      success(res) { cb(res.data); },
+      fail() { cb({ code: -1, message: '网络错误' }); }
     });
   },
 
@@ -70,24 +60,19 @@ App({
   loginStaff(phone, password, cb) {
     const that = this;
     wx.request({
-      url: withShare(that.globalData.apiBase + '/auth/login'),
+      url: that.globalData.apiBase + '/auth/login',
       method: 'POST',
       data: { phone, password },
       success(res) {
         const j = res.data;
-        if (!j || j.code !== 0) {
-          cb && cb(false, j && j.message);
-          return;
-        }
+        if (!j || j.code !== 0) { cb && cb(false, j && j.message); return; }
         that.globalData.token = j.data.token;
         that.globalData.user = j.data.user;
         wx.setStorageSync('mall_token', j.data.token);
         wx.setStorageSync('mall_user', j.data.user);
         cb && cb(true, j.data.user);
       },
-      fail() {
-        cb && cb(false, '网络错误');
-      }
+      fail() { cb && cb(false, '网络错误'); }
     });
   },
 
@@ -95,24 +80,19 @@ App({
   loginPatient(phone, name, cb) {
     const that = this;
     wx.request({
-      url: withShare(that.globalData.apiBase + '/auth/patient-login'),
+      url: that.globalData.apiBase + '/auth/patient-login',
       method: 'POST',
       data: { phone, name, appid: that.globalData.appid },
       success(res) {
         const j = res.data;
-        if (!j || j.code !== 0) {
-          cb && cb(false, j && j.message);
-          return;
-        }
+        if (!j || j.code !== 0) { cb && cb(false, j && j.message); return; }
         that.globalData.token = j.data.token;
         that.globalData.user = j.data.user;
         wx.setStorageSync('mall_token', j.data.token);
         wx.setStorageSync('mall_user', j.data.user);
         cb && cb(true, j.data.user);
       },
-      fail() {
-        cb && cb(false, '网络错误');
-      }
+      fail() { cb && cb(false, '网络错误'); }
     });
   },
 
@@ -122,42 +102,41 @@ App({
     const that = this;
     const g = this.globalData;
 
-    const getCode = () =>
-      new Promise(resolve => {
-        wx.login({ success: r => resolve(r.code || ''), fail: () => resolve('') });
-      });
+    const getCode = () => new Promise(resolve => {
+      wx.login({ success: r => resolve(r.code || ''), fail: () => resolve('') });
+    });
 
-    const getGeo = () =>
-      new Promise(resolve => {
-        wx.getLocation({
-          type: 'gcj02',
-          success: r => resolve({ latitude: r.latitude, longitude: r.longitude }),
-          fail: () => resolve(null) // 拒绝授权时降级为手动选择院区
-        });
+    const getGeo = () => new Promise(resolve => {
+      wx.getLocation({
+        type: 'gcj02',
+        success: r => resolve({ latitude: r.latitude, longitude: r.longitude }),
+        fail: () => resolve(null) // 拒绝授权时降级为手动选择院区
       });
+    });
 
-    const getProfile = () =>
-      new Promise(resolve => {
-        wx.getUserProfile({
-          desc: '用于完善您的个人信息',
-          success: r => resolve(r.userInfo || null),
-          fail: () => resolve(null)
-        });
+    const getProfile = () => new Promise(resolve => {
+      wx.getUserProfile({
+        desc: '用于完善您的个人信息',
+        success: r => resolve(r.userInfo || null),
+        fail: () => resolve(null)
       });
+    });
 
     // 授权弹窗/定位可能一直不返回（用户不确认、拒绝授权），统一加超时兜底，避免卡死登录
-    const withTimeout = (p, ms) => Promise.race([p, new Promise(resolve => setTimeout(() => resolve(null), ms))]);
+    const withTimeout = (p, ms) => Promise.race([
+      p,
+      new Promise(resolve => setTimeout(() => resolve(null), ms))
+    ]);
 
-    Promise.all([withTimeout(getCode(), 6000), withTimeout(getGeo(), 6000), withTimeout(getProfile(), 6000)]).then(res => {
-      const code = res[0],
-        geo = res[1],
-        profile = res[2];
-      if (!code) {
-        cb && cb(false, '获取微信登录凭证失败，请重试');
-        return;
-      }
+    Promise.all([
+      withTimeout(getCode(), 6000),
+      withTimeout(getGeo(), 6000),
+      withTimeout(getProfile(), 6000)
+    ]).then(res => {
+      const code = res[0], geo = res[1], profile = res[2];
+      if (!code) { cb && cb(false, '获取微信登录凭证失败，请重试'); return; }
       wx.request({
-        url: withShare(g.apiBase + '/auth/wx-login'),
+        url: g.apiBase + '/auth/wx-login',
         method: 'POST',
         data: {
           code: code,
@@ -169,10 +148,7 @@ App({
         },
         success(r) {
           const j = r.data;
-          if (!j || j.code !== 0) {
-            cb && cb(false, j && j.message ? j.message : '微信登录失败');
-            return;
-          }
+          if (!j || j.code !== 0) { cb && cb(false, j && j.message ? j.message : '微信登录失败'); return; }
           g.token = j.data.token;
           g.user = j.data.user;
           g.matchedCampus = j.data.matchedCampus || null;
@@ -181,9 +157,7 @@ App({
           wx.setStorageSync('mall_matched', g.matchedCampus);
           cb && cb(true, j.data);
         },
-        fail() {
-          cb && cb(false, '网络错误');
-        }
+        fail() { cb && cb(false, '网络错误'); }
       });
     });
   },

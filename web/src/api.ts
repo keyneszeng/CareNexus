@@ -1,21 +1,13 @@
 const BASE = '/api/v1';
 
-export interface ApiResult<T> {
-  code: number;
-  message: string;
-  data: T;
-}
+export interface ApiResult<T> { code: number; message: string; data: T; }
 
-export function getToken(): string {
-  return localStorage.getItem('mall_token') || '';
-}
+export function getToken(): string { return localStorage.getItem('mall_token') || ''; }
 export function setToken(t: string): void {
   if (t) localStorage.setItem('mall_token', t);
   else localStorage.removeItem('mall_token');
 }
-export function getTenantId(): string {
-  return localStorage.getItem('mall_tid') || '';
-}
+export function getTenantId(): string { return localStorage.getItem('mall_tid') || ''; }
 export function setTenantId(t: string): void {
   if (t) localStorage.setItem('mall_tid', t);
   else localStorage.removeItem('mall_tid');

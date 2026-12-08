@@ -1,65 +1,29 @@
 export interface Preset {
-  id: string;
-  name: string;
-  primary: string;
-  secondary: string;
-  headerBg: string;
-  cardBg: string;
-  cardBorder: string;
-  pageBg: string;
-  accentSoft: string;
-  accentText: string;
+  id: string; name: string; primary: string; secondary: string; headerBg: string;
+  cardBg: string; cardBorder: string; pageBg: string; accentSoft: string; accentText: string;
 }
 
 // 换肤只替换主色 + 10% 浅底 + 20% 描边；语义色与中性色永不变；去掉渐变与重阴影
 export const UI_PRESETS: Record<string, Preset> = {
   medical_blue: {
-    id: 'medical_blue',
-    name: '临床清澈蓝 · 标准医疗风',
-    primary: '#0B4F9E',
-    secondary: '#1768BD',
-    headerBg: '#0B4F9E',
-    cardBg: '#FFFFFF',
-    cardBorder: '#E2E8F0',
-    pageBg: '#F6F8FB',
-    accentSoft: '#E6F1FB',
-    accentText: '#1768BD'
+    id: 'medical_blue', name: '临床清澈蓝 · 标准医疗风', primary: '#0B4F9E', secondary: '#1768BD',
+    headerBg: '#0B4F9E', cardBg: '#FFFFFF', cardBorder: '#E2E8F0',
+    pageBg: '#F6F8FB', accentSoft: '#E6F1FB', accentText: '#1768BD'
   },
   emerald_care: {
-    id: 'emerald_care',
-    name: '康养翠绿 · 温润护理风',
-    primary: '#0F6E56',
-    secondary: '#12805C',
-    headerBg: '#0F6E56',
-    cardBg: '#FFFFFF',
-    cardBorder: '#CFE5DC',
-    pageBg: '#F5F9F7',
-    accentSoft: '#E4F2EC',
-    accentText: '#0F6E56'
+    id: 'emerald_care', name: '康养翠绿 · 温润护理风', primary: '#0F6E56', secondary: '#12805C',
+    headerBg: '#0F6E56', cardBg: '#FFFFFF', cardBorder: '#CFE5DC',
+    pageBg: '#F5F9F7', accentSoft: '#E4F2EC', accentText: '#0F6E56'
   },
   warm_amber: {
-    id: 'warm_amber',
-    name: '妇幼暖橙 · 人文关怀风',
-    primary: '#B45309',
-    secondary: '#92400E',
-    headerBg: '#B45309',
-    cardBg: '#FFFDFA',
-    cardBorder: '#F0DCC2',
-    pageBg: '#FBF8F4',
-    accentSoft: '#FBF0E2',
-    accentText: '#92400E'
+    id: 'warm_amber', name: '妇幼暖橙 · 人文关怀风', primary: '#B45309', secondary: '#92400E',
+    headerBg: '#B45309', cardBg: '#FFFDFA', cardBorder: '#F0DCC2',
+    pageBg: '#FBF8F4', accentSoft: '#FBF0E2', accentText: '#92400E'
   },
   chaoyuan_cloud: {
-    id: 'chaoyuan_cloud',
-    name: '中式赭石 · 雅韵风',
-    primary: '#7C2D12',
-    secondary: '#5C2410',
-    headerBg: '#7C2D12',
-    cardBg: '#FFFDF9',
-    cardBorder: '#E4D5C4',
-    pageBg: '#F8F5F1',
-    accentSoft: '#F4EBE3',
-    accentText: '#7C2D12'
+    id: 'chaoyuan_cloud', name: '中式赭石 · 雅韵风', primary: '#7C2D12', secondary: '#5C2410',
+    headerBg: '#7C2D12', cardBg: '#FFFDF9', cardBorder: '#E4D5C4',
+    pageBg: '#F8F5F1', accentSoft: '#F4EBE3', accentText: '#7C2D12'
   }
 };
 

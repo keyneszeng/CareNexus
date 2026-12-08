@@ -11,9 +11,7 @@ export default function Audience() {
 
   useEffect(() => {
     (async () => {
-      const j = await api<{ enabled: boolean; items: { code: string; name: string; enabled: boolean }[]; message: string }>(
-        '/audience/list'
-      );
+      const j = await api<{ enabled: boolean; items: { code: string; name: string; enabled: boolean }[]; message: string }>('/audience/list');
       if (j.code === 0) setAudiences(j.data.items);
     })();
   }, []);
@@ -37,9 +35,7 @@ export default function Audience() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-slate-900">人群管理与职工专区（接口预留）</h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            本期前台不展示职工专区；后台入口、数据模型与接口先留好，上线时只加入口与可见性配置
-          </p>
+          <p className="text-xs text-slate-500 mt-0.5">本期前台不展示职工专区；后台入口、数据模型与接口先留好，上线时只加入口与可见性配置</p>
         </div>
         <Tag cls="bg-amber-50 text-amber-700 border-amber-200">本期不开放前台</Tag>
       </div>
@@ -64,11 +60,7 @@ export default function Audience() {
         <div className="overflow-x-auto">
           <table className="w-full text-xs min-w-[760px]">
             <thead className="bg-sky-50 text-sky-700">
-              <tr>
-                <th className="text-left px-3 py-2 border-b border-slate-200">接口</th>
-                <th className="text-left px-3 py-2 border-b border-slate-200">用途与预留要点</th>
-                <th className="text-left px-3 py-2 border-b border-slate-200 w-24">探活</th>
-              </tr>
+              <tr><th className="text-left px-3 py-2 border-b border-slate-200">接口</th><th className="text-left px-3 py-2 border-b border-slate-200">用途与预留要点</th><th className="text-left px-3 py-2 border-b border-slate-200 w-24">探活</th></tr>
             </thead>
             <tbody>
               {endpoints.map(([path, desc]) => (
@@ -77,16 +69,9 @@ export default function Audience() {
                   <td className="px-3 py-2 border-b border-slate-100 text-slate-600">{desc}</td>
                   <td className="px-3 py-2 border-b border-slate-100">
                     <button
-                      onClick={() =>
-                        callReserved(
-                          path.startsWith('GET') ? path.replace('/api/v1', '') : path.replace('/api/v1', ''),
-                          path.startsWith('GET') ? 'GET' : 'POST'
-                        )
-                      }
+                      onClick={() => callReserved(path.startsWith('GET') ? path.replace('/api/v1', '') : path.replace('/api/v1', ''), path.startsWith('GET') ? 'GET' : 'POST')}
                       className={BTN.ghost}
-                    >
-                      测试
-                    </button>
+                    >测试</button>
                   </td>
                 </tr>
               ))}
@@ -109,8 +94,8 @@ export default function Audience() {
           </div>
         </div>
         <div className="mt-3 p-3 rounded-lg border border-sky-200 bg-sky-50 text-[11px] text-sky-900 leading-relaxed">
-          <strong>两条原则：</strong>① 职工与患者共用一套账号与订单体系，只靠身份标签区分，不做成两套系统； ②
-          职工专区上线时只加入口与可见性配置，不改商品与订单模型。
+          <strong>两条原则：</strong>① 职工与患者共用一套账号与订单体系，只靠身份标签区分，不做成两套系统；
+          ② 职工专区上线时只加入口与可见性配置，不改商品与订单模型。
         </div>
       </div>
     </div>

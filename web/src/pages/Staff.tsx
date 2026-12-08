@@ -4,18 +4,8 @@ import { Campus, Scope, Staff, TenantConfig, TenantSummary } from '../types';
 import { ROLE_NAME } from '../theme';
 import { BTN, Empty, INPUT, LABEL, Modal, ScopePicker, Tag, toast } from '../ui';
 
-export default function StaffPage({
-  user,
-  config,
-  tick,
-  refresh,
-  tenants
-}: {
-  user: { role: string };
-  config: TenantConfig | null;
-  tick: number;
-  refresh: () => void;
-  tenants: TenantSummary[];
+export default function StaffPage({ user, config, tick, refresh, tenants }: {
+  user: { role: string }; config: TenantConfig | null; tick: number; refresh: () => void; tenants: TenantSummary[];
 }) {
   const [list, setList] = useState<Staff[]>([]);
   const [q, setQ] = useState('');
@@ -59,42 +49,27 @@ export default function StaffPage({
 
   useEffect(() => {
     if (!invite) return;
-    const tid = isPlatform ? tenantId : config?.id || '';
+    const tid = isPlatform ? tenantId : (config?.id || '');
     loadCampuses(tid).then(setInviteCampuses);
   }, [invite, tenantId, isPlatform, config]);
 
   const submitInvite = async () => {
-    if (!name.trim() || !phone.trim()) {
-      toast('请填写姓名与手机号', 'error');
-      return;
-    }
-    if (!/^1\d{10}$/.test(phone.trim())) {
-      toast('手机号格式不正确', 'error');
-      return;
-    }
+    if (!name.trim() || !phone.trim()) { toast('请填写姓名与手机号', 'error'); return; }
+    if (!/^1\d{10}$/.test(phone.trim())) { toast('手机号格式不正确', 'error'); return; }
     const j = await api('/staff', {
       method: 'POST',
       body: { name: name.trim(), phone: phone.trim(), role, tenantId: isPlatform ? tenantId : undefined, scopes }
     });
-    if (j.code !== 0) {
-      toast(j.message, 'error');
-      return;
-    }
+    if (j.code !== 0) { toast(j.message, 'error'); return; }
     toast(`已将 ${phone} 加入白名单并授予${ROLE_NAME[role]}权限（初始密码 123456）`, 'success');
-    setInvite(false);
-    setName('');
-    setPhone('');
-    setScopes([]);
+    setInvite(false); setName(''); setPhone(''); setScopes([]);
     refresh();
   };
 
   const saveScopes = async () => {
     if (!scopeTarget) return;
     const j = await api<{ count: number }>(`/staff/${scopeTarget.id}/scopes`, { method: 'PATCH', body: { scopes: scopeValue } });
-    if (j.code !== 0) {
-      toast(j.message, 'error');
-      return;
-    }
+    if (j.code !== 0) { toast(j.message, 'error'); return; }
     toast(`已更新 ${scopeTarget.name} 的管辖范围（${j.data.count} 个病区）`, 'success');
     setScopeTarget(null);
     refresh();
@@ -103,10 +78,7 @@ export default function StaffPage({
   const toggleStatus = async (s: Staff) => {
     const next = s.status === 'active' ? 'disabled' : 'active';
     const j = await api(`/staff/${s.id}/status`, { method: 'PATCH', body: { status: next } });
-    if (j.code !== 0) {
-      toast(j.message, 'error');
-      return;
-    }
+    if (j.code !== 0) { toast(j.message, 'error'); return; }
     toast(`${s.name} 已${next === 'active' ? '启用' : '停用'}`, 'info');
     refresh();
   };
@@ -114,10 +86,7 @@ export default function StaffPage({
   const remove = async () => {
     if (!removeTarget) return;
     const j = await api(`/staff/${removeTarget.id}`, { method: 'DELETE' });
-    if (j.code !== 0) {
-      toast(j.message, 'error');
-      return;
-    }
+    if (j.code !== 0) { toast(j.message, 'error'); return; }
     toast(`已将 ${removeTarget.name} 移出白名单`, 'info');
     setRemoveTarget(null);
     refresh();
@@ -146,15 +115,7 @@ export default function StaffPage({
         </div>
         <div className="flex items-center gap-2">
           <input value={q} onChange={e => setQ(e.target.value)} placeholder="搜索姓名或手机号…" className={`${INPUT} w-48`} />
-          <button
-            onClick={() => {
-              setInvite(true);
-              setScopes([]);
-            }}
-            className={BTN.primary}
-          >
-            + 白名单手机号邀请
-          </button>
+          <button onClick={() => { setInvite(true); setScopes([]); }} className={BTN.primary}>+ 白名单手机号邀请</button>
         </div>
       </div>
 
@@ -179,16 +140,12 @@ export default function StaffPage({
                   <td className="py-3 px-3.5 font-semibold text-slate-800">{s.name}</td>
                   <td className="py-3 px-3 font-mono text-slate-700">{s.phone}</td>
                   <td className="py-3 px-3 text-slate-600">{tenantName(s.tenantId)}</td>
-                  <td className="py-3 px-3">
-                    <Tag cls={roleBadge[s.role] || ''}>{ROLE_NAME[s.role] || s.role}</Tag>
-                  </td>
+                  <td className="py-3 px-3"><Tag cls={roleBadge[s.role] || ''}>{ROLE_NAME[s.role] || s.role}</Tag></td>
                   <td className="py-3 px-3 max-w-[220px]">
                     <div className="text-[11px] text-slate-600">{s.scopes.length} 个病区</div>
                   </td>
                   <td className="py-3 px-3">
-                    <span
-                      className={`px-2 py-0.5 rounded text-[11px] font-medium ${s.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}
-                    >
+                    <span className={`px-2 py-0.5 rounded text-[11px] font-medium ${s.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
                       {s.status === 'active' ? '已启用' : '已停用'}
                     </span>
                   </td>
@@ -207,16 +164,10 @@ export default function StaffPage({
                             配置院区/病区范围 ›
                           </button>
                         )}
-                        <button
-                          onClick={() => toggleStatus(s)}
-                          className="px-2 py-1 text-[11px] font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded"
-                        >
+                        <button onClick={() => toggleStatus(s)} className="px-2 py-1 text-[11px] font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded">
                           {s.status === 'active' ? '停用' : '启用'}
                         </button>
-                        <button
-                          onClick={() => setRemoveTarget(s)}
-                          className="px-2 py-1 text-[11px] font-medium bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded"
-                        >
+                        <button onClick={() => setRemoveTarget(s)} className="px-2 py-1 text-[11px] font-medium bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded">
                           移除
                         </button>
                       </>
@@ -229,46 +180,27 @@ export default function StaffPage({
             })}
           </tbody>
         </table>
-        {filtered.length === 0 && (
-          <div className="p-6">
-            <Empty text="暂无白名单记录" />
-          </div>
-        )}
+        {filtered.length === 0 && <div className="p-6"><Empty text="暂无白名单记录" /></div>}
       </div>
 
       {invite && (
         <Modal
           title="白名单手机号邀请授权"
           onClose={() => setInvite(false)}
-          footer={
-            <>
-              <button onClick={() => setInvite(false)} className={BTN.ghost}>
-                取消
-              </button>
-              <button onClick={submitInvite} className={BTN.primary}>
-                确认授权
-              </button>
-            </>
-          }
+          footer={<>
+            <button onClick={() => setInvite(false)} className={BTN.ghost}>取消</button>
+            <button onClick={submitInvite} className={BTN.primary}>确认授权</button>
+          </>}
         >
           {isPlatform && (
             <div>
               <label className={LABEL}>所属医院租户</label>
-              <select
-                value={tenantId}
-                onChange={e => {
-                  setTenantId(e.target.value);
-                  setScopes([]);
-                }}
-                className={INPUT}
-              >
-                {tenants.map(t => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
+              <select value={tenantId} onChange={e => { setTenantId(e.target.value); setScopes([]); }} className={INPUT}>
+                {tenants.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
-              <div className="text-[11px] text-slate-400 mt-1">提示：切换租户后需先进入该租户配置页加载院区结构，才能勾选管辖范围</div>
+              <div className="text-[11px] text-slate-400 mt-1">
+                提示：切换租户后需先进入该租户配置页加载院区结构，才能勾选管辖范围
+              </div>
             </div>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -278,23 +210,13 @@ export default function StaffPage({
             </div>
             <div>
               <label className={LABEL}>白名单手机号</label>
-              <input
-                value={phone}
-                onChange={e => setPhone(e.target.value)}
-                placeholder="11 位手机号"
-                maxLength={11}
-                className={`${INPUT} font-mono`}
-              />
+              <input value={phone} onChange={e => setPhone(e.target.value)} placeholder="11 位手机号" maxLength={11} className={`${INPUT} font-mono`} />
             </div>
           </div>
           <div>
             <label className={LABEL}>分配角色</label>
             <select value={role} onChange={e => setRole(e.target.value)} className={INPUT}>
-              {roles.map(r => (
-                <option key={r} value={r}>
-                  {ROLE_NAME[r]}
-                </option>
-              ))}
+              {roles.map(r => <option key={r} value={r}>{ROLE_NAME[r]}</option>)}
             </select>
           </div>
           <div>
@@ -309,21 +231,13 @@ export default function StaffPage({
         <Modal
           title={`配置管辖院区 / 病区范围 · ${scopeTarget.name}`}
           onClose={() => setScopeTarget(null)}
-          footer={
-            <>
-              <button onClick={() => setScopeTarget(null)} className={BTN.ghost}>
-                取消
-              </button>
-              <button onClick={saveScopes} className={BTN.primary}>
-                保存范围
-              </button>
-            </>
-          }
+          footer={<>
+            <button onClick={() => setScopeTarget(null)} className={BTN.ghost}>取消</button>
+            <button onClick={saveScopes} className={BTN.primary}>保存范围</button>
+          </>}
         >
           <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-            <div className="font-semibold text-slate-800">
-              {scopeTarget.name}（{scopeTarget.phone}）
-            </div>
+            <div className="font-semibold text-slate-800">{scopeTarget.name}（{scopeTarget.phone}）</div>
             <div className="text-[11px] text-slate-500 mt-0.5">当前 {scopeTarget.scopes.length} 个病区</div>
           </div>
           <ScopePicker campuses={scopeCampuses} value={scopeValue} onChange={setScopeValue} />
@@ -334,16 +248,10 @@ export default function StaffPage({
         <Modal
           title="移出白名单确认"
           onClose={() => setRemoveTarget(null)}
-          footer={
-            <>
-              <button onClick={() => setRemoveTarget(null)} className={BTN.ghost}>
-                取消
-              </button>
-              <button onClick={remove} className={BTN.danger}>
-                确认移除
-              </button>
-            </>
-          }
+          footer={<>
+            <button onClick={() => setRemoveTarget(null)} className={BTN.ghost}>取消</button>
+            <button onClick={remove} className={BTN.danger}>确认移除</button>
+          </>}
         >
           <div>
             确认将 <b>{removeTarget.name}</b>（{removeTarget.phone}）移出白名单？移除后该账号将无法登录后台。
