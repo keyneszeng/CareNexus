@@ -27,7 +27,6 @@ export interface Perms {
   supply: boolean;
   messages: boolean;
   decoration: boolean;
-  storefront: boolean;
   coupons: boolean;
   serviceOrders: boolean;
   audience: boolean;
@@ -582,38 +581,8 @@ export interface StorefrontConfig {
   categories: StorefrontCategory[];
   components: StorefrontComponent[];
   componentSource?: string;
-  config?: StorefrontPayloadConfig;
-  schemaId?: string;
-  version?: number;
-  source?: string;
-  publishedAt?: string;
   updatedAt?: string;
   updatedBy?: string;
-}
-export interface StorefrontPayloadConfig {
-  pageKey: string;
-  brand: {
-    storeName: string;
-    logoUrl: string;
-    bannerTitle: string;
-    bannerSub: string;
-    bannerImage: string;
-    noticeTitle: string;
-    noticeContent: string;
-  };
-  theme: { primary: string; secondary: string };
-  categories: StorefrontCategory[];
-  components: StorefrontComponent[];
-}
-export interface StorefrontPageSchema {
-  id: string;
-  name: string;
-  pageKey: string;
-  status: string;
-  version: number;
-  publishedAt: string;
-  components: StorefrontComponent[];
-  config: StorefrontPayloadConfig;
 }
 export interface Coupon {
   id: string;

@@ -115,8 +115,7 @@ const CONFIG_MODULES = [
   { key: 'merchants', label: '多商户与结算' },
   { key: 'supply', label: '供应链与库存台账' },
   { key: 'messages', label: '订阅消息与通知' },
-  { key: 'decoration', label: '可视化装修（兼容）' },
-  { key: 'storefront', label: '统一店面装修' },
+  { key: 'decoration', label: '可视化装修' },
   { key: 'coupons', label: '优惠券营销' },
   { key: 'serviceOrders', label: '服务包履约' },
   { key: 'audience', label: '人群与职工专区' },
@@ -139,9 +138,7 @@ const PERM_PATHS = [
   [/^\/api\/v1\/(merchants|settlements)/, 'merchants'],
   [/^\/api\/v1\/(suppliers|purchase-orders|stock-checks)/, 'supply'],
   [/^\/api\/v1\/message\//, 'messages'],
-  [/^\/api\/v1\/storefront/, 'storefront'],
-  [/^\/api\/v1\/tenant\/storefront/, 'storefront'],
-  [/^\/api\/v1\/decoration/, 'storefront'],
+  [/^\/api\/v1\/decoration/, 'decoration'],
   [/^\/api\/v1\/coupons/, 'coupons'],
   [/^\/api\/v1\/service\//, 'serviceOrders'],
   [/^\/api\/v1\/dept-performance/, 'deptPerf'],
@@ -171,8 +168,9 @@ function permOfPath(p) {
   return hit ? hit[1] : 'config';
 }
 // 系统管理员最高权限：读写全开；其余角色默认全关，必须由上级逐项下发
-function hasPermRaw(user, permKey, mode) {
+function hasPerm(user, permKey, mode) {
   if (!user) return false;
+  if (user.role === R.PLATFORM) return true;
   if (user.role !== R.HOSPITAL && user.role !== R.OPS) return false;
   // 指定到人的授权优先；未为该员工配置过的模块回退到角色级默认配置
   const personal = db
@@ -186,20 +184,6 @@ function hasPermRaw(user, permKey, mode) {
     .get(scope, target, permKey);
   if (!g) return false;
   return mode === 'read' ? !!g.read_enabled : !!g.enabled;
-}
-function hasPerm(user, permKey, mode) {
-  if (!user) return false;
-  if (user.role === R.PLATFORM) return true;
-  if (user.role !== R.HOSPITAL && user.role !== R.OPS) return false;
-  // 统一店面装修：新权限未配置时自动继承旧 config / decoration 授权，无需迁移授权数据
-  if (permKey === 'storefront') {
-    return (
-      hasPermRaw(user, 'storefront', mode) ||
-      hasPermRaw(user, 'config', mode) ||
-      hasPermRaw(user, 'decoration', mode)
-    );
-  }
-  return hasPermRaw(user, permKey, mode);
 }
 const hasConfigPerm = (user, permKey) => hasPerm(user, permKey, 'write');
 function requireConfigPerm(permKey) {

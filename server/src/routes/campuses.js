@@ -81,7 +81,6 @@ module.exports = function campusRoutes(app, ctx) {
       db.prepare('DELETE FROM product_listings WHERE campus_id=?').run(id);
       db.prepare('DELETE FROM staff_scopes WHERE campus_id=?').run(id);
       db.prepare('DELETE FROM shop_pages WHERE campus_id=?').run(id);
-      db.prepare('DELETE FROM storefront_configs WHERE campus_id=?').run(id);
       db.prepare('DELETE FROM splash_screens WHERE campus_id=?').run(id);
       db.prepare('DELETE FROM campuses WHERE id=?').run(id);
     });

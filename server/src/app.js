@@ -47,8 +47,8 @@ require('./routes/mini-program.js')(app, ctx); // 小程序端
 require('./routes/merchants.js')(app, ctx); // 多商户与结算
 require('./routes/supply.js')(app, ctx); // 供应链
 require('./routes/messages.js')(app, ctx); // 订阅消息推送
-require('./routes/decoration.js')(app, ctx); // 旧可视化装修兼容别名
-require('./routes/storefront.js')(app, ctx); // 统一店面装修与旧店面管理兼容别名
+require('./routes/decoration.js')(app, ctx); // 可视化装修
+require('./routes/storefront.js')(app, ctx); // 小程序店面管理
 require('./routes/coupons.js')(app, ctx); // 优惠券营销
 require('./routes/service-orders.js')(app, ctx); // 服务包履约
 require('./routes/rider.js')(app, ctx); // 独立骑手端
