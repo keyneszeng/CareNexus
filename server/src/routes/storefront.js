@@ -91,7 +91,7 @@ module.exports = function storefrontRoutes(app, ctx) {
     );
   });
 
-  app.patch('/api/v1/tenant/storefront', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  app.patch('/api/v1/tenant/storefront', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
     const b = req.body || {};
     const campusId = String(b.campusId || '');
@@ -138,7 +138,7 @@ module.exports = function storefrontRoutes(app, ctx) {
     ok(res, storefrontPayload(getTenantOrFail(req.tid), campusId));
   });
 
-  app.delete('/api/v1/tenant/storefront', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  app.delete('/api/v1/tenant/storefront', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
     const campusId = String(req.query.campusId || '');
     const r = db.prepare('DELETE FROM storefront_configs WHERE tenant_id=? AND campus_id=?').run(req.tid, campusId);

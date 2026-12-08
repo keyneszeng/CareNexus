@@ -17,7 +17,7 @@ module.exports = function supplyRoutes(app, ctx) {
         .map(camel)
     );
   });
-  app.post('/api/v1/suppliers', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  app.post('/api/v1/suppliers', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
     const name = String(req.body?.name || '').trim();
     if (!name) return fail(res, '请填写供应商名称');

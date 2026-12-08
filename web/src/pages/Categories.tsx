@@ -65,6 +65,8 @@ export default function Categories({
 }) {
   const [list, setList] = useState<Category[]>([]);
   const [form, setForm] = useState<FormState | null>(null);
+  const [delTarget, setDelTarget] = useState<Category | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -144,6 +146,20 @@ export default function Categories({
     refresh();
   };
 
+  const confirmDelete = async () => {
+    if (!delTarget) return;
+    setDeleting(true);
+    const j = await api(`/categories/${delTarget.id}`, { method: 'DELETE' });
+    setDeleting(false);
+    if (j.code !== 0) {
+      toast(j.message, 'error');
+      return;
+    }
+    toast(`类目「${delTarget.name}」已删除`, 'success');
+    setDelTarget(null);
+    refresh();
+  };
+
   const toggleInfection = (key: string) => {
     if (!form) return;
     const has = form.infectionControl.includes(key);
@@ -183,6 +199,9 @@ export default function Categories({
           )}
           <button onClick={() => openEdit(c)} className="text-[11px] font-medium text-sky-700 hover:underline">
             编辑
+          </button>
+          <button onClick={() => setDelTarget(c)} className="text-[11px] font-medium text-rose-600 hover:underline">
+            删除
           </button>
         </div>
       </div>
@@ -228,6 +247,33 @@ export default function Categories({
           ))}
         </div>
       </div>
+
+      {delTarget && (
+        <Modal
+          title="确认删除商品类目"
+          onClose={() => setDelTarget(null)}
+          footer={
+            <>
+              <button onClick={() => setDelTarget(null)} className={BTN.ghost} disabled={deleting}>
+                取消
+              </button>
+              <button onClick={confirmDelete} className={BTN.danger} disabled={deleting}>
+                {deleting ? '删除中…' : '确认删除'}
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-2">
+            <div>
+              确认删除类目 <span className="font-bold text-slate-900">{delTarget.name}</span>
+              <span className="ml-1.5 font-mono text-[11px] text-slate-500">({delTarget.code})</span>？
+            </div>
+            <div className="text-[11px] text-slate-500">
+              若该类目下存在子类目或已绑定商品，系统将自动拦截删除以保障数据一致性。
+            </div>
+          </div>
+        </Modal>
+      )}
 
       {form && (
         <Modal

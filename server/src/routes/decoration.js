@@ -20,7 +20,7 @@ module.exports = function decorationRoutes(app, ctx) {
         }))
     );
   });
-  app.post('/api/v1/decoration/schemas', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  app.post('/api/v1/decoration/schemas', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
     const b = req.body || {};
     const name = String(b.name || '未命名页面').trim();
@@ -34,7 +34,7 @@ module.exports = function decorationRoutes(app, ctx) {
     );
     ok(res, { id });
   });
-  app.patch('/api/v1/decoration/schemas/:id', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  app.patch('/api/v1/decoration/schemas/:id', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     const s = db.prepare('SELECT * FROM page_schemas WHERE id=?').get(req.params.id);
     if (!s || (req.tid !== 'ALL' && s.tenant_id !== req.tid)) return fail(res, '页面方案不存在', 404);
     const b = req.body || {};
@@ -46,7 +46,7 @@ module.exports = function decorationRoutes(app, ctx) {
     );
     ok(res, { id: s.id });
   });
-  app.post('/api/v1/decoration/schemas/:id/publish', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  app.post('/api/v1/decoration/schemas/:id/publish', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     const s = db.prepare('SELECT * FROM page_schemas WHERE id=?').get(req.params.id);
     if (!s || (req.tid !== 'ALL' && s.tenant_id !== req.tid)) return fail(res, '页面方案不存在', 404);
     const tx = db.transaction(() => {
@@ -73,7 +73,7 @@ module.exports = function decorationRoutes(app, ctx) {
     );
     ok(res, { id: s.id, status: 'published' });
   });
-  app.post('/api/v1/decoration/schemas/:id/copy', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  app.post('/api/v1/decoration/schemas/:id/copy', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     const s = db.prepare('SELECT * FROM page_schemas WHERE id=?').get(req.params.id);
     if (!s || (req.tid !== 'ALL' && s.tenant_id !== req.tid)) return fail(res, '页面方案不存在', 404);
     const id = genId('ps_');

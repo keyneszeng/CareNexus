@@ -11,9 +11,11 @@ module.exports = function productRoutes(app, ctx) {
     fs,
     path,
     UPLOAD_DIR,
+    R,
     MANAGERS,
     ok,
     fail,
+    hasPerm,
     auth,
     requireRole,
     tenant,
@@ -47,6 +49,13 @@ module.exports = function productRoutes(app, ctx) {
 
   // 商品图上传：base64 直传，避免引入额外依赖；格式与大小双重校验
   app.post('/api/v1/upload/image', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    if (
+      (req.user.role === R.HOSPITAL || req.user.role === R.OPS) &&
+      !hasPerm(req.user, 'products', 'write') &&
+      !hasPerm(req.user, 'config', 'write')
+    ) {
+      return fail(res, '该模块写权限未下发（products / config）', 403);
+    }
     if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
     const data = String(req.body?.data || '');
     const m = data.match(/^data:image\/(jpeg|jpg|png|webp|gif);base64,([\s\S]+)$/i);

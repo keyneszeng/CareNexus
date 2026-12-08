@@ -1,8 +1,97 @@
 import { useEffect, useState } from 'react';
 import { api, money } from '../api';
-import { Department, TenantConfig } from '../types';
+import { CustomUiTemplate, TenantConfig } from '../types';
 import { UI_PRESETS } from '../theme';
-import { BTN, INPUT, LABEL, Modal, Tag, toast } from '../ui';
+import { BTN, INPUT, LABEL, Tag, toast } from '../ui';
+
+function hexToRgb(hex: string): [number, number, number] {
+  const h = hex.replace('#', '');
+  return [parseInt(h.slice(0, 2), 16) || 0, parseInt(h.slice(2, 4), 16) || 0, parseInt(h.slice(4, 6), 16) || 0];
+}
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+  return `#${clamp(r)}${clamp(g)}${clamp(b)}`.toUpperCase();
+}
+function matchClosestPreset(primaryHex: string): string {
+  const [r1, g1, b1] = hexToRgb(primaryHex);
+  let best = 'medical_blue';
+  let minDist = Infinity;
+  for (const p of Object.values(UI_PRESETS)) {
+    const [r2, g2, b2] = hexToRgb(p.primary);
+    const d = (r1 - r2) ** 2 + (g1 - g2) ** 2 + (b1 - b2) ** 2;
+    if (d < minDist) {
+      minDist = d;
+      best = p.id;
+    }
+  }
+  return best;
+}
+function extractBrandColorsFromImage(file: File): Promise<{ primary: string; secondary: string; previewDataUrl: string }> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = 96, h = 96;
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('浏览器不支持画布取色');
+        ctx.drawImage(img, 0, 0, w, h);
+        const data = ctx.getImageData(0, 0, w, h).data;
+        const buckets = new Map<string, { count: number; r: number; g: number; b: number; sat: number }>();
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+          if (a < 180) continue;
+          const max = Math.max(r, g, b), min = Math.min(r, g, b);
+          const lum = (max + min) / 2;
+          const sat = max === 0 ? 0 : (max - min) / max;
+          // 过滤纯白/纯黑与低饱和灰背景，优先提取品牌主色
+          if (lum > 240 || lum < 22 || sat < 0.18) continue;
+          const key = `${r >> 4}_${g >> 4}_${b >> 4}`;
+          const cur = buckets.get(key) || { count: 0, r: 0, g: 0, b: 0, sat: 0 };
+          cur.count += 1;
+          cur.r += r;
+          cur.g += g;
+          cur.b += b;
+          cur.sat += sat;
+          buckets.set(key, cur);
+        }
+        let primary = '#0B4F9E';
+        let secondary = '#1768BD';
+        if (buckets.size > 0) {
+          const sorted = [...buckets.values()].sort((a, b) => b.count * (1 + b.sat / b.count) - a.count * (1 + a.sat / a.count));
+          const top = sorted[0];
+          const pr = top.r / top.count, pg = top.g / top.count, pb = top.b / top.count;
+          primary = rgbToHex(pr, pg, pb);
+          secondary = rgbToHex(pr + (255 - pr) * 0.18, pg + (255 - pg) * 0.18, pb + (255 - pb) * 0.18);
+        }
+        // 生成缩略图预览（320×180）
+        const pv = document.createElement('canvas');
+        pv.width = 320;
+        pv.height = 180;
+        const pctx = pv.getContext('2d');
+        if (pctx) {
+          pctx.imageSmoothingEnabled = true;
+          pctx.imageSmoothingQuality = 'high';
+          pctx.drawImage(img, 0, 0, 320, 180);
+        }
+        const previewDataUrl = pv.toDataURL('image/png');
+        URL.revokeObjectURL(url);
+        resolve({ primary, secondary, previewDataUrl });
+      } catch (e) {
+        URL.revokeObjectURL(url);
+        reject(e);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('图片读取失败'));
+    };
+    img.src = url;
+  });
+}
 
 export default function Config({
   user,
@@ -19,16 +108,14 @@ export default function Config({
   const [minOrders, setMinOrders] = useState<Record<string, string>>({});
   const [pointsRate, setPointsRate] = useState('1');
   const [rebateUnitPrice, setRebateUnitPrice] = useState('0.01');
-  const [deptEdit, setDeptEdit] = useState<Department | null>(null);
   const [bannerTitle, setBannerTitle] = useState('');
   const [bannerSub, setBannerSub] = useState('');
+  const [customDraft, setCustomDraft] = useState<CustomUiTemplate | null>(null);
+  const [matchingTpl, setMatchingTpl] = useState(false);
   const [noticeTitle, setNoticeTitle] = useState('');
   const [noticeItems, setNoticeItems] = useState('');
   const [deliveryTitle, setDeliveryTitle] = useState('');
   const [deliveryItems, setDeliveryItems] = useState<Record<string, string>>({ time: '', handover: '', fee: '', refund: '' });
-  const [addDept, setAddDept] = useState(false);
-  const [deptCampus, setDeptCampus] = useState('');
-  const [deptName, setDeptName] = useState('');
   const [autoPrintOn, setAutoPrintOn] = useState(false);
   const [printCopies, setPrintCopies] = useState('1');
 
@@ -49,7 +136,6 @@ export default function Config({
     setDeliveryItems(Object.fromEntries((config.deliveryNotice?.items || []).map(i => [i.key, i.content])));
     setAutoPrintOn(config.autoPrint);
     setPrintCopies(String(config.printCopies));
-    setDeptCampus(config.campuses[0]?.id || '');
   }, [config]);
 
   if (!config) {
@@ -111,46 +197,91 @@ export default function Config({
     refresh();
   };
 
-  const saveDept = async () => {
-    if (!deptEdit) return;
-    const j = await api(`/tenant/departments/${deptEdit.id}`, {
+
+  const saveUi = async (preset?: string, customTemplate?: CustomUiTemplate) => {
+    const targetPreset = preset ?? config.uiPreset;
+    const j = await api('/tenant/ui', {
       method: 'PATCH',
-      body: {
-        code: deptEdit.code,
-        building: deptEdit.building,
-        floor: deptEdit.floor,
-        aliases: deptEdit.aliases,
-        isIcu: deptEdit.isIcu,
-        isIsolation: deptEdit.isIsolation,
-        needNurseCollect: deptEdit.needNurseCollect,
-        deliveryWindow: deptEdit.deliveryWindow,
-        nursePhone: deptEdit.nursePhone,
-        bedCount: deptEdit.bedCount,
-        deliveryNotice: deptEdit.deliveryNotice,
-        deliveryGroup: deptEdit.deliveryGroup,
-        status: (deptEdit as Department & { status?: string }).status || 'active'
-      }
+      body: { preset: targetPreset, bannerTitle, bannerSub, ...(customTemplate ? { customTemplate } : {}) }
     });
     if (j.code !== 0) {
       toast(j.message, 'error');
       return;
     }
-    toast(`病区「${deptEdit.name}」主数据已更新，版本 +1`, 'success');
-    setDeptEdit(null);
+    toast(
+      customTemplate
+        ? `已匹配并应用自定义模板「${customTemplate.name}」`
+        : preset
+          ? `已应用「${UI_PRESETS[preset]?.name || preset}」`
+          : '小程序品牌文案已更新',
+      'success'
+    );
+    if (customTemplate) setCustomDraft(null);
     refresh();
   };
 
-  const saveUi = async (preset?: string) => {
-    const j = await api('/tenant/ui', {
-      method: 'PATCH',
-      body: { preset: preset ?? config.uiPreset, bannerTitle, bannerSub }
-    });
-    if (j.code !== 0) {
-      toast(j.message, 'error');
-      return;
+  const handleUploadTemplate = async (file: File | null) => {
+    if (!file) return;
+    setMatchingTpl(true);
+    try {
+      if (file.name.toLowerCase().endsWith('.json') || file.type === 'application/json') {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const primary = String(parsed.primary || parsed.themePrimary || '').trim().toUpperCase();
+        const secondary = String(parsed.secondary || parsed.themeSecondary || primary).trim().toUpperCase();
+        if (!/^#[0-9A-F]{6}$/.test(primary)) {
+          toast('JSON 模板需包含合法的 #RRGGBB 主色字段 primary', 'error');
+          return;
+        }
+        const matchedPreset = matchClosestPreset(primary);
+        if (parsed.bannerTitle) setBannerTitle(String(parsed.bannerTitle));
+        if (parsed.bannerSub) setBannerSub(String(parsed.bannerSub));
+        setCustomDraft({
+          name: String(parsed.name || file.name.replace(/\.json$/i, '')).slice(0, 40),
+          primary,
+          secondary: /^#[0-9A-F]{6}$/.test(secondary) ? secondary : primary,
+          matchedPreset,
+          previewUrl: String(parsed.previewUrl || '')
+        });
+        toast(`已解析模板并自动匹配「${UI_PRESETS[matchedPreset]?.name}」色系，确认后即可应用`, 'success');
+      } else if (/^image\/(jpeg|jpg|png|webp)$/i.test(file.type)) {
+        const { primary, secondary, previewDataUrl } = await extractBrandColorsFromImage(file);
+        const matchedPreset = matchClosestPreset(primary);
+        let previewUrl = '';
+        const up = await api<{ url: string }>('/upload/image', { method: 'POST', body: { data: previewDataUrl } });
+        if (up.code === 0) previewUrl = up.data.url;
+        setCustomDraft({
+          name: file.name.replace(/\.[^.]+$/, '').slice(0, 32) || '自定义品牌模板',
+          primary,
+          secondary,
+          matchedPreset,
+          previewUrl
+        });
+        toast(`已从图片自动提取主色 ${primary} 并匹配「${UI_PRESETS[matchedPreset]?.name}」色系`, 'success');
+      } else {
+        toast('请上传图片（JPG/PNG/WebP）或 JSON 模板文件', 'error');
+      }
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '模板解析失败', 'error');
+    } finally {
+      setMatchingTpl(false);
     }
-    toast(preset ? `已应用「${UI_PRESETS[preset]?.name}」` : '小程序品牌文案已更新', 'success');
-    refresh();
+  };
+
+  const downloadSampleJson = () => {
+    const sample = {
+      name: `${config.name}专属品牌模板`,
+      primary: '#0B4F9E',
+      secondary: '#1768BD',
+      bannerTitle: bannerTitle || `${config.name} · 院内直供`,
+      bannerSub: bannerSub || '病区床旁极速配送'
+    };
+    const blob = new Blob([JSON.stringify(sample, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'carenexus-brand-template.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
   };
 
   const saveNotice = async () => {
@@ -212,30 +343,15 @@ export default function Config({
     refresh();
   };
 
-  const submitDept = async () => {
-    if (!deptName.trim()) {
-      toast('请填写病区 / 科室名称', 'error');
-      return;
-    }
-    const j = await api('/tenant/departments', { method: 'POST', body: { campusId: deptCampus, name: deptName.trim() } });
-    if (j.code !== 0) {
-      toast(j.message, 'error');
-      return;
-    }
-    toast(`已新增病区「${deptName.trim()}」`, 'success');
-    setAddDept(false);
-    setDeptName('');
-    refresh();
-  };
 
   return (
     <div className="space-y-5 animate-fade-in">
       <div>
-        <h2 className="text-base font-bold text-slate-900">租户配置与组织管理 · {config.name}</h2>
+        <h2 className="text-base font-bold text-slate-900">租户基础配置 · {config.name}</h2>
         <p className="text-xs text-slate-500 mt-0.5">
           {isOpsOnly
             ? '运营管理员权限：可维护单笔订单配送费与满免门槛规则（品牌模板与院区组织由医院管理员维护）'
-            : '配置配送费规则、小程序视觉风格、品牌文案、进店配送说明弹窗及院区病区树'}
+            : '配置配送费规则、静默打印、小程序视觉风格、品牌文案与进店配送说明（院区与科室架构请前往「组织与权限 → 院区与科室规划」）'}
         </p>
       </div>
 
@@ -406,8 +522,31 @@ export default function Config({
           </div>
 
           <div className="p-4 rounded-xl border border-slate-200 bg-white">
-            <h3 className="text-sm font-bold text-slate-800 mb-1">小程序端视觉风格与品牌模板</h3>
-            <p className="text-xs text-slate-500 mb-3">切换后小程序端即刻呈现对应医院的色彩体系</p>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <h3 className="text-sm font-bold text-slate-800">小程序端视觉风格与品牌模板</h3>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={downloadSampleJson} className="text-[11px] text-sky-700 hover:underline">
+                  下载 JSON 模板示例
+                </button>
+                <label className={`${BTN.primary} !py-1.5 cursor-pointer`}>
+                  {matchingTpl ? '识别匹配中…' : '+ 上传自定义模板'}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,.json,application/json"
+                    className="hidden"
+                    disabled={matchingTpl}
+                    onChange={e => {
+                      const f = e.target.files?.[0] || null;
+                      e.target.value = '';
+                      void handleUploadTemplate(f);
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+            <p className="text-xs text-slate-500 mb-3">
+              支持选择内置预设，或上传医院 VI 视觉图 / Logo（系统自动提取主辅色并匹配风格）及 JSON 模板文件
+            </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
               {Object.values(UI_PRESETS).map(p => {
                 const selected = config.uiPreset === p.id;
@@ -424,6 +563,111 @@ export default function Config({
                 );
               })}
             </div>
+
+            {config.customUi && (
+              <div
+                onClick={() => saveUi('custom', config.customUi || undefined)}
+                className={`cursor-pointer mb-4 p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 transition ${
+                  config.uiPreset === 'custom' ? 'border-sky-600 ring-2 ring-sky-100 bg-sky-50/30' : 'border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  {config.customUi.previewUrl ? (
+                    <img src={config.customUi.previewUrl} alt={config.customUi.name} className="w-16 h-10 rounded-lg object-cover border border-slate-200 shrink-0" />
+                  ) : (
+                    <div
+                      className="w-16 h-10 rounded-lg shrink-0"
+                      style={{ background: `linear-gradient(135deg, ${config.customUi.primary}, ${config.customUi.secondary})` }}
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-slate-900">自定义模板 · {config.customUi.name}</span>
+                      <Tag cls="bg-sky-50 text-sky-700 border-sky-200">
+                        自动匹配：{UI_PRESETS[config.customUi.matchedPreset]?.name || config.customUi.matchedPreset}
+                      </Tag>
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-1 flex items-center gap-3 font-mono">
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-3 h-3 rounded-full border border-slate-200" style={{ background: config.customUi.primary }} />
+                        主色 {config.customUi.primary}
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-3 h-3 rounded-full border border-slate-200" style={{ background: config.customUi.secondary }} />
+                        辅色 {config.customUi.secondary}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <span className="text-[11px] font-semibold text-sky-700">
+                  {config.uiPreset === 'custom' ? '当前已应用' : '点击重新应用'}
+                </span>
+              </div>
+            )}
+
+            {customDraft && (
+              <div className="mb-4 p-4 rounded-xl border-2 border-dashed border-sky-300 bg-sky-50/40 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-slate-900">
+                    系统自动匹配结果 · 推荐基准风格「{UI_PRESETS[customDraft.matchedPreset]?.name || customDraft.matchedPreset}」
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button type="button" onClick={() => setCustomDraft(null)} className={BTN.ghost}>
+                      取消
+                    </button>
+                    <button type="button" onClick={() => saveUi('custom', customDraft)} className={BTN.primary}>
+                      应用此自定义模板
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                  <div>
+                    <label className={LABEL}>模板名称</label>
+                    <input
+                      value={customDraft.name}
+                      onChange={e => setCustomDraft({ ...customDraft, name: e.target.value })}
+                      className={INPUT}
+                    />
+                  </div>
+                  <div>
+                    <label className={LABEL}>提取主色（可微调）</label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={customDraft.primary}
+                        onChange={e => {
+                          const p = e.target.value.toUpperCase();
+                          setCustomDraft({ ...customDraft, primary: p, matchedPreset: matchClosestPreset(p) });
+                        }}
+                        className="w-9 h-9 rounded border border-slate-200 shrink-0"
+                      />
+                      <input
+                        value={customDraft.primary}
+                        onChange={e => setCustomDraft({ ...customDraft, primary: e.target.value.toUpperCase() })}
+                        className={`${INPUT} font-mono`}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className={LABEL}>提取辅色（可微调）</label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={customDraft.secondary}
+                        onChange={e => setCustomDraft({ ...customDraft, secondary: e.target.value.toUpperCase() })}
+                        className="w-9 h-9 rounded border border-slate-200 shrink-0"
+                      />
+                      <input
+                        value={customDraft.secondary}
+                        onChange={e => setCustomDraft({ ...customDraft, secondary: e.target.value.toUpperCase() })}
+                        className={`${INPUT} font-mono`}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className={LABEL}>小程序顶部服务主标题</label>
@@ -482,227 +726,7 @@ export default function Config({
             </div>
           </div>
 
-          <div className="p-4 rounded-xl border border-slate-200 bg-white">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-bold text-slate-800">院区与病区 / 科室组织架构</h3>
-              <button
-                onClick={() => setAddDept(true)}
-                className="px-3 py-1.5 text-xs font-medium bg-white hover:bg-slate-50 text-sky-700 border border-sky-300 rounded-lg"
-              >
-                + 新增病区/科室
-              </button>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {config.campuses.map(c => (
-                <div key={c.id} className="p-3 rounded-lg border border-slate-200 bg-slate-50/60">
-                  <div className="text-xs font-bold text-slate-800 mb-2">{c.name}</div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {c.departments.map(d => (
-                      <button
-                        key={d.id}
-                        onClick={() => setDeptEdit(d)}
-                        className="text-left px-2.5 py-1.5 rounded-md bg-white border border-slate-200 hover:border-sky-300 text-[11px] text-slate-700"
-                      >
-                        <div className="font-semibold">{d.name}</div>
-                        <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                          {d.code || '未编码'} · {d.building}
-                          {d.floor}
-                        </div>
-                        <div className="flex flex-wrap gap-1 mt-1">
-                          {d.isIcu && <span className="px-1 py-0.5 rounded bg-rose-50 text-rose-700 text-[10px]">ICU</span>}
-                          {d.isIsolation && <span className="px-1 py-0.5 rounded bg-rose-50 text-rose-700 text-[10px]">隔离</span>}
-                          {d.needNurseCollect && (
-                            <span className="px-1 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px]">护士站代收</span>
-                          )}
-                          <span className="px-1 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px] font-mono">v{d.version}</span>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
         </>
-      )}
-
-      {addDept && (
-        <Modal
-          title="新增病区 / 科室"
-          onClose={() => setAddDept(false)}
-          footer={
-            <>
-              <button onClick={() => setAddDept(false)} className={BTN.ghost}>
-                取消
-              </button>
-              <button onClick={submitDept} className={BTN.primary}>
-                确认新增
-              </button>
-            </>
-          }
-        >
-          <div>
-            <label className={LABEL}>所属院区</label>
-            <select value={deptCampus} onChange={e => setDeptCampus(e.target.value)} className={INPUT}>
-              {config.campuses.map(c => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className={LABEL}>病区 / 科室名称</label>
-            <input
-              value={deptName}
-              onChange={e => setDeptName(e.target.value)}
-              placeholder="如：神经内科三病区（5号楼7F）"
-              className={INPUT}
-            />
-          </div>
-        </Modal>
-      )}
-
-      {deptEdit && (
-        <Modal
-          wide
-          title={`病区主数据 · ${deptEdit.name}（v${deptEdit.version}）`}
-          onClose={() => setDeptEdit(null)}
-          footer={
-            <>
-              <button onClick={() => setDeptEdit(null)} className={BTN.ghost}>
-                取消
-              </button>
-              <button onClick={saveDept} className={BTN.primary}>
-                保存主数据（版本 +1）
-              </button>
-            </>
-          }
-        >
-          <div className="p-3 rounded-lg border border-sky-200 bg-sky-50 text-[11px] text-sky-900 leading-relaxed">
-            四级树：院区 → 楼栋 → 楼层 → 病区；以「病区」为标准术语，区 / 中心 /
-            科收为别名。停用不删除，订单落库时快照当时名称与编码，历史订单不受改名影响。
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className={LABEL}>病区唯一编码</label>
-              <input
-                value={deptEdit.code}
-                onChange={e => setDeptEdit({ ...deptEdit, code: e.target.value })}
-                className={`${INPUT} font-mono`}
-                placeholder="如 XH-C01-03-05-01"
-              />
-            </div>
-            <div>
-              <label className={LABEL}>别名（逗号分隔）</label>
-              <input
-                value={deptEdit.aliases.join('、')}
-                onChange={e =>
-                  setDeptEdit({
-                    ...deptEdit,
-                    aliases: e.target.value
-                      .split(/[、,，]/)
-                      .map(s => s.trim())
-                      .filter(Boolean)
-                  })
-                }
-                className={INPUT}
-              />
-            </div>
-            <div>
-              <label className={LABEL}>楼栋</label>
-              <input
-                value={deptEdit.building}
-                onChange={e => setDeptEdit({ ...deptEdit, building: e.target.value })}
-                className={INPUT}
-                placeholder="如 3号楼"
-              />
-            </div>
-            <div>
-              <label className={LABEL}>楼层</label>
-              <input
-                value={deptEdit.floor}
-                onChange={e => setDeptEdit({ ...deptEdit, floor: e.target.value })}
-                className={INPUT}
-                placeholder="如 5F"
-              />
-            </div>
-            <div>
-              <label className={LABEL}>配送时段限制</label>
-              <input
-                value={deptEdit.deliveryWindow}
-                onChange={e => setDeptEdit({ ...deptEdit, deliveryWindow: e.target.value })}
-                className={INPUT}
-              />
-            </div>
-            <div>
-              <label className={LABEL}>护士站电话</label>
-              <input
-                value={deptEdit.nursePhone}
-                onChange={e => setDeptEdit({ ...deptEdit, nursePhone: e.target.value })}
-                className={INPUT}
-              />
-            </div>
-            <div>
-              <label className={LABEL}>床位数</label>
-              <input
-                type="number"
-                min="0"
-                value={deptEdit.bedCount}
-                onChange={e => setDeptEdit({ ...deptEdit, bedCount: Number(e.target.value) || 0 })}
-                className={INPUT}
-              />
-            </div>
-            <div>
-              <label className={LABEL}>配送组</label>
-              <input
-                value={deptEdit.deliveryGroup}
-                onChange={e => setDeptEdit({ ...deptEdit, deliveryGroup: e.target.value })}
-                className={INPUT}
-                placeholder="相邻病区打包为一组"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className={LABEL}>按病区配送须知</label>
-              <textarea
-                rows={2}
-                value={deptEdit.deliveryNotice}
-                onChange={e => setDeptEdit({ ...deptEdit, deliveryNotice: e.target.value })}
-                className={INPUT}
-              />
-            </div>
-            <div>
-              <label className={LABEL}>状态</label>
-              <select
-                value={(deptEdit as Department & { status?: string }).status || 'active'}
-                onChange={e => setDeptEdit({ ...deptEdit, status: e.target.value } as Department)}
-                className={INPUT}
-              >
-                <option value="active">启用</option>
-                <option value="disabled">停用（保留历史订单）</option>
-              </select>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-4 pt-1">
-            {(
-              [
-                ['isIcu', '是否 ICU'],
-                ['isIsolation', '是否隔离病区'],
-                ['needNurseCollect', '是否需护士站代收']
-              ] as const
-            ).map(([key, label]) => (
-              <label key={key} className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={!!deptEdit[key]}
-                  onChange={e => setDeptEdit({ ...deptEdit, [key]: e.target.checked })}
-                  className="w-4 h-4"
-                />
-                {label}
-              </label>
-            ))}
-          </div>
-        </Modal>
       )}
     </div>
   );

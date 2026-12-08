@@ -89,6 +89,7 @@ module.exports = function tenantRoutes(app, ctx) {
       audienceEnabled: !!t.audience_enabled,
       paymentAdapters: PAYMENT_ADAPTERS,
       uiPreset: t.ui_preset,
+      customUi: (() => { try { return t.ui_custom_json ? JSON.parse(t.ui_custom_json) : null; } catch { return null; } })(),
       bannerTitle: t.banner_title,
       bannerSub: t.banner_sub,
       notice: { enabled: !!t.notice_enabled, title: t.notice_title, items: jsonArray(t.notice_items) },
@@ -255,8 +256,52 @@ module.exports = function tenantRoutes(app, ctx) {
     const preset = b.preset ? String(b.preset) : cur.ui_preset;
     const bt = b.bannerTitle !== undefined ? String(b.bannerTitle) : cur.banner_title;
     const bs = b.bannerSub !== undefined ? String(b.bannerSub) : cur.banner_sub;
-    db.prepare('UPDATE tenants SET ui_preset=?, banner_title=?, banner_sub=? WHERE id=?').run(preset, bt, bs, req.tid);
-    ok(res, { preset, bannerTitle: bt, bannerSub: bs });
+    let customJson = cur.ui_custom_json || '';
+    let customUi = null;
+    if (b.customTemplate && typeof b.customTemplate === 'object') {
+      const ct = b.customTemplate;
+      const primary = String(ct.primary || '').trim();
+      const secondary = String(ct.secondary || primary).trim();
+      if (!/^#[0-9a-fA-F]{6}$/.test(primary) || !/^#[0-9a-fA-F]{6}$/.test(secondary)) {
+        return fail(res, '自定义模板主色与辅色必须是合法 #RRGGBB 色值');
+      }
+      customUi = {
+        name: String(ct.name || '自定义品牌模板').trim().slice(0, 40),
+        primary,
+        secondary,
+        matchedPreset: String(ct.matchedPreset || 'medical_blue'),
+        previewUrl: String(ct.previewUrl || '').trim(),
+        updatedAt: new Date().toISOString()
+      };
+      customJson = JSON.stringify(customUi);
+    } else if (customJson) {
+      try { customUi = JSON.parse(customJson); } catch {}
+    }
+    db.prepare('UPDATE tenants SET ui_preset=?, banner_title=?, banner_sub=?, ui_custom_json=? WHERE id=?').run(
+      preset,
+      bt,
+      bs,
+      customJson,
+      req.tid
+    );
+    // 若应用了自定义品牌模板，同步主辅色到全院默认店面配置，小程序即时生效
+    if (preset === 'custom' && customUi && customUi.primary) {
+      const sf = db.prepare("SELECT id FROM storefront_configs WHERE tenant_id=? AND campus_id=''").get(req.tid);
+      if (sf) {
+        db.prepare('UPDATE storefront_configs SET theme_primary=?, theme_secondary=? WHERE id=?').run(
+          customUi.primary,
+          customUi.secondary || customUi.primary,
+          sf.id
+        );
+      } else {
+        db.prepare(
+          `INSERT INTO storefront_configs (tenant_id,campus_id,store_name,theme_primary,theme_secondary)
+          VALUES (?,'',?,?,?)`
+        ).run(req.tid, cur.name, customUi.primary, customUi.secondary || customUi.primary);
+      }
+    }
+    recordAudit(req, 'tenant_ui_update', 'tenant', req.tid, `更新视觉风格：${preset}${customUi ? '（' + customUi.name + '）' : ''}`);
+    ok(res, { preset, bannerTitle: bt, bannerSub: bs, customUi });
   });
 
   // 自动打印设置：运营管理员开启后，前端轮询新订单自动打印并推进到备货

@@ -103,8 +103,12 @@ module.exports = function staffRoutes(app, ctx) {
     ) {
       return fail(res, '每个租户至少保留一名医院管理员');
     }
-    db.prepare('DELETE FROM staff_scopes WHERE staff_id=?').run(s.id);
-    db.prepare('DELETE FROM staff WHERE id=?').run(s.id);
+    const tx = db.transaction(() => {
+      db.prepare('DELETE FROM staff_permission_grants WHERE staff_id=?').run(s.id);
+      db.prepare('DELETE FROM staff_scopes WHERE staff_id=?').run(s.id);
+      db.prepare('DELETE FROM staff WHERE id=?').run(s.id);
+    });
+    tx();
     ok(res, { id: s.id, removed: true });
   });
 };

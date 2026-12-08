@@ -14,6 +14,7 @@ module.exports = function permissionRoutes(app, ctx) {
     fail,
     auth,
     CONFIG_MODULES,
+    hasPerm,
     hasConfigPerm,
     requireConfigPerm,
     requireRole,
@@ -25,6 +26,9 @@ module.exports = function permissionRoutes(app, ctx) {
   const staffSelect = `SELECT s.id,s.name,s.phone,s.role,s.status,
     s.tenant_id tenantId,t.name tenantName
     FROM staff s LEFT JOIN tenants t ON t.id=s.tenant_id`;
+
+  // 医院管理员专属模块：院区规划、员工白名单、权限下发、多商户财务结算不可转授给运营管理员
+  const HOSPITAL_ONLY_MODULES = new Set(['campusManage', 'whitelist', 'grantManage', 'merchants']);
 
   // 当前管理员可给哪些下级管理员下发权限
   function manageableTargets(u) {
@@ -67,6 +71,9 @@ module.exports = function permissionRoutes(app, ctx) {
       personalRows.map(r => [r.perm_key, { read: !!r.read_enabled, write: !!r.enabled }])
     );
     const map = { ...roleMap, ...personalMap };
+    const visibleModules = u.role === R.HOSPITAL
+      ? CONFIG_MODULES.filter(m => !HOSPITAL_ONLY_MODULES.has(m.key))
+      : CONFIG_MODULES;
     ok(res, {
       view,
       scope,
@@ -74,12 +81,14 @@ module.exports = function permissionRoutes(app, ctx) {
       targets,
       targetId: selected?.id || '',
       targetName: selected?.name || '',
-      modules: CONFIG_MODULES.map(m => ({
+      modules: visibleModules.map(m => ({
         key: m.key,
         label: m.label,
         readEnabled: !!map[m.key]?.read,
         writeEnabled: !!map[m.key]?.write,
-        inherited: !personalMap[m.key]
+        inherited: !personalMap[m.key],
+        grantableRead: u.role === R.PLATFORM || hasPerm(u, m.key, 'read'),
+        grantableWrite: u.role === R.PLATFORM || hasPerm(u, m.key, 'write')
       })),
       canManage: hasConfigPerm(u, 'grantManage') && !!selected
     });
@@ -97,6 +106,22 @@ module.exports = function permissionRoutes(app, ctx) {
       const targetId = String(req.body?.targetId || '');
       const items = Array.isArray(req.body?.items) ? req.body.items : [];
       const valid = items.filter(it => CONFIG_MODULES.some(m => m.key === String(it?.key || '')));
+      if (u.role === R.HOSPITAL) {
+        for (const it of valid) {
+          const key = String(it.key);
+          const wantRead = !!it.read;
+          const wantWrite = !!it.write;
+          if ((wantRead || wantWrite) && HOSPITAL_ONLY_MODULES.has(key)) {
+            return fail(res, `模块【${key}】仅限医院管理员管理，不可下发给运营管理员`, 403);
+          }
+          if (wantRead && !hasPerm(u, key, 'read')) {
+            return fail(res, `不能越权下发自身未拥有的读权限（${key}）`, 403);
+          }
+          if (wantWrite && !hasPerm(u, key, 'write')) {
+            return fail(res, `不能越权下发自身未拥有的写权限（${key}）`, 403);
+          }
+        }
+      }
 
       // 指定到人：上级管理员勾选具体下级管理员后写入个人授权
       if (targetId) {

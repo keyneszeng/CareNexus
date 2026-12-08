@@ -43,7 +43,7 @@ module.exports = function categoryRoutes(app, ctx) {
     const rows = db.prepare(`SELECT * FROM categories WHERE 1=1 ${sql} ORDER BY level,sort`).all(...args);
     ok(res, rows.map(categoryPayload));
   });
-  app.post('/api/v1/categories', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  app.post('/api/v1/categories', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
     const b = req.body || {};
     const v = validateCategoryBody(b, req.tid);
@@ -74,7 +74,7 @@ module.exports = function categoryRoutes(app, ctx) {
     recordAudit(req, 'category_create', 'category', id, `${v.name}（${v.type}）`);
     ok(res, { id });
   });
-  app.patch('/api/v1/categories/:id', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  app.patch('/api/v1/categories/:id', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
     const c = db.prepare('SELECT * FROM categories WHERE id=? AND tenant_id=?').get(req.params.id, req.tid);
     if (!c) return fail(res, '类目不存在', 404);
@@ -104,5 +104,16 @@ module.exports = function categoryRoutes(app, ctx) {
     );
     recordAudit(req, 'category_update', 'category', c.id, `${v.name} 类目属性更新`);
     ok(res, { id: c.id });
+  });
+  app.delete('/api/v1/categories/:id', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    const c = db.prepare('SELECT * FROM categories WHERE id=?').get(req.params.id);
+    if (!c || (req.tid !== 'ALL' && c.tenant_id !== req.tid)) return fail(res, '类目不存在', 404);
+    const childCnt = db.prepare('SELECT COUNT(*) c FROM categories WHERE parent_id=?').get(c.id).c;
+    if (childCnt > 0) return fail(res, `该类目下存在 ${childCnt} 个子类目，请先删除子类目`);
+    const prodCnt = db.prepare('SELECT COUNT(*) c FROM products WHERE tenant_id=? AND category_id=?').get(c.tenant_id, c.id).c;
+    if (prodCnt > 0) return fail(res, `该类目下已绑定 ${prodCnt} 款商品，请先调整商品类目后再删除`);
+    db.prepare('DELETE FROM categories WHERE id=?').run(c.id);
+    recordAudit(req, 'category_delete', 'category', c.id, `删除类目 ${c.name}（${c.code}）`);
+    ok(res, { id: c.id, deleted: true });
   });
 };

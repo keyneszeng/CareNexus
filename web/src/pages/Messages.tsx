@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { MessageLog, MessageTemplate } from '../types';
-import { CARD, Empty, INPUT, LABEL, Tag, toast } from '../ui';
+import { BTN, CARD, Empty, INPUT, LABEL, Modal, Tag, toast } from '../ui';
 
 const SCENE_LABEL: Record<string, string> = {
   order_created: '下单成功',
@@ -10,66 +10,193 @@ const SCENE_LABEL: Record<string, string> = {
   refund_success: '退款到账'
 };
 
-/** 订阅消息推送：下单 / 接单 / 送达 / 退款四类通知（P0-4） */
+interface TplForm {
+  id: string;
+  scene: string;
+  title: string;
+  templateId: string;
+  contentTemplate: string;
+  enabled: boolean;
+}
+
+const emptyForm: TplForm = {
+  id: '',
+  scene: '',
+  title: '',
+  templateId: '',
+  contentTemplate: '',
+  enabled: false
+};
+
+/** 订阅消息推送：支持内置与自定义消息模板的新增、编辑、启停与删除 */
 export default function Messages({ tick, refresh }: { user: { role: string }; config: unknown; tick: number; refresh: () => void }) {
   const [tpls, setTpls] = useState<MessageTemplate[]>([]);
   const [logs, setLogs] = useState<MessageLog[]>([]);
+  const [form, setForm] = useState<TplForm | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [delTarget, setDelTarget] = useState<MessageTemplate | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
   const load = () => {
     api<MessageTemplate[]>('/message/templates').then(j => j.code === 0 && setTpls(j.data));
     api<MessageLog[]>('/message/logs').then(j => j.code === 0 && setLogs(j.data));
   };
   useEffect(load, [tick]);
 
-  const save = async (t: MessageTemplate, patch: Partial<MessageTemplate>) => {
+  const titleOf = (scene: string, customTitle?: string) => customTitle || SCENE_LABEL[scene] || scene;
+
+  const quickToggle = async (t: MessageTemplate, enabled: boolean) => {
     const j = await api(`/message/templates/${t.id}`, {
       method: 'PATCH',
-      body: { templateId: t.templateId, enabled: t.enabled, ...patch }
+      body: { enabled }
     });
     if (j.code !== 0) {
       toast(j.message, 'error');
       return;
     }
-    toast('消息模板已保存', 'success');
+    toast(enabled ? '已启用该消息场景推送' : '已切换为演练模式', 'success');
+    refresh();
+    load();
+  };
+
+  const openCreate = () => setForm({ ...emptyForm });
+  const openEdit = (t: MessageTemplate) =>
+    setForm({
+      id: t.id,
+      scene: t.scene,
+      title: t.title || SCENE_LABEL[t.scene] || '',
+      templateId: t.templateId || '',
+      contentTemplate: t.contentTemplate || '',
+      enabled: !!t.enabled
+    });
+
+  const submitForm = async () => {
+    if (!form) return;
+    if (!form.id && !/^[a-zA-Z0-9_-]{2,40}$/.test(form.scene.trim())) {
+      toast('场景编码需为 2-40 位字母、数字、下划线或连字符', 'error');
+      return;
+    }
+    if (!form.title.trim()) {
+      toast('请填写场景名称', 'error');
+      return;
+    }
+    setSaving(true);
+    const j = form.id
+      ? await api(`/message/templates/${form.id}`, {
+          method: 'PATCH',
+          body: {
+            title: form.title.trim(),
+            templateId: form.templateId.trim(),
+            contentTemplate: form.contentTemplate.trim(),
+            enabled: form.enabled
+          }
+        })
+      : await api('/message/templates', {
+          method: 'POST',
+          body: {
+            scene: form.scene.trim(),
+            title: form.title.trim(),
+            templateId: form.templateId.trim(),
+            contentTemplate: form.contentTemplate.trim(),
+            enabled: form.enabled
+          }
+        });
+    setSaving(false);
+    if (j.code !== 0) {
+      toast(j.message, 'error');
+      return;
+    }
+    toast(form.id ? '消息模板已更新' : '自定义消息模板已新增', 'success');
+    setForm(null);
+    refresh();
+    load();
+  };
+
+  const confirmDelete = async () => {
+    if (!delTarget) return;
+    setDeleting(true);
+    const j = await api(`/message/templates/${delTarget.id}`, { method: 'DELETE' });
+    setDeleting(false);
+    if (j.code !== 0) {
+      toast(j.message, 'error');
+      return;
+    }
+    toast(`已删除消息模板「${titleOf(delTarget.scene, delTarget.title)}」`, 'success');
+    setDelTarget(null);
     refresh();
     load();
   };
 
   return (
     <div className="space-y-5 animate-fade-in">
-      <div>
-        <h2 className="text-base font-bold text-slate-900">订阅消息与通知中心</h2>
-        <p className="text-xs text-slate-500 mt-0.5">下单、接单、送达、退款四类消息；未配置微信模板 ID 时以演练模式记录推送日志</p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-base font-bold text-slate-900">订阅消息与通知中心</h2>
+          <p className="text-xs text-slate-500 mt-0.5">支持内置与自定义消息场景模板；未配置微信模板 ID 时以演练模式记录推送日志</p>
+        </div>
+        <button onClick={openCreate} className={BTN.primary}>
+          + 新增自定义模板
+        </button>
       </div>
 
       <div className={CARD}>
-        <h3 className="text-sm font-bold text-slate-800 mb-3">消息场景配置</h3>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-sm font-bold text-slate-800">消息场景配置（{tpls.length} 项）</h3>
+          <span className="text-[11px] text-slate-400">支持自定义标题、微信模板 ID 与文案变量</span>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {tpls.map(t => (
-            <div key={t.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800">{SCENE_LABEL[t.scene] || t.scene}</span>
-                <Tag cls={t.enabled ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'}>
-                  {t.enabled ? '已启用' : '演练模式'}
-                </Tag>
+            <div key={t.id} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-slate-900">{titleOf(t.scene, t.title)}</span>
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-600">{t.scene}</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Tag cls={t.enabled ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'}>
+                    {t.enabled ? '已启用' : '演练模式'}
+                  </Tag>
+                </div>
               </div>
-              <div>
-                <label className={LABEL}>微信订阅消息模板 ID</label>
-                <input
-                  defaultValue={t.templateId}
-                  key={t.id + t.templateId}
-                  onBlur={e => e.target.value !== t.templateId && save(t, { templateId: e.target.value })}
-                  placeholder="留空则使用演练模式"
-                  className={`${INPUT} font-mono`}
-                />
+
+              <div className="text-[11px] text-slate-600 space-y-1">
+                <div className="truncate">
+                  <span className="text-slate-400">微信模板 ID：</span>
+                  <span className="font-mono text-slate-700">{t.templateId || '未配置（演练模式）'}</span>
+                </div>
+                {t.contentTemplate && (
+                  <div className="truncate">
+                    <span className="text-slate-400">自定义文案：</span>
+                    <span className="text-slate-700">{t.contentTemplate}</span>
+                  </div>
+                )}
               </div>
-              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                <input type="checkbox" checked={!!t.enabled} onChange={e => save(t, { enabled: e.target.checked })} className="w-4 h-4" />
-                启用该场景推送
-              </label>
+
+              <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-2">
+                <label className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={!!t.enabled}
+                    onChange={e => quickToggle(t, e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300"
+                  />
+                  启用推送
+                </label>
+                <div className="flex items-center gap-3">
+                  <button type="button" onClick={() => openEdit(t)} className="text-[11px] font-medium text-sky-700 hover:underline">
+                    编辑
+                  </button>
+                  <button type="button" onClick={() => setDelTarget(t)} className="text-[11px] font-medium text-rose-600 hover:underline">
+                    删除
+                  </button>
+                </div>
+              </div>
             </div>
           ))}
         </div>
-        {tpls.length === 0 && <Empty text="暂无消息模板" />}
+        {tpls.length === 0 && <Empty text="暂无消息模板，点击右上角「+ 新增自定义模板」添加" />}
       </div>
 
       <div className={CARD + ' overflow-x-auto'}>
@@ -109,6 +236,98 @@ export default function Messages({ tick, refresh }: { user: { role: string }; co
         </table>
         {logs.length === 0 && <Empty text="暂无推送记录；订单流转后将自动记录" />}
       </div>
+
+      {form && (
+        <Modal
+          title={form.id ? `编辑消息模板 · ${form.scene}` : '新增自定义消息模板'}
+          onClose={() => setForm(null)}
+          footer={
+            <>
+              <button onClick={() => setForm(null)} className={BTN.ghost} disabled={saving}>
+                取消
+              </button>
+              <button onClick={submitForm} className={BTN.primary} disabled={saving}>
+                {saving ? '保存中…' : '保存模板'}
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <div>
+              <label className={LABEL}>场景编码（英文标识，租户内唯一）</label>
+              <input
+                value={form.scene}
+                disabled={!!form.id}
+                onChange={e => setForm({ ...form, scene: e.target.value })}
+                placeholder="如：discharge_care / order_prepared"
+                className={`${INPUT} font-mono ${form.id ? 'bg-slate-100 text-slate-500' : ''}`}
+              />
+            </div>
+            <div>
+              <label className={LABEL}>场景名称（展示标题）</label>
+              <input
+                value={form.title}
+                onChange={e => setForm({ ...form, title: e.target.value })}
+                placeholder="如：出院关怀提醒"
+                className={INPUT}
+              />
+            </div>
+            <div>
+              <label className={LABEL}>微信订阅消息模板 ID（选填）</label>
+              <input
+                value={form.templateId}
+                onChange={e => setForm({ ...form, templateId: e.target.value })}
+                placeholder="留空则以演练模式记录日志"
+                className={`${INPUT} font-mono`}
+              />
+            </div>
+            <div>
+              <label className={LABEL}>自定义文案模板（选填）</label>
+              <textarea
+                rows={3}
+                value={form.contentTemplate}
+                onChange={e => setForm({ ...form, contentTemplate: e.target.value })}
+                placeholder="支持变量：{orderId} 订单号、{bedNo} 床号、{riderName} 配送员、{amount} 金额"
+                className={INPUT}
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={form.enabled}
+                onChange={e => setForm({ ...form, enabled: e.target.checked })}
+                className="w-4 h-4 rounded border-slate-300"
+              />
+              立即启用该场景推送
+            </label>
+          </div>
+        </Modal>
+      )}
+
+      {delTarget && (
+        <Modal
+          title="确认删除消息模板"
+          onClose={() => setDelTarget(null)}
+          footer={
+            <>
+              <button onClick={() => setDelTarget(null)} className={BTN.ghost} disabled={deleting}>
+                取消
+              </button>
+              <button onClick={confirmDelete} className={BTN.danger} disabled={deleting}>
+                {deleting ? '删除中…' : '确认删除'}
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-2">
+            <div>
+              确认删除消息场景模板 <span className="font-bold text-slate-900">{titleOf(delTarget.scene, delTarget.title)}</span>
+              <span className="ml-1.5 font-mono text-[11px] text-slate-500">({delTarget.scene})</span>？
+            </div>
+            <div className="text-[11px] text-slate-500">删除后历史推送日志仍会保留，该场景后续将不再使用此自定义模板。</div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

@@ -28,7 +28,6 @@ export interface Perms {
   messages: boolean;
   decoration: boolean;
   coupons: boolean;
-  billing: boolean;
   serviceOrders: boolean;
   audience: boolean;
   campusManage: boolean;
@@ -79,7 +78,7 @@ export interface GrantMatrix {
   targets: GrantTarget[];
   targetId: string;
   targetName: string;
-  modules: { key: string; label: string; readEnabled: boolean; writeEnabled: boolean; inherited: boolean }[];
+  modules: { key: string; label: string; readEnabled: boolean; writeEnabled: boolean; inherited: boolean; grantableRead?: boolean; grantableWrite?: boolean }[];
   canManage: boolean;
 }
 export interface CampusManageItem {
@@ -92,6 +91,15 @@ export interface CampusManageItem {
   departmentCount: number;
   orderCount: number;
   deletable: boolean;
+}
+
+export interface CustomUiTemplate {
+  name: string;
+  primary: string;
+  secondary: string;
+  matchedPreset: string;
+  previewUrl?: string;
+  updatedAt?: string;
 }
 
 export interface TenantConfig {
@@ -109,6 +117,7 @@ export interface TenantConfig {
   audienceEnabled: boolean;
   paymentAdapters: Record<string, { label: string; enabled: boolean; gateway: string }>;
   uiPreset: string;
+  customUi?: CustomUiTemplate | null;
   bannerTitle: string;
   bannerSub: string;
   notice: { enabled: boolean; title: string; items: string[] };
@@ -514,7 +523,9 @@ export interface StockCheck {
 export interface MessageTemplate {
   id: string;
   scene: string;
+  title?: string;
   templateId: string;
+  contentTemplate?: string;
   enabled: boolean;
 }
 export interface MessageLog {
@@ -539,6 +550,7 @@ export interface PageSchema {
 export interface StorefrontCategory {
   label: string;
   icon: string;
+  iconUrl?: string;
   scene: string;
   hl?: boolean;
 }
@@ -578,32 +590,6 @@ export interface Coupon {
   validFrom: string;
   validTo: string;
   status: string;
-}
-// ===== 租户计费 =====
-export interface Plan {
-  id: string;
-  name: string;
-  priceMonthly: number;
-  maxDepartments: number;
-  maxProducts: number;
-  features: string[];
-}
-export interface Subscription {
-  id: string;
-  planId: string;
-  planName: string;
-  priceMonthly: number;
-  expireAt: string;
-  daysLeft: number;
-  expiring: boolean;
-  features: string[];
-}
-export interface BillingRecord {
-  id: string;
-  amount: number;
-  period: string;
-  status: string;
-  paidAt: string;
 }
 // ===== 服务履约 =====
 export interface ServiceOrder extends Order {

@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS tenants (
   rebate_unit_price REAL DEFAULT 0.01,
   audience_enabled INTEGER DEFAULT 0,
   ui_preset TEXT DEFAULT 'medical_blue',
+  ui_custom_json TEXT DEFAULT '',
   banner_title TEXT DEFAULT '',
   banner_sub TEXT DEFAULT '',
   notice_enabled INTEGER DEFAULT 1,
@@ -408,7 +409,9 @@ CREATE TABLE IF NOT EXISTS message_templates (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
   scene TEXT NOT NULL,
+  title TEXT DEFAULT '',
   template_id TEXT DEFAULT '',
+  content_template TEXT DEFAULT '',
   enabled INTEGER DEFAULT 0,
   created_at TEXT DEFAULT (datetime('now','+8 hours')),
   UNIQUE(tenant_id, scene)
@@ -844,6 +847,15 @@ try {
 
 // ---------- 时间口径统一为北京时间（UTC+8） ----------
 // 历史数据：仅迁移明确由 DEFAULT CURRENT_TIMESTAMP（UTC）写入的字段
+// 兼容旧库：补齐消息模板自定义标题与文案字段
+for (const sql of [
+  "ALTER TABLE message_templates ADD COLUMN title TEXT DEFAULT ''",
+  "ALTER TABLE message_templates ADD COLUMN content_template TEXT DEFAULT ''",
+  "ALTER TABLE tenants ADD COLUMN ui_custom_json TEXT DEFAULT ''"
+]) {
+  try { db.exec(sql); } catch {}
+}
+
 const BJ_TIME_COLUMNS = [
   'tenants.created_at',
   'staff.created_at',

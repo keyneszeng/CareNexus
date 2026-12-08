@@ -163,23 +163,23 @@ export default function PermissionGrants({
                     {m.inherited && <span className="text-[10px] text-slate-400">沿用默认</span>}
                   </div>
                   <div className="flex gap-4">
-                    <label className="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                    <label className={`flex items-center gap-1.5 text-[11px] ${m.grantableRead === false ? 'text-slate-400 cursor-not-allowed' : 'text-slate-600 cursor-pointer'}`}>
                       <input
                         type="checkbox"
                         checked={d.read}
-                        disabled={!data.canManage}
+                        disabled={!data.canManage || m.grantableRead === false}
                         onChange={e => setOne(m.key, 'read', e.target.checked)}
                       />
-                      可读
+                      可读{m.grantableRead === false ? '（未获授权）' : ''}
                     </label>
-                    <label className="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                    <label className={`flex items-center gap-1.5 text-[11px] ${m.grantableWrite === false ? 'text-slate-400 cursor-not-allowed' : 'text-slate-600 cursor-pointer'}`}>
                       <input
                         type="checkbox"
                         checked={d.write}
-                        disabled={!data.canManage}
+                        disabled={!data.canManage || m.grantableWrite === false}
                         onChange={e => setOne(m.key, 'write', e.target.checked)}
                       />
-                      可写
+                      可写{m.grantableWrite === false ? '（未获授权）' : ''}
                     </label>
                   </div>
                 </div>

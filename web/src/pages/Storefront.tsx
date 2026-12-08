@@ -26,6 +26,53 @@ const DEFAULT_COMPONENTS: StorefrontComponent[] = [
   { type: 'goods', title: '精选热卖', enabled: true }
 ];
 const SCENES = ['全部', '入院必备', '住院期间', '术后康复', '居家管理', '科室导航'];
+const ICON_SIZE = 160;
+
+/** 将用户上传的任意尺寸图标自动居中裁剪并缩放为标准 160×160 PNG（保留透明通道） */
+function normalizeCategoryIcon(file: File, size = ICON_SIZE): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          URL.revokeObjectURL(url);
+          reject(new Error('无法读取图片尺寸'));
+          return;
+        }
+        const side = Math.min(w, h);
+        const sx = Math.floor((w - side) / 2);
+        const sy = Math.floor((h - side) / 2);
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(url);
+          reject(new Error('浏览器不支持画布处理'));
+          return;
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.clearRect(0, 0, size, size);
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+        const dataUrl = canvas.toDataURL('image/png');
+        URL.revokeObjectURL(url);
+        resolve(dataUrl);
+      } catch (err) {
+        URL.revokeObjectURL(url);
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('图片解析失败，请更换 JPG / PNG / WebP 图片'));
+    };
+    img.src = url;
+  });
+}
 
 function blank(config: TenantConfig | null, campusId = ''): StorefrontConfig {
   return {
@@ -59,6 +106,7 @@ export default function Storefront({
   const [campusId, setCampusId] = useState('');
   const [form, setForm] = useState<StorefrontConfig>(() => blank(config));
   const [saving, setSaving] = useState(false);
+  const [uploadingIdx, setUploadingIdx] = useState<number | null>(null);
 
   const load = () =>
     api<StorefrontConfig[]>('/tenant/storefront').then(j => {
@@ -107,6 +155,32 @@ export default function Storefront({
 
   const onComps = (i: number, dir: number) => set('components', move(form.components, i, dir));
   const onCats = (i: number, dir: number) => set('categories', move(form.categories, i, dir));
+
+  const uploadCategoryIcon = async (i: number, file: File | null) => {
+    if (!file) return;
+    if (!/^image\/(jpeg|jpg|png|webp|gif)$/i.test(file.type)) {
+      toast('仅支持 JPG / PNG / WebP / GIF 格式图片', 'error');
+      return;
+    }
+    setUploadingIdx(i);
+    try {
+      const normalized = await normalizeCategoryIcon(file, ICON_SIZE);
+      const j = await api<{ url: string }>('/upload/image', { method: 'POST', body: { data: normalized } });
+      if (j.code !== 0) {
+        toast(j.message || '图标上传失败', 'error');
+        return;
+      }
+      set(
+        'categories',
+        form.categories.map((x, idx) => (idx === i ? { ...x, iconUrl: j.data.url } : x))
+      );
+      toast(`图标已自动整理为 ${ICON_SIZE}×${ICON_SIZE} 并上传成功`, 'success');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '图标处理失败', 'error');
+    } finally {
+      setUploadingIdx(null);
+    }
+  };
 
   return (
     <div className="space-y-5 animate-fade-in">
@@ -215,8 +289,19 @@ export default function Storefront({
             <div className="space-y-2">
               {form.categories.map((c, i) => (
                 <div key={i} className="flex flex-wrap items-center gap-2 p-2 rounded-lg border border-slate-200 bg-slate-50/60">
+                  <div
+                    className="w-9 h-9 rounded-full shrink-0 border border-slate-200 overflow-hidden flex items-center justify-center text-sm"
+                    style={{ background: c.hl ? form.themePrimary : '#eaf3fc' }}
+                    title={c.iconUrl ? '已上传自定义图标（160×160）' : '默认 emoji 图标'}
+                  >
+                    {c.iconUrl ? (
+                      <img src={c.iconUrl} alt={c.label} className="w-full h-full object-cover" />
+                    ) : (
+                      <span>{c.icon}</span>
+                    )}
+                  </div>
                   <input
-                    className={INPUT + ' w-24'}
+                    className={INPUT + ' !w-24'}
                     value={c.label}
                     onChange={e =>
                       set(
@@ -226,8 +311,9 @@ export default function Storefront({
                     }
                   />
                   <input
-                    className={INPUT + ' w-16'}
+                    className={INPUT + ' !w-14 text-center'}
                     value={c.icon}
+                    title="未上传图片时的兜底 emoji"
                     onChange={e =>
                       set(
                         'categories',
@@ -235,6 +321,35 @@ export default function Storefront({
                       )
                     }
                   />
+                  <label className={`${BTN.ghost} !px-2.5 !py-1.5 cursor-pointer`}>
+                    {uploadingIdx === i ? '整理中…' : c.iconUrl ? '换图' : '上传图标'}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      className="hidden"
+                      disabled={uploadingIdx === i}
+                      onChange={e => {
+                        const f = e.target.files?.[0] || null;
+                        e.target.value = '';
+                        void uploadCategoryIcon(i, f);
+                      }}
+                    />
+                  </label>
+                  {c.iconUrl && (
+                    <button
+                      type="button"
+                      className="text-[11px] text-slate-400 hover:text-rose-600 px-1"
+                      title="清除自定义图片，恢复 emoji"
+                      onClick={() =>
+                        set(
+                          'categories',
+                          form.categories.map((x, j) => (j === i ? { ...x, iconUrl: '' } : x))
+                        )
+                      }
+                    >
+                      清图
+                    </button>
+                  )}
                   <select
                     value={c.scene}
                     onChange={e =>
@@ -286,7 +401,7 @@ export default function Storefront({
               {form.categories.length === 0 && <Empty text="暂无分类，点新增添加" />}
             </div>
             <p className="text-[11px] text-slate-500 mt-2">
-              图标支持 emoji 或单个字符；scene 决定该入口点击后筛选哪类商品，不改变后端可售口径。
+              支持自行上传图片图标（系统自动居中裁剪并统一整理为 160×160 标准正方形 PNG，保留透明底），未上传时回退显示 emoji；scene 决定点击后筛选哪类商品。
             </p>
           </div>
 
@@ -351,10 +466,14 @@ export default function Storefront({
                   {form.categories.slice(0, 10).map((c, i) => (
                     <div key={i}>
                       <div
-                        className="w-7 h-7 rounded-full mx-auto flex items-center justify-center"
+                        className="w-8 h-8 rounded-full mx-auto overflow-hidden flex items-center justify-center"
                         style={{ background: c.hl ? form.themePrimary : '#eaf3fc' }}
                       >
-                        {c.icon}
+                        {c.iconUrl ? (
+                          <img src={c.iconUrl} alt={c.label} className="w-full h-full object-cover" />
+                        ) : (
+                          <span>{c.icon}</span>
+                        )}
                       </div>
                       <div className="mt-1 text-[10px] truncate">{c.label}</div>
                     </div>

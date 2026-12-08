@@ -77,7 +77,8 @@
       <view wx:if="{{activeComponents.categories}}" class="cat-grid">
         <view wx:for="{{categoryEntries}}" wx:key="label" class="cat-cell" data-scene="{{item.scene}}" bindtap="switchScene">
           <view class="cat-thumb {{item.hl ? 'hl' : ''}}">
-            <text wx:if="{{item.hl}}" class="cat-thumb-text">{{item.label}}</text>
+            <image wx:if="{{item.iconUrl}}" class="cat-img" src="{{item.iconUrl}}" mode="aspectFill" />
+            <text wx:elif="{{item.hl}}" class="cat-thumb-text">{{item.label}}</text>
             <text wx:else class="cat-emoji">{{item.icon}}</text>
           </view>
           <text class="cat-name">{{item.label}}</text>

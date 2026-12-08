@@ -117,7 +117,6 @@ const CONFIG_MODULES = [
   { key: 'messages', label: '订阅消息与通知' },
   { key: 'decoration', label: '可视化装修' },
   { key: 'coupons', label: '优惠券营销' },
-  { key: 'billing', label: '套餐与计费' },
   { key: 'serviceOrders', label: '服务包履约' },
   { key: 'audience', label: '人群与职工专区' },
   { key: 'grantManage', label: '权限下发配置' }
@@ -126,7 +125,7 @@ const PERM_PATHS = [
   [/^\/api\/v1\/tenant\/(campuses|departments)/, 'campusManage'],
   [/^\/api\/v1\/tenant\/(points-config|notice|delivery-notice|ui|delivery-fee|print-config|config)/, 'config'],
   [/^\/api\/v1\/categories/, 'categories'],
-  [/^\/api\/v1\/(products|stock-logs|upload\/image)/, 'products'],
+  [/^\/api\/v1\/(products|stock-logs)/, 'products'],
   [/^\/api\/v1\/delivery\//, 'orders'],
   [/^\/api\/v1\/returns/, 'returns'],
   [/^\/api\/v1\/staff/, 'whitelist'],
@@ -135,7 +134,6 @@ const PERM_PATHS = [
   [/^\/api\/v1\/message\//, 'messages'],
   [/^\/api\/v1\/decoration/, 'decoration'],
   [/^\/api\/v1\/coupons/, 'coupons'],
-  [/^\/api\/v1\/(plans|subscription|billing-records)/, 'billing'],
   [/^\/api\/v1\/service\//, 'serviceOrders'],
   [/^\/api\/v1\/dept-performance/, 'deptPerf'],
   [/^\/api\/v1\/audit-logs/, 'audit'],
@@ -191,7 +189,7 @@ function requireRole(...roles) {
     if (!roles.includes(u.role)) return fail(res, '无权限执行该操作', 403);
     // 医院管理员与运营管理员访问管理端接口：读 / 写分别按授权矩阵判定，默认全关
     // 配送员与患者不受管理端权限下发矩阵约束
-    if (adminApi && !platformOnly && !p.startsWith('/api/v1/auth/') && (u.role === R.HOSPITAL || u.role === R.OPS)) {
+    if (adminApi && !platformOnly && !p.startsWith('/api/v1/auth/') && p !== '/api/v1/upload/image' && (u.role === R.HOSPITAL || u.role === R.OPS)) {
       const permKey = permOfPath(p);
       const mode = ['GET', 'HEAD'].includes(req.method) ? 'read' : 'write';
       if (!hasPerm(u, permKey, mode)) {
@@ -733,13 +731,21 @@ function pushMessage(scene, order, extra = {}) {
       order_delivered: `订单 ${order.id} 已送达 ${order.bed_no || ''}，请查收`,
       refund_success: `退款 ${extra.amount || ''} 元已原路退回原支付账户`
     };
+    const renderCustom = raw =>
+      String(raw || '')
+        .replace(/\{orderId\}/g, order.id || '')
+        .replace(/\{bedNo\}/g, order.bed_no || '')
+        .replace(/\{riderName\}/g, extra.riderName || '配送员')
+        .replace(/\{amount\}/g, String(extra.amount || ''));
+    const finalTitle = (tpl && tpl.title) || titles[scene] || scene;
+    const finalContent = (tpl && tpl.content_template ? renderCustom(tpl.content_template) : '') || contents[scene] || '';
     db.prepare(`INSERT INTO message_logs (tenant_id,scene,openid,order_id,title,content,status) VALUES (?,?,?,?,?,?,?)`).run(
       order.tenant_id,
       scene,
       order.openid || '',
       order.id,
-      titles[scene] || scene,
-      contents[scene] || '',
+      finalTitle,
+      finalContent,
       tpl && tpl.enabled ? 'enabled' : 'mock'
     );
     return true;

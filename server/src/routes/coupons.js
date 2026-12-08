@@ -17,7 +17,7 @@ module.exports = function couponRoutes(app, ctx) {
         .map(camel)
     );
   });
-  app.post('/api/v1/coupons', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  app.post('/api/v1/coupons', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
     const b = req.body || {};
     const name = String(b.name || '').trim();
@@ -47,7 +47,7 @@ module.exports = function couponRoutes(app, ctx) {
     recordAudit(req, 'coupon_create', 'coupon', id, `${name}，门槛 ${threshold}，优惠 ${amount}`);
     ok(res, { id });
   });
-  app.patch('/api/v1/coupons/:id', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+  app.patch('/api/v1/coupons/:id', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     const c = db.prepare('SELECT * FROM coupons WHERE id=?').get(req.params.id);
     if (!c || (req.tid !== 'ALL' && c.tenant_id !== req.tid)) return fail(res, '优惠券不存在', 404);
     const b = req.body || {};

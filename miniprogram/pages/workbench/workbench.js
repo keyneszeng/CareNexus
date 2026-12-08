@@ -297,7 +297,16 @@ Page({
         feeFree: String(cfg.freeThreshold),
         minOrderAmount: Number((campuses[campusIdx] || {}).minOrderAmount) || 0,
         // FR-OPS-004：主题由租户配置下发，四套预设只换主色与浅底描边
-        themeClass: cfg.uiPreset && cfg.uiPreset !== 'medical_blue' ? 'theme_' + cfg.uiPreset : '',
+        themeClass:
+          cfg.uiPreset === 'custom' && cfg.customUi && cfg.customUi.matchedPreset && cfg.customUi.matchedPreset !== 'medical_blue'
+            ? 'theme_' + cfg.customUi.matchedPreset
+            : cfg.uiPreset && cfg.uiPreset !== 'medical_blue' && cfg.uiPreset !== 'custom'
+              ? 'theme_' + cfg.uiPreset
+              : '',
+        themeVars:
+          cfg.uiPreset === 'custom' && cfg.customUi && cfg.customUi.primary
+            ? { primary: cfg.customUi.primary, secondary: cfg.customUi.secondary || cfg.customUi.primary }
+            : this.data.themeVars,
         loading: false
       });
       this.loadStorefront((campuses[campusIdx] || {}).id || '');
