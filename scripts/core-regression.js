@@ -248,6 +248,40 @@ async function api(path, opt = {}) {
   const afterDel = await api('/suppliers', { token: A, tenant: 't_01' });
   check('删除后列表不再包含该供应商', !afterDel.data?.some(s => s.id === createdSupplier.data?.id));
 
+  // ---- 采购入库：自定义产品字段、回显与收货 ----
+  const poSupplierId = supplierList.data?.[0]?.id;
+  const customPo = await api('/purchase-orders', {
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: {
+      supplierId: poSupplierId,
+      items: [{ productName: '自定义护理垫', sku: 'CUSTOM-001', spec: '60×90cm', qty: 7, unitCost: 3.5 }]
+    }
+  });
+  check('自定义入库产品可保存', customPo.code === 0, JSON.stringify(customPo));
+  const poList = await api('/purchase-orders', { token: A, tenant: 't_01' });
+  const poEcho = poList.data?.find(x => x.id === customPo.data?.id);
+  const poItem = poEcho?.items?.[0];
+  check(
+    '自定义入库字段回显',
+    !!poItem && poItem.productName === '自定义护理垫' && poItem.sku === 'CUSTOM-001' && poItem.spec === '60×90cm' && poItem.qty === 7,
+    JSON.stringify(poItem || null)
+  );
+  check(
+    '自定义入库字段校验',
+    (
+      await api('/purchase-orders', {
+        method: 'POST',
+        token: A,
+        tenant: 't_01',
+        body: { supplierId: poSupplierId, items: [{ productName: 'x', qty: 0, unitCost: -1 }] }
+      })
+    ).code !== 0
+  );
+  const recv = await api(`/purchase-orders/${customPo.data?.id}/receive`, { method: 'POST', token: A, tenant: 't_01', body: {} });
+  check('自定义入库单可确认收货', recv.code === 0, JSON.stringify(recv));
+
   // ---- 并发 ----
   const base = {
     items: [{ productId: 'p_01', qty: 1 }],

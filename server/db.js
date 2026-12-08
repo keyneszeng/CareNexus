@@ -1020,6 +1020,10 @@ ensureColumns('orders', [
   ['dispatch_attempts', 'INTEGER DEFAULT 0'],
   ['dispatch_error', "TEXT DEFAULT ''"]
 ]);
+ensureColumns('purchase_order_items', [
+  ['sku', "TEXT DEFAULT ''"],
+  ['spec', "TEXT DEFAULT ''"]
+]);
 ensureColumns('delivery_tracks', [
   ['source', "TEXT DEFAULT 'self_operated'"],
   ['provider_id', "TEXT DEFAULT ''"],

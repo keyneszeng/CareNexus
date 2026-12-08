@@ -3,6 +3,15 @@ import { api, money } from '../api';
 import { InventoryAlert, InventoryRow, Product, PurchaseOrder, StockCheck, Supplier } from '../types';
 import { BTN, CARD, Empty, INPUT, LABEL, Modal, Tag, toast } from '../ui';
 
+type PoCustomItem = {
+  key: string;
+  productName: string;
+  sku: string;
+  spec: string;
+  qty: string;
+  unitCost: string;
+};
+
 /** 供应链：供应商、入库单、退货入库、月结盘点、三维库存（评审文档 P1-2） */
 export default function Supply({ tick, refresh }: { user: { role: string }; config: unknown; tick: number; refresh: () => void }) {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -20,6 +29,9 @@ export default function Supply({ tick, refresh }: { user: { role: string }; conf
   const [poProduct, setPoProduct] = useState('');
   const [poQty, setPoQty] = useState('20');
   const [poCost, setPoCost] = useState('10');
+  const [poMode, setPoMode] = useState<'catalog' | 'custom'>('catalog');
+  const [poItems, setPoItems] = useState<PoCustomItem[]>([]);
+  const [poImportInfo, setPoImportInfo] = useState('');
   const [checkForm, setCheckForm] = useState(false);
   const [checkProduct, setCheckProduct] = useState('');
   const [checkActual, setCheckActual] = useState('0');
@@ -86,6 +98,117 @@ export default function Supply({ tick, refresh }: { user: { role: string }; conf
     if (j.code !== 0) return toast(j.message, 'error');
     toast('供应商已删除', 'success');
     setSupplierToDelete(null);
+    refresh();
+    load();
+  };
+
+  const makePoItem = (overrides: Partial<PoCustomItem> = {}): PoCustomItem => ({
+    key: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    productName: '',
+    sku: '',
+    spec: '',
+    qty: '1',
+    unitCost: '0',
+    ...overrides
+  });
+
+  const validatePoItem = (it: PoCustomItem): string[] => {
+    const errors: string[] = [];
+    const name = it.productName.trim();
+    const sku = it.sku.trim();
+    const spec = it.spec.trim();
+    const qty = Number(it.qty);
+    const cost = Number(it.unitCost);
+    if (name.length < 2 || name.length > 60) errors.push('产品名称需 2–60 字');
+    if (sku.length > 64) errors.push('SKU/条码不能超过 64 字');
+    if (spec.length > 80) errors.push('规格不能超过 80 字');
+    if (!Number.isInteger(qty) || qty <= 0) errors.push('入库数量需正整数');
+    if (!Number.isFinite(cost) || cost < 0) errors.push('进货单价需非负数字');
+    return errors;
+  };
+
+  const poHeaderAliases: Record<'productName' | 'sku' | 'spec' | 'qty' | 'unitCost', string[]> = {
+    productName: ['产品名称', '商品名称', '产品', '商品', '品名', 'name'],
+    sku: ['sku', '条码', '商品条码', '产品条码', '编码'],
+    spec: ['规格', '型号', '规格型号'],
+    qty: ['数量', '入库数量', 'qty'],
+    unitCost: ['单价', '进货单价', '采购单价', '成本价', 'unitcost']
+  };
+
+  const pickCell = (row: Record<string, unknown>, aliases: string[]) => {
+    const keys = Object.keys(row);
+    for (const alias of aliases) {
+      const hit = keys.find(k => String(k).replace(/[\s　]/g, '').toLowerCase() === alias.toLowerCase());
+      if (hit !== undefined) return row[hit];
+    }
+    return '';
+  };
+
+  const parsePoFile = async (file: File) => {
+    try {
+      const XLSX = await import('xlsx');
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      if (!sheet) throw new Error('文档中没有可读取的工作表');
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: false });
+      const parsed = rows
+        .map((row, idx) => {
+          const item = makePoItem({
+            productName: String(pickCell(row, poHeaderAliases.productName) ?? ''),
+            sku: String(pickCell(row, poHeaderAliases.sku) ?? ''),
+            spec: String(pickCell(row, poHeaderAliases.spec) ?? ''),
+            qty: String(pickCell(row, poHeaderAliases.qty) ?? ''),
+            unitCost: String(pickCell(row, poHeaderAliases.unitCost) ?? '')
+          });
+          return { item, errors: validatePoItem(item), row: idx + 2 };
+        })
+        .filter(x => x.item.productName.trim() || x.item.sku.trim() || x.item.qty.trim() || x.item.unitCost.trim());
+      if (!parsed.length) throw new Error('未识别到产品行，请检查表头是否包含「产品名称」「数量」「进货单价」');
+      setPoMode('custom');
+      setPoItems(parsed.map(x => x.item));
+      const bad = parsed.filter(x => x.errors.length);
+      if (bad.length) {
+        const detail = bad.slice(0, 3).map(x => `第 ${x.row} 行：${x.errors.join('、')}`).join('；');
+        setPoImportInfo(`已解析 ${parsed.length} 行，${bad.length} 行需修正。${detail}${bad.length > 3 ? '…' : ''}`);
+      } else {
+        setPoImportInfo(`已解析 ${parsed.length} 行，全部校验通过，可直接核对并创建入库单。`);
+      }
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '文档解析失败', 'error');
+    }
+  };
+
+  const createPurchaseOrder = async () => {
+    if (!poSupplier) return toast('请选择供应商', 'error');
+    let items: Record<string, unknown>[] = [];
+    if (poMode === 'catalog') {
+      if (!poProduct) return toast('请选择入库商品', 'error');
+      const qty = Number(poQty);
+      const cost = Number(poCost);
+      if (!Number.isInteger(qty) || qty <= 0 || !Number.isFinite(cost) || cost < 0) return toast('入库数量或进货单价不合法', 'error');
+      items = [{ productId: poProduct, qty, unitCost: cost }];
+    } else {
+      if (!poItems.length) return toast('请至少添加一条入库产品', 'error');
+      for (let i = 0; i < poItems.length; i++) {
+        const errors = validatePoItem(poItems[i]);
+        if (errors.length) return toast(`第 ${i + 1} 行：${errors.join('、')}`, 'error');
+      }
+      items = poItems.map(it => ({
+        productName: it.productName.trim(),
+        sku: it.sku.trim(),
+        spec: it.spec.trim(),
+        qty: Number(it.qty),
+        unitCost: Number(it.unitCost)
+      }));
+    }
+    const j = await api('/purchase-orders', { method: 'POST', body: { supplierId: poSupplier, items } });
+    if (j.code !== 0) return toast(j.message, 'error');
+    toast('入库单已创建，在途库存已更新', 'success');
+    setPoForm(false);
+    setPoItems([]);
+    setPoImportInfo('');
+    setPoMode('catalog');
     refresh();
     load();
   };
@@ -265,7 +388,14 @@ export default function Supply({ tick, refresh }: { user: { role: string }; conf
                   <td className="px-3 py-2 border-b border-slate-100 font-mono font-semibold">{o.id}</td>
                   <td className="px-3 py-2 border-b border-slate-100">{o.supplierName}</td>
                   <td className="px-3 py-2 border-b border-slate-100 tabular-nums">{money(o.totalAmount)}</td>
-                  <td className="px-3 py-2 border-b border-slate-100">{o.items.map(i => `${i.productName} ×${i.qty}`).join('；')}</td>
+                  <td className="px-3 py-2 border-b border-slate-100">
+                    {o.items
+                      .map(i => {
+                        const extra = [i.sku, i.spec].filter(Boolean).join(' / ');
+                        return `${i.productName}${extra ? `（${extra}）` : ''} ×${i.qty}`;
+                      })
+                      .join('；')}
+                  </td>
                   <td className="px-3 py-2 border-b border-slate-100">
                     <Tag
                       cls={
@@ -447,55 +577,185 @@ export default function Supply({ tick, refresh }: { user: { role: string }; conf
               <button onClick={() => setPoForm(false)} className={BTN.ghost}>
                 取消
               </button>
-              <button
-                onClick={() =>
-                  act(
-                    '/purchase-orders',
-                    {
-                      supplierId: poSupplier,
-                      items: [{ productId: poProduct, qty: Number(poQty), unitCost: Number(poCost) }]
-                    },
-                    '入库单已创建，在途库存已增加'
-                  )
-                }
-                className={BTN.primary}
-              >
+              <button onClick={createPurchaseOrder} className={BTN.primary}>
                 创建入库单
               </button>
             </>
           }
         >
-          <div>
-            <label className={LABEL}>供应商</label>
-            <select value={poSupplier} onChange={e => setPoSupplier(e.target.value)} className={INPUT}>
-              {suppliers.map(s => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className={LABEL}>入库商品</label>
-            <select value={poProduct} onChange={e => setPoProduct(e.target.value)} className={INPUT}>
-              {products
-                .filter(p => p.goodsType === 'goods')
-                .map(p => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
+          <div className="space-y-3">
+            <div>
+              <label className={LABEL}>供应商</label>
+              <select value={poSupplier} onChange={e => setPoSupplier(e.target.value)} className={INPUT}>
+                {suppliers.map(s => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
                   </option>
                 ))}
-            </select>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className={LABEL}>入库数量</label>
-              <input type="number" min="1" value={poQty} onChange={e => setPoQty(e.target.value)} className={INPUT} />
+              </select>
             </div>
-            <div>
-              <label className={LABEL}>进货单价（元）</label>
-              <input type="number" min="0" step="0.1" value={poCost} onChange={e => setPoCost(e.target.value)} className={INPUT} />
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={() => setPoMode('catalog')}
+                className={poMode === 'catalog' ? BTN.primary : BTN.ghost}
+              >
+                目录商品
+              </button>
+              <button
+                onClick={() => {
+                  setPoMode('custom');
+                  if (!poItems.length) setPoItems([makePoItem()]);
+                }}
+                className={poMode === 'custom' ? BTN.primary : BTN.ghost}
+              >
+                自定义 / 批量导入
+              </button>
             </div>
+
+            {poMode === 'catalog' ? (
+              <>
+                <div>
+                  <label className={LABEL}>入库商品</label>
+                  <select value={poProduct} onChange={e => setPoProduct(e.target.value)} className={INPUT}>
+                    {products
+                      .filter(p => p.goodsType === 'goods')
+                      .map(p => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className={LABEL}>入库数量</label>
+                    <input type="number" min="1" value={poQty} onChange={e => setPoQty(e.target.value)} className={INPUT} />
+                  </div>
+                  <div>
+                    <label className={LABEL}>进货单价（元）</label>
+                    <input type="number" min="0" step="0.1" value={poCost} onChange={e => setPoCost(e.target.value)} className={INPUT} />
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className={`${BTN.ghost} cursor-pointer`}>
+                    上传表格（xlsx / xls / csv）
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls,.csv"
+                      className="hidden"
+                      onChange={e => {
+                        const file = e.target.files?.[0];
+                        if (file) void parsePoFile(file);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  <button onClick={() => setPoItems(items => [...items, makePoItem()])} className={BTN.ghost}>
+                    + 手动添加一行
+                  </button>
+                </div>
+
+                <div className="p-2 rounded-lg bg-sky-50 text-[11px] text-sky-800 leading-relaxed">
+                  字段与规则：产品名称（必填 2–60 字）、SKU/条码（选填，≤64 字）、规格（选填，≤80 字）、入库数量（必填正整数）、进货单价（必填非负数字）。
+                  表格表头可使用「产品名称 / 商品名称」「SKU / 条码」「规格」「数量 / 入库数量」「单价 / 进货单价 / 采购单价」；解析后生成下方可编辑行，逐行校验。
+                  SKU/条码命中现有商品时自动关联并更新在途库存，未命中则作为自定义产品记录。
+                </div>
+
+                {poImportInfo && (
+                  <div className="p-2 rounded-lg bg-slate-50 text-[11px] text-slate-600">{poImportInfo}</div>
+                )}
+
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[900px] text-xs">
+                    <thead className="bg-slate-50 text-slate-600">
+                      <tr>
+                        {['产品名称', 'SKU/条码', '规格', '入库数量', '进货单价', '校验', '操作'].map(h => (
+                          <th key={h} className="text-left px-2 py-2 border-b border-slate-200 font-semibold whitespace-nowrap">
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {poItems.map((it, idx) => {
+                        const errors = validatePoItem(it);
+                        return (
+                          <tr key={it.key}>
+                            <td className="px-2 py-2">
+                              <input
+                                aria-label={`第 ${idx + 1} 行产品名称`}
+                                value={it.productName}
+                                onChange={e => setPoItems(items => items.map(x => (x.key === it.key ? { ...x, productName: e.target.value } : x)))}
+                                className={INPUT}
+                              />
+                            </td>
+                            <td className="px-2 py-2">
+                              <input
+                                aria-label={`第 ${idx + 1} 行 SKU 或条码`}
+                                value={it.sku}
+                                onChange={e => setPoItems(items => items.map(x => (x.key === it.key ? { ...x, sku: e.target.value } : x)))}
+                                className={INPUT}
+                              />
+                            </td>
+                            <td className="px-2 py-2">
+                              <input
+                                aria-label={`第 ${idx + 1} 行规格`}
+                                value={it.spec}
+                                onChange={e => setPoItems(items => items.map(x => (x.key === it.key ? { ...x, spec: e.target.value } : x)))}
+                                className={INPUT}
+                              />
+                            </td>
+                            <td className="px-2 py-2">
+                              <input
+                                aria-label={`第 ${idx + 1} 行入库数量`}
+                                type="number"
+                                min="1"
+                                value={it.qty}
+                                onChange={e => setPoItems(items => items.map(x => (x.key === it.key ? { ...x, qty: e.target.value } : x)))}
+                                className={INPUT}
+                              />
+                            </td>
+                            <td className="px-2 py-2">
+                              <input
+                                aria-label={`第 ${idx + 1} 行进货单价`}
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={it.unitCost}
+                                onChange={e => setPoItems(items => items.map(x => (x.key === it.key ? { ...x, unitCost: e.target.value } : x)))}
+                                className={INPUT}
+                              />
+                            </td>
+                            <td className="px-2 py-2 whitespace-nowrap">
+                              {errors.length ? (
+                                <span className="text-rose-600" title={errors.join('；')}>
+                                  需修正
+                                </span>
+                              ) : (
+                                <span className="text-emerald-700">OK</span>
+                              )}
+                            </td>
+                            <td className="px-2 py-2 whitespace-nowrap">
+                              <button
+                                className={BTN.ghost}
+                                onClick={() => setPoItems(items => items.filter(x => x.key !== it.key))}
+                              >
+                                移除
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  {poItems.length === 0 && <Empty text="请上传表格或手动添加入库产品" />}
+                </div>
+              </>
+            )}
           </div>
         </Modal>
       )}

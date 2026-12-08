@@ -64,17 +64,36 @@ module.exports = function supplyRoutes(app, ctx) {
     const supplier = db.prepare('SELECT * FROM suppliers WHERE id=? AND tenant_id=?').get(b.supplierId, req.tid);
     if (!supplier) return fail(res, '供应商不存在', 404);
     const items = Array.isArray(b.items) ? b.items : [];
-    if (!items.length) return fail(res, '请至少添加一条入库明细');
+    if (!items.length) return fail(res, '请至少添加一条入库产品');
     let total = 0;
     const pairs = [];
     for (const it of items) {
-      const p = db.prepare('SELECT * FROM products WHERE id=? AND tenant_id=?').get(it.productId, req.tid);
-      if (!p) return fail(res, '部分商品不存在', 404);
-      const qty = parseInt(it.qty, 10),
-        cost = Number(it.unitCost);
-      if (!Number.isInteger(qty) || qty <= 0 || !Number.isFinite(cost) || cost < 0) return fail(res, '入库数量或单价不合法');
-      total += qty * cost;
-      pairs.push({ productId: p.id, productName: p.name, qty, unitCost: cost, amount: Math.round(qty * cost * 100) / 100 });
+      const qty = parseInt(it.qty, 10);
+      const cost = Number(it.unitCost);
+      if (!Number.isInteger(qty) || qty <= 0 || !Number.isFinite(cost) || cost < 0) return fail(res, '入库数量或进货单价不合法');
+      const sku = String(it.sku || '').trim();
+      const spec = String(it.spec || '').trim();
+      let p = null;
+      if (it.productId) {
+        p = db.prepare('SELECT * FROM products WHERE id=? AND tenant_id=?').get(it.productId, req.tid);
+        if (!p) return fail(res, '部分商品不存在', 404);
+      } else if (sku) {
+        p = db.prepare('SELECT * FROM products WHERE tenant_id=? AND (sku=? OR barcode=?) LIMIT 1').get(req.tid, sku, sku);
+      }
+      const name = p ? p.name : String(it.productName || '').trim();
+      if (!p && (name.length < 2 || name.length > 60)) return fail(res, '自定义产品名称需为 2–60 字');
+      if (sku.length > 64 || spec.length > 80) return fail(res, 'SKU/条码或规格超长');
+      const amount = Math.round(qty * cost * 100) / 100;
+      total += amount;
+      pairs.push({
+        productId: p ? p.id : '',
+        productName: name,
+        sku: p ? String(p.sku || '') : sku,
+        spec: p ? String(p.spec || '') : spec,
+        qty,
+        unitCost: cost,
+        amount
+      });
     }
     const id = genId('po_');
     const tx = db.transaction(() => {
@@ -83,11 +102,11 @@ module.exports = function supplyRoutes(app, ctx) {
       VALUES (?,?,?,?,'draft',?,?,?)`
       ).run(id, req.tid, supplier.id, String(b.campusId || ''), Math.round(total * 100) / 100, req.user.name || '', String(b.note || ''));
       const ins = db.prepare(
-        `INSERT INTO purchase_order_items (purchase_order_id,product_id,product_name,qty,unit_cost,amount) VALUES (?,?,?,?,?,?)`
+        `INSERT INTO purchase_order_items (purchase_order_id,product_id,product_name,sku,spec,qty,unit_cost,amount) VALUES (?,?,?,?,?,?,?,?)`
       );
-      pairs.forEach(x => ins.run(id, x.productId, x.productName, x.qty, x.unitCost, x.amount));
-      // 三维库存：在途库存增加
-      pairs.forEach(x => db.prepare('UPDATE products SET transit_stock=transit_stock+? WHERE id=?').run(x.qty, x.productId));
+      pairs.forEach(x => ins.run(id, x.productId, x.productName, x.sku, x.spec, x.qty, x.unitCost, x.amount));
+      // 三维库存：仅已关联商品目录的产品更新在途库存
+      pairs.filter(x => x.productId).forEach(x => db.prepare('UPDATE products SET transit_stock=transit_stock+? WHERE id=?').run(x.qty, x.productId));
     });
     tx();
     ok(res, { id, totalAmount: Math.round(total * 100) / 100 });
@@ -100,6 +119,8 @@ module.exports = function supplyRoutes(app, ctx) {
       db.prepare("UPDATE purchase_orders SET status='received', received_at=? WHERE id=?").run(fmt(new Date()), po.id);
       const items = db.prepare('SELECT * FROM purchase_order_items WHERE purchase_order_id=?').all(po.id);
       for (const it of items) {
+        // 自定义产品未关联商品目录，不参与三维库存更新
+        if (!it.product_id) continue;
         db.prepare('UPDATE products SET transit_stock=MAX(0,transit_stock-?) WHERE id=?').run(it.qty, it.product_id);
         const p = db.prepare('SELECT merchant_id FROM products WHERE id=?').get(it.product_id) || {};
         const campusId =

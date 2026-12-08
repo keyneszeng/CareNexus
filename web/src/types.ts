@@ -511,7 +511,7 @@ export interface PurchaseOrder {
   operator: string;
   note: string;
   createdAt: string;
-  items: { id: number; productId: string; productName: string; qty: number; unitCost: number; amount: number }[];
+  items: { id: number; productId: string; productName: string; sku?: string; spec?: string; qty: number; unitCost: number; amount: number }[];
 }
 export interface StockCheck {
   id: string;
