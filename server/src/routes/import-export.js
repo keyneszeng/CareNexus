@@ -143,6 +143,149 @@ module.exports = function importExportRoutes(app, ctx) {
     }
   };
 
+  // 各二级类目的数据量选择条件互相独立：订单/退货按时间，商品按类目或上架科室，库存按院区。
+  function scopePrefix(req, tenantId) {
+    if (req.tid !== 'ALL') return '';
+    const t = db.prepare('SELECT name FROM tenants WHERE id=?').get(tenantId);
+    return t ? `${t.name} · ` : '';
+  }
+
+  function getFilterDefinition(req, target) {
+    if (target === 'orders') {
+      return {
+        type: 'dateRange',
+        key: 'dateRange',
+        label: '下单时间段',
+        hint: '按订单创建时间的自然日筛选（含首尾日期）；留空表示不限时间。'
+      };
+    }
+    if (target === 'returns') {
+      return {
+        type: 'dateRange',
+        key: 'dateRange',
+        label: '申请时间段',
+        hint: '按退货申请时间的自然日筛选（含首尾日期）；留空表示不限时间。'
+      };
+    }
+    if (target === 'products') {
+      // 只展示当前权限内确有商品的类目 / 上架科室，避免出现选择了却导出 0 条的空标签。
+      const scoped = scopedProducts(req);
+      const prodRows = db.prepare(scoped.sql).all(...scoped.args);
+      const prodIds = prodRows.map(p => p.id);
+      const catIds = new Set(prodRows.map(p => p.category_id).filter(Boolean));
+      const catNames = new Set(prodRows.map(p => p.category).filter(Boolean));
+      const listedDeptIds = prodIds.length
+        ? new Set(
+            db
+              .prepare(`SELECT DISTINCT department_id FROM product_listings WHERE product_id IN (${prodIds.map(() => '?').join(',')})`)
+              .all(...prodIds)
+              .map(r => r.department_id)
+          )
+        : new Set();
+
+      const catClause = tenantClause(req.tid, 'c');
+      const cats = db
+        .prepare(`SELECT c.id, c.name, c.tenant_id FROM categories c WHERE 1=1 ${catClause.sql} ORDER BY c.name`)
+        .all(...catClause.args)
+        .filter(c => catIds.has(c.id) || catNames.has(c.name));
+      const deptClause = tenantClause(req.tid, 'd');
+      const depts = db
+        .prepare(
+          `SELECT d.id, d.name, d.tenant_id FROM departments d
+           WHERE 1=1 ${deptClause.sql} AND d.status='active' ORDER BY d.name`
+        )
+        .all(...deptClause.args)
+        .filter(d => listedDeptIds.has(d.id));
+      return {
+        type: 'multiSelect',
+        key: 'productScopes',
+        label: '产品类目 / 上架科室',
+        hint: '多选，命中任一条件即纳入；仅列出当前权限内已有商品的类目与上架科室，留空表示全部商品。',
+        options: [
+          ...cats.map(c => ({ value: `category:${c.id}`, label: `${scopePrefix(req, c.tenant_id)}类目：${c.name}` })),
+          ...depts.map(d => ({ value: `dept:${d.id}`, label: `${scopePrefix(req, d.tenant_id)}上架科室：${d.name}` }))
+        ]
+      };
+    }
+    if (target === 'inventory') {
+      const clause = tenantClause(req.tid, 'c');
+      const campuses = db
+        .prepare(`SELECT c.id, c.name, c.tenant_id FROM campuses c WHERE 1=1 ${clause.sql} ORDER BY c.name`)
+        .all(...clause.args);
+      return {
+        type: 'multiSelect',
+        key: 'campusIds',
+        label: '院区标签',
+        hint: '多选院区标签，命中任一院区即纳入；留空表示全部院区。',
+        options: campuses.map(c => ({ value: c.id, label: `${scopePrefix(req, c.tenant_id)}${c.name}` }))
+      };
+    }
+    return null;
+  }
+
+  function normalizeFilter(req, target, filters) {
+    const def = getFilterDefinition(req, target);
+    const raw = filters && typeof filters === 'object' ? filters : {};
+    if (!def) return { value: {}, summary: '无额外筛选', match: () => true };
+
+    if (def.type === 'dateRange') {
+      const startDate = String(raw.startDate || '').trim();
+      const endDate = String(raw.endDate || '').trim();
+      if (!startDate && !endDate) {
+        return { value: { startDate: '', endDate: '' }, summary: `${def.label}：不限`, match: () => true };
+      }
+      const re = /^\d{4}-\d{2}-\d{2}$/;
+      if (!re.test(startDate) || !re.test(endDate)) return { error: '时间段必须为 YYYY-MM-DD 格式' };
+      if (startDate > endDate) return { error: '开始日期不能晚于结束日期' };
+      return {
+        value: { startDate, endDate },
+        summary: `${def.label}：${startDate} ~ ${endDate}`,
+        match: r => {
+          const day = String(r.created_at || '').slice(0, 10);
+          return day >= startDate && day <= endDate;
+        }
+      };
+    }
+
+    const key = def.key;
+    const selected = Array.isArray(raw[key]) ? raw[key].map(String) : [];
+    const valid = new Map(def.options.map(o => [o.value, o.label]));
+    const invalid = selected.filter(v => !valid.has(v));
+    if (invalid.length) return { error: `包含无效的${def.label}：${invalid.join('、')}` };
+    if (!selected.length) {
+      return { value: { [key]: [] }, summary: `${def.label}：全部`, match: () => true };
+    }
+
+    const labels = selected.map(v => valid.get(v));
+    if (key === 'campusIds') {
+      const set = new Set(selected);
+      return {
+        value: { [key]: selected },
+        summary: `${def.label}：${labels.join('、')}`,
+        match: r => set.has(String(r.campus_id))
+      };
+    }
+
+    const categoryIds = selected.filter(v => v.startsWith('category:')).map(v => v.slice(9));
+    const deptIds = selected.filter(v => v.startsWith('dept:')).map(v => v.slice(5));
+    const catRows = categoryIds.length
+      ? db.prepare(`SELECT id,name FROM categories WHERE id IN (${categoryIds.map(() => '?').join(',')})`).all(...categoryIds)
+      : [];
+    return {
+      value: { [key]: selected },
+      summary: `${def.label}：${labels.join('、')}`,
+      match: r => {
+        const hitCategory = catRows.some(c => r.category_id === c.id || r.category === c.name);
+        if (hitCategory) return true;
+        if (!deptIds.length) return false;
+        const ph = deptIds.map(() => '?').join(',');
+        return !!db
+          .prepare(`SELECT 1 FROM product_listings WHERE product_id=? AND department_id IN (${ph}) LIMIT 1`)
+          .get(r.id, ...deptIds);
+      }
+    };
+  }
+
   const WATERMARK_ROLE_LABEL = {
     platform_admin: '平台管理员',
     hospital_admin: '医院管理员',
@@ -251,7 +394,7 @@ module.exports = function importExportRoutes(app, ctx) {
    * 预览与下载共用同一构建器：标签、记录、列顺序、水印、CSV 原文全部来自这里。
    * recordIds 为空时保持旧行为（按权限范围导出全部记录），用于兼容旧调用。
    */
-  function buildExport(req, { target, tagKeys, recordIds, requireRecordSelection = false, now = fmtStamp(new Date()) }) {
+  function buildExport(req, { target, tagKeys, recordIds, filters, requireRecordSelection = false, now = fmtStamp(new Date()) }) {
     const def = EXPORT_DEFS[target];
     if (!def) return { error: '不支持的导出类型（orders/products/inventory/returns）' };
 
@@ -262,10 +405,12 @@ module.exports = function importExportRoutes(app, ctx) {
       return { error: '请至少勾选一条数据记录' };
     }
 
-    const rows = def.load(req);
+    const filter = normalizeFilter(req, target, filters);
+    if (filter.error) return { error: filter.error };
+    const rows = def.load(req).filter(filter.match);
     const wanted = Array.isArray(recordIds) && recordIds.length ? new Set(recordIds.map(String)) : null;
     const chosen = wanted ? rows.filter(r => wanted.has(String(r.id))) : rows;
-    if (!chosen.length) return { error: '请至少勾选一条数据记录' };
+    if (!chosen.length) return { error: '所选范围内没有可导出的记录，请调整筛选条件或重新勾选' };
 
     const records = chosen.map(r => ({ id: String(r.id), cells: columns.map(c => c.get(r)) }));
     const watermark = makeWatermark(req, now);
@@ -280,6 +425,7 @@ module.exports = function importExportRoutes(app, ctx) {
     return {
       target,
       targetLabel: def.label,
+      filter: { type: getFilterDefinition(req, target)?.type || 'none', value: filter.value, summary: filter.summary },
       columns: columns.map(c => ({ key: c.key, label: c.label })),
       records,
       rowCount: records.length,
@@ -529,7 +675,8 @@ module.exports = function importExportRoutes(app, ctx) {
       targets: Object.entries(EXPORT_DEFS).map(([key, def]) => ({
         key,
         label: def.label,
-        columns: def.columns.map(c => ({ key: c.key, label: c.label }))
+        columns: def.columns.map(c => ({ key: c.key, label: c.label })),
+        filter: getFilterDefinition(req, key)
       }))
     });
   });
@@ -538,13 +685,26 @@ module.exports = function importExportRoutes(app, ctx) {
     const target = String(req.body?.target || '');
     const def = EXPORT_DEFS[target];
     if (!def) return fail(res, '不支持的导出类型（orders/products/inventory/returns）');
-    const rows = def.load(req);
+    const filter = normalizeFilter(req, target, req.body?.filters);
+    if (filter.error) return fail(res, filter.error);
+    const rows = def.load(req).filter(filter.match);
     const summaryCols = def.columns.slice(0, 3);
     ok(res, {
       target,
       label: def.label,
+      filterSummary: filter.summary,
+      total: rows.length,
       summaryColumns: summaryCols.map(c => c.label),
-      records: rows.map(r => ({ id: String(r.id), cells: summaryCols.map(c => c.get(r)) }))
+      records: rows.map(r => ({
+        id: String(r.id),
+        cells: summaryCols.map(c => c.get(r)),
+        meta: {
+          createdAt: r.created_at || '',
+          category: r.category || '',
+          categoryId: r.category_id || '',
+          campusId: r.campus_id || ''
+        }
+      }))
     });
   });
 
@@ -554,6 +714,7 @@ module.exports = function importExportRoutes(app, ctx) {
       target,
       tagKeys: req.body?.tagKeys,
       recordIds: req.body?.recordIds,
+      filters: req.body?.filters,
       requireRecordSelection: true
     });
     if (built.error) return fail(res, built.error);
@@ -607,11 +768,12 @@ module.exports = function importExportRoutes(app, ctx) {
       'data_export',
       built.target,
       logId,
-      `导出 ${built.target} 共 ${built.rowCount} 行（标签：${tagText}；水印：${built.watermark}）`
+      `导出 ${built.target} 共 ${built.rowCount} 行（范围：${built.filter?.summary || '全部'}；标签：${tagText}；水印：${built.watermark}）`
     );
     ok(res, {
       logId,
       snapshotId: built.id || null,
+      filter: built.filter || null,
       filename: built.filename,
       rowCount: built.rowCount,
       watermark: built.watermark,

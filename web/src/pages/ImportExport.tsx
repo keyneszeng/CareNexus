@@ -12,12 +12,22 @@ const IMPORT_TARGETS = [
 
 type Cell = string | number;
 type ExportColumn = { key: string; label: string };
-type ExportOption = { key: string; label: string; columns: ExportColumn[] };
-type ExportRecordOption = { id: string; cells: Cell[] };
+type ExportFilterOption = { value: string; label: string };
+type ExportFilterDef = {
+  type: 'dateRange' | 'multiSelect';
+  key: string;
+  label: string;
+  hint: string;
+  options?: ExportFilterOption[];
+};
+type ExportFilterValue = Record<string, string | string[]>;
+type ExportOption = { key: string; label: string; columns: ExportColumn[]; filter: ExportFilterDef | null };
+type ExportRecordOption = { id: string; cells: Cell[]; meta?: Record<string, string> };
 type ExportPreview = {
   snapshotId: string;
   target: string;
   targetLabel: string;
+  filter: { type: string; value: ExportFilterValue; summary: string };
   columns: ExportColumn[];
   records: { id: string; cells: Cell[] }[];
   rowCount: number;
@@ -49,6 +59,18 @@ function downloadCsv(filename: string, csv: string) {
   URL.revokeObjectURL(url);
 }
 
+// 按 UTC+8 生成自然日，避免浏览器时区导致日期偏移
+function bjDate(offsetDays = 0) {
+  const d = new Date(Date.now() + 8 * 3600000 + offsetDays * 86400000);
+  return d.toISOString().slice(0, 10);
+}
+
+function makeDefaultFilter(def: ExportFilterDef | null): ExportFilterValue {
+  if (!def) return {};
+  if (def.type === 'dateRange') return { startDate: bjDate(-29), endDate: bjDate(0) };
+  return { [def.key]: [] };
+}
+
 export default function ImportExport({ tick, mode = 'both' }: { tick: number; mode?: 'import' | 'export' | 'both' }) {
   const [target, setTarget] = useState('products');
   const [filename, setFilename] = useState('manual_import.csv');
@@ -65,6 +87,7 @@ export default function ImportExport({ tick, mode = 'both' }: { tick: number; mo
   const [exportMeta, setExportMeta] = useState<ExportMeta>(DEFAULT_EXPORT_META);
   const [exportOptions, setExportOptions] = useState<ExportOption[]>([]);
   const [openTarget, setOpenTarget] = useState('');
+  const [filters, setFilters] = useState<Record<string, ExportFilterValue>>({});
   const [selectedTags, setSelectedTags] = useState<Record<string, string[]>>({});
   const [recordOptions, setRecordOptions] = useState<Record<string, ExportRecordOption[]>>({});
   const [selectedRecords, setSelectedRecords] = useState<Record<string, string[]>>({});
@@ -76,14 +99,22 @@ export default function ImportExport({ tick, mode = 'both' }: { tick: number; mo
     if (j.code === 0) setLogs(j.data);
   };
 
-  async function loadExportRecords(key: string) {
+  async function loadExportRecords(key: string, filterOverride?: ExportFilterValue) {
     const j = await api<{
       target: string;
       label: string;
+      filterSummary: string;
+      total: number;
       summaryColumns: string[];
       records: ExportRecordOption[];
-    }>('/import-export/export-records', { method: 'POST', body: { target: key } });
-    if (j.code !== 0) return toast(j.message, 'error');
+    }>('/import-export/export-records', {
+      method: 'POST',
+      body: { target: key, filters: filterOverride || filters[key] || {} }
+    });
+    if (j.code !== 0) {
+      setRecordOptions(prev => ({ ...prev, [key]: [] }));
+      return toast(j.message, 'error');
+    }
     setRecordOptions(prev => ({ ...prev, [key]: j.data.records }));
   }
 
@@ -96,6 +127,11 @@ export default function ImportExport({ tick, mode = 'both' }: { tick: number; mo
       consistencyRule: j.data.consistencyRule || DEFAULT_EXPORT_META.consistencyRule
     });
     setExportOptions(j.data.targets);
+    const defaults: Record<string, ExportFilterValue> = {};
+    j.data.targets.forEach(t => {
+      defaults[t.key] = makeDefaultFilter(t.filter);
+    });
+    setFilters(defaults);
     setSelectedTags(prev => {
       const next = { ...prev };
       j.data.targets.forEach(t => {
@@ -106,7 +142,7 @@ export default function ImportExport({ tick, mode = 'both' }: { tick: number; mo
     if (!openTarget && j.data.targets.length) {
       const first = j.data.targets[0].key;
       setOpenTarget(first);
-      await loadExportRecords(first);
+      await loadExportRecords(first, defaults[first] || {});
     }
   }
 
@@ -128,7 +164,7 @@ export default function ImportExport({ tick, mode = 'both' }: { tick: number; mo
   const toggleTarget = (key: string) => {
     const next = openTarget === key ? '' : key;
     setOpenTarget(next);
-    if (next && !recordOptions[key]) loadExportRecords(key);
+    if (next && !recordOptions[key]) loadExportRecords(key, filters[key] || {});
   };
 
   const allTagKeys = (key: string) => exportOptions.find(t => t.key === key)?.columns.map(c => c.key) || [];
@@ -163,6 +199,30 @@ export default function ImportExport({ tick, mode = 'both' }: { tick: number; mo
   const clearRecords = (key: string) => {
     setSelectedRecords(prev => ({ ...prev, [key]: [] }));
     clearPreview(key);
+  };
+
+  const changeFilter = (key: string, next: ExportFilterValue) => {
+    setFilters(prev => ({ ...prev, [key]: next }));
+    setSelectedRecords(prev => ({ ...prev, [key]: [] }));
+    clearPreview(key);
+    loadExportRecords(key, next);
+  };
+
+  const setQuickRange = (key: string, days: number) => {
+    changeFilter(key, { startDate: bjDate(-(days - 1)), endDate: bjDate(0) });
+  };
+
+  const toggleFilterValue = (key: string, filterKey: string, value: string) => {
+    const cur = (filters[key]?.[filterKey] as string[]) || [];
+    const nextVals = cur.includes(value) ? cur.filter(x => x !== value) : [...cur, value];
+    changeFilter(key, { ...(filters[key] || {}), [filterKey]: nextVals });
+  };
+
+  const toggleAllFilterValues = (key: string, def: ExportFilterDef) => {
+    const all = (def.options || []).map(o => o.value);
+    const cur = (filters[key]?.[def.key] as string[]) || [];
+    const nextVals = cur.length === all.length ? [] : all;
+    changeFilter(key, { ...(filters[key] || {}), [def.key]: nextVals });
   };
 
   const fetchTemplate = async (download: boolean) => {
@@ -225,7 +285,7 @@ export default function ImportExport({ tick, mode = 'both' }: { tick: number; mo
     setExportBusy(true);
     const j = await api<ExportPreview>('/import-export/export-preview', {
       method: 'POST',
-      body: { target: key, tagKeys, recordIds }
+      body: { target: key, tagKeys, recordIds, filters: filters[key] || {} }
     });
     setExportBusy(false);
     if (j.code !== 0) return toast(j.message, 'error');
@@ -366,10 +426,91 @@ export default function ImportExport({ tick, mode = 'both' }: { tick: number; mo
 
                       {isOpen && (
                         <div className="border-t border-slate-200/80 p-3.5 space-y-3.5">
+                          {/* 0. 数据量选择范围：每个二级类目互相独立 */}
+                          {opt.filter && (
+                            <div className="rounded-lg border border-slate-200/80 bg-slate-50/60 p-2.5">
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <label className={LABEL + ' mb-1'}>① 选择数据范围 · {opt.filter.label}</label>
+                                <span className="text-[10px] text-slate-400">{opt.filter.hint}</span>
+                              </div>
+                              {opt.filter.type === 'dateRange' ? (
+                                <div className="flex flex-wrap items-end gap-2">
+                                  <div>
+                                    <span className="text-[10px] text-slate-500">开始日期</span>
+                                    <input
+                                      type="date"
+                                      value={String(filters[opt.key]?.startDate || '')}
+                                      onChange={e => changeFilter(opt.key, {
+                                        ...(filters[opt.key] || {}),
+                                        startDate: e.target.value,
+                                        endDate: String(filters[opt.key]?.endDate || '')
+                                      })}
+                                      className={INPUT + ' w-40 !py-1.5'}
+                                    />
+                                  </div>
+                                  <div>
+                                    <span className="text-[10px] text-slate-500">结束日期</span>
+                                    <input
+                                      type="date"
+                                      value={String(filters[opt.key]?.endDate || '')}
+                                      onChange={e => changeFilter(opt.key, {
+                                        ...(filters[opt.key] || {}),
+                                        startDate: String(filters[opt.key]?.startDate || ''),
+                                        endDate: e.target.value
+                                      })}
+                                      className={INPUT + ' w-40 !py-1.5'}
+                                    />
+                                  </div>
+                                  <button type="button" onClick={() => setQuickRange(opt.key, 7)} className="text-[11px] font-medium text-sky-700 hover:text-sky-900">近 7 天</button>
+                                  <button type="button" onClick={() => setQuickRange(opt.key, 30)} className="text-[11px] font-medium text-sky-700 hover:text-sky-900">近 30 天</button>
+                                  <button type="button" onClick={() => changeFilter(opt.key, { startDate: '', endDate: '' })} className="text-[11px] font-medium text-slate-500 hover:text-slate-800">不限时间</button>
+                                  <span className="text-[11px] text-slate-500 tabular-nums">当前范围 {recs.length} 条</span>
+                                </div>
+                              ) : (
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] text-slate-500 tabular-nums">
+                                      已选 {((filters[opt.key]?.[opt.filter.key] as string[]) || []).length} / {(opt.filter.options || []).length} 项 · 命中 {recs.length} 条
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleAllFilterValues(opt.key, opt.filter!)}
+                                      className="text-[11px] font-medium text-sky-700 hover:text-sky-900"
+                                    >
+                                      全选 / 清空
+                                    </button>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                                    {(opt.filter.options || []).map(o => {
+                                      const cur = (filters[opt.key]?.[opt.filter!.key] as string[]) || [];
+                                      const checked = cur.includes(o.value);
+                                      return (
+                                        <label
+                                          key={o.value}
+                                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] cursor-pointer transition ${
+                                            checked ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                                          }`}
+                                        >
+                                          <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            onChange={() => toggleFilterValue(opt.key, opt.filter!.key, o.value)}
+                                            className="accent-emerald-600"
+                                          />
+                                          {o.label}
+                                        </label>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
                           {/* 1. 数据标签 */}
                           <div>
                             <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <label className={LABEL + ' mb-1'}>① 选择数据标签（决定导出列与列顺序）</label>
+                              <label className={LABEL + ' mb-1'}>② 选择数据标签（决定导出列与列顺序）</label>
                               <button type="button" onClick={() => selectAllTags(opt.key)} className="text-[11px] font-medium text-sky-700 hover:text-sky-900">全选标签</button>
                             </div>
                             <div className="flex flex-wrap gap-1.5">
@@ -393,7 +534,7 @@ export default function ImportExport({ tick, mode = 'both' }: { tick: number; mo
                           {/* 2. 数据记录 */}
                           <div>
                             <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <label className={LABEL + ' mb-1'}>② 勾选需要导出的数据记录</label>
+                              <label className={LABEL + ' mb-1'}>③ 勾选需要导出的数据记录</label>
                               <div className="flex items-center gap-2.5 text-[11px] text-slate-500">
                                 <button type="button" onClick={() => selectAllRecords(opt.key)} className="font-medium text-sky-700 hover:text-sky-900">全选当前结果</button>
                                 <button type="button" onClick={() => clearRecords(opt.key)} className="font-medium text-slate-500 hover:text-slate-800">清空</button>
@@ -402,7 +543,7 @@ export default function ImportExport({ tick, mode = 'both' }: { tick: number; mo
                             </div>
                             <div className="max-h-48 overflow-y-auto rounded-lg border border-slate-200/90 divide-y divide-slate-100">
                               {!recs.length ? (
-                                <div className="p-3 text-xs text-slate-400">当前权限范围内暂无可导出数据</div>
+                                <div className="p-3 text-xs text-slate-400">当前筛选范围与权限内暂无可导出数据，请调整范围后重试</div>
                               ) : (
                                 recs.map(r => (
                                   <label key={r.id} className="flex items-center gap-2 px-2.5 py-1.5 text-[11px] hover:bg-slate-50 cursor-pointer">
@@ -422,7 +563,7 @@ export default function ImportExport({ tick, mode = 'both' }: { tick: number; mo
 
                           {/* 3. 预览与确认 */}
                           <div className="flex flex-wrap items-center gap-2">
-                            <button onClick={() => runExportPreview(opt.key)} disabled={exportBusy} className={BTN.ghost}>③ 预览所选数据</button>
+                            <button onClick={() => runExportPreview(opt.key)} disabled={exportBusy} className={BTN.ghost}>④ 预览所选数据</button>
                             {pv && (
                               <button onClick={() => confirmDownload(opt.key)} disabled={exportBusy} className={BTN.primary}>
                                 确认带水印下载
@@ -440,6 +581,7 @@ export default function ImportExport({ tick, mode = 'both' }: { tick: number; mo
                               </div>
 
                               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                                <span className="font-semibold text-slate-800">范围：{pv.filter?.summary || '全部'}</span>
                                 <span>数据标签：{pv.columns.map(c => c.label).join(' / ')}</span>
                                 <span className="font-semibold text-indigo-700">记录 {pv.rowCount} 条</span>
                                 <span className="font-mono text-slate-400">SHA-256 {pv.checksum.slice(0, 16)}…</span>

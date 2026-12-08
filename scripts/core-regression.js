@@ -410,6 +410,96 @@ async function api(path, opt = {}) {
     (expLogs.data || []).some(l => l.filename === expDownload.data.filename && l.watermark === expPreview.data.watermark)
   );
 
+  // ---- 带水印导出：四类目独立数据量筛选 ----
+  const bjToday = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  const oldRange = { startDate: '2020-01-01', endDate: '2020-01-02' };
+  const todayRange = { startDate: bjToday, endDate: bjToday };
+  const ordersToday = await api('/import-export/export-records', {
+    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders', filters: todayRange }
+  });
+  const ordersOld = await api('/import-export/export-records', {
+    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders', filters: oldRange }
+  });
+  check(
+    '订单时间段筛选命中当日记录',
+    ordersToday.code === 0 && (ordersToday.data.records || []).some(r => r.id === oid)
+  );
+  check(
+    '订单时间段筛选排除范围外记录',
+    ordersOld.code === 0 && !(ordersOld.data.records || []).some(r => r.id === oid) && (ordersOld.data.records || []).length === 0
+  );
+
+  const returnsToday = await api('/import-export/export-records', {
+    method: 'POST', token: A, tenant: 't_01', body: { target: 'returns', filters: todayRange }
+  });
+  const returnsOld = await api('/import-export/export-records', {
+    method: 'POST', token: A, tenant: 't_01', body: { target: 'returns', filters: oldRange }
+  });
+  check('退货时间段筛选命中当日记录', returnsToday.code === 0 && (returnsToday.data.records || []).length > 0);
+  check('退货时间段筛选排除范围外记录', returnsOld.code === 0 && (returnsOld.data.records || []).length === 0);
+
+  const productTarget = expOpt.data.targets.find(t => t.key === 'products');
+  const catOption = (productTarget.filter.options || []).find(o => o.value.startsWith('category:'));
+  const catId = String(catOption?.value || '').slice(9);
+  const catName = String(catOption?.label || '').split('类目：')[1] || '';
+  const scopedProductsByCat = await api('/import-export/export-records', {
+    method: 'POST', token: A, tenant: 't_01', body: { target: 'products', filters: { productScopes: [catOption.value] } }
+  });
+  check(
+    '商品按类目筛选结果一致',
+    scopedProductsByCat.code === 0 &&
+      (scopedProductsByCat.data.records || []).length > 0 &&
+      scopedProductsByCat.data.records.every(r => r.meta?.categoryId === catId || r.meta?.category === catName),
+    'category=' + catName + ' n=' + (scopedProductsByCat.data?.records || []).length
+  );
+
+  const inventoryTarget = expOpt.data.targets.find(t => t.key === 'inventory');
+  const campusOption = (inventoryTarget.filter.options || []).find(o => o.value);
+  const scopedInventory = await api('/import-export/export-records', {
+    method: 'POST', token: A, tenant: 't_01', body: { target: 'inventory', filters: { campusIds: [campusOption.value] } }
+  });
+  check(
+    '库存按院区标签筛选结果一致',
+    scopedInventory.code === 0 &&
+      (scopedInventory.data.records || []).length > 0 &&
+      scopedInventory.data.records.every(r => r.meta?.campusId === campusOption.value),
+    'campus=' + campusOption.value + ' n=' + (scopedInventory.data?.records || []).length
+  );
+
+  const productsIgnoreDate = await api('/import-export/export-records', {
+    method: 'POST', token: A, tenant: 't_01', body: { target: 'products', filters: oldRange }
+  });
+  const ordersIgnoreCampus = await api('/import-export/export-records', {
+    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders', filters: { campusIds: [campusOption.value] } }
+  });
+  check(
+    '各导出类目筛选条件相互独立',
+    productsIgnoreDate.code === 0 &&
+      (productsIgnoreDate.data.records || []).length > 0 &&
+      ordersIgnoreCampus.code === 0 &&
+      (ordersIgnoreCampus.data.records || []).some(r => r.id === oid)
+  );
+
+  const scopedPreview = await api('/import-export/export-preview', {
+    method: 'POST', token: A, tenant: 't_01',
+    body: { target: 'orders', tagKeys: ['id', 'createdAt'], recordIds: [oid], filters: todayRange }
+  });
+  check(
+    '筛选后预览含范围摘要与正常水印',
+    scopedPreview.code === 0 &&
+      scopedPreview.data.filter.summary.includes(bjToday) &&
+      scopedPreview.data.csv.split('\n')[0] === `# 水印标签：${scopedPreview.data.watermark}`
+  );
+  const scopedDownload = await api('/import-export/export', {
+    method: 'POST', token: A, tenant: 't_01', body: { snapshotId: scopedPreview.data.snapshotId }
+  });
+  check(
+    '下载严格复用带筛选条件的预览快照',
+    scopedDownload.code === 0 &&
+      scopedDownload.data.csv === scopedPreview.data.csv &&
+      scopedDownload.data.filter?.summary === scopedPreview.data.filter.summary
+  );
+
   // ---- 演示短信验证码与员工自助改密 ----
   const sms = await api('/auth/sms/send', { method: 'POST', body: { phone: '13800000001' } });
   check('演练短信验证码固定为 654321', sms.data?.demoCode === '654321', 'demoCode=' + sms.data?.demoCode);
