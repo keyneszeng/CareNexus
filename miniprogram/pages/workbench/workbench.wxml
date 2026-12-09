@@ -717,11 +717,43 @@
           <view class="btn" style="margin-top: 28rpx;" bindtap="saveFee">保存配送费规则</view>
         </view>
         <view class="card">
-          <view class="bold">院区与病区组织</view>
-          <view wx:for="{{campuses}}" wx:key="id" style="margin-top: 16rpx;">
-            <view class="bold">{{item.name}}</view>
-            <view class="dept-tags">
-              <text wx:for="{{item.departments}}" wx:for-item="d" wx:key="id" class="dept-tag">{{d.name}}</text>
+          <view class="row">
+            <view>
+              <view class="bold">院区与病区组织</view>
+              <view class="muted" style="font-size: 22rpx;">{{role === 'ops_admin' ? '可调整院区起送金额' : '点击病区标签可编辑主数据与院感属性'}}</view>
+            </view>
+            <view wx:if="{{role === 'platform_admin' || role === 'hospital_admin'}}" class="btn mini" bindtap="openAddCampus">+ 新增院区</view>
+          </view>
+          <view wx:if="{{campuses.length === 0}}" class="muted" style="margin-top: 16rpx;">暂无院区数据（系统总管理员请先在顶部选择具体医院）</view>
+          <view wx:for="{{campuses}}" wx:key="id" class="campus-org-box">
+            <view class="row" style="gap: 8rpx;">
+              <view style="flex:1; min-width:0;">
+                <view class="bold">{{item.name}}</view>
+                <view class="muted" style="font-size: 22rpx;">起送 ¥{{item.minOrderAmount || 0}}{{item.address ? ' · ' + item.address : ''}}</view>
+              </view>
+              <view class="row" style="gap: 8rpx; flex-shrink:0;">
+                <view class="btn ghost mini" data-cid="{{item.id}}" bindtap="editCampusMinOrder">起送额</view>
+                <view wx:if="{{role === 'platform_admin' || role === 'hospital_admin'}}" class="btn ghost mini" data-cid="{{item.id}}" bindtap="openAddDept">+ 病区</view>
+                <view wx:if="{{role === 'platform_admin' || role === 'hospital_admin'}}" class="btn danger mini" data-cid="{{item.id}}" bindtap="deleteCampus">删</view>
+              </view>
+            </view>
+            <view class="dept-tags" style="margin-top: 12rpx;">
+              <view
+                wx:for="{{item.departments}}"
+                wx:for-item="d"
+                wx:key="id"
+                class="dept-tag dept-tag-edit {{d.status === 'disabled' ? 'off' : ''}}"
+                data-cid="{{item.id}}"
+                data-did="{{d.id}}"
+                bindtap="openEditDept"
+              >
+                <text>{{d.name}}</text>
+                <text wx:if="{{d.isIcu}}" class="dept-mini-badge rose">ICU</text>
+                <text wx:if="{{d.isIsolation}}" class="dept-mini-badge amber">隔离</text>
+                <text wx:if="{{d.status === 'disabled'}}" class="dept-mini-badge slate">停</text>
+                <text wx:if="{{role === 'platform_admin' || role === 'hospital_admin'}}" class="dept-edit-ico">✎</text>
+              </view>
+              <text wx:if="{{!item.departments || item.departments.length === 0}}" class="muted" style="font-size: 22rpx;">暂无病区，点「+ 病区」添加</text>
             </view>
           </view>
         </view>
@@ -1347,6 +1379,33 @@
         <view style="flex:1;"><text class="label">初始库存</text><input class="input" type="number" value="{{cpStock}}" bindinput="onCpStock" /></view>
       </view>
       <view style="margin-top: 14rpx;"><text class="label">规格</text><input class="input" placeholder="如：10片/包" value="{{cpSpec}}" bindinput="onCpSpec" /></view>
+      <view style="margin-top: 16rpx;">
+        <view class="row" style="margin-bottom: 10rpx;">
+          <text class="label" style="margin:0;">上架院区与病区科室（已选 {{cpListingCount}} 个）</text>
+          <view class="row" style="gap: 8rpx;">
+            <view class="btn ghost mini" bindtap="selectAllCpDepts">全选</view>
+            <view class="btn ghost mini" bindtap="clearAllCpDepts">清空</view>
+          </view>
+        </view>
+        <view wx:if="{{cpListingGroups.length === 0}}" class="muted" style="padding: 12rpx 0;">当前租户暂无可选病区科室（系统总管理员请先在顶部选择具体医院）</view>
+        <view wx:for="{{cpListingGroups}}" wx:key="campusId" class="cp-campus-box">
+          <view class="row cp-campus-hd">
+            <text class="bold" style="font-size: 26rpx;">{{item.campusName}}</text>
+            <text class="cp-campus-all" data-cid="{{item.campusId}}" bindtap="toggleCpCampusGroup">{{item.allSelected ? '取消全选' : '全选本院区'}}</text>
+          </view>
+          <view class="cp-dept-grid">
+            <view
+              wx:for="{{item.departments}}"
+              wx:for-item="d"
+              wx:key="id"
+              class="cp-dept-pill {{d.checked ? 'on' : ''}}"
+              data-cid="{{item.campusId}}"
+              data-did="{{d.id}}"
+              bindtap="toggleCpDept"
+            >{{d.checked ? '✓ ' : ''}}{{d.name}}</view>
+          </view>
+        </view>
+      </view>
       <view class="btn" style="margin-top: 24rpx;" bindtap="submitCreateProd">{{cpUploading ? '图片上传中...' : (editProdId ? '保存修改' : '确认新增')}}</view>
     </view>
   </view>
@@ -1429,6 +1488,50 @@
         </view>
       </view>
       <view class="btn" style="margin-top: 24rpx;" bindtap="submitCreateStaff">确认添加</view>
+    </view>
+  </view>
+
+  <!-- ============ 弹窗：管理端新增院区 ============ -->
+  <view wx:if="{{showAddCampus}}" class="mask">
+    <view class="sheet">
+      <view class="row"><text class="bold">新增院区</text><text class="close" bindtap="closeAddCampus">×</text></view>
+      <view style="margin-top: 14rpx;"><text class="label">院区名称 *</text><input class="input" placeholder="如：南院区" value="{{acName}}" bindinput="onAcName" /></view>
+      <view style="margin-top: 14rpx;"><text class="label">院区地址</text><input class="input" placeholder="如：广州市天河区..." value="{{acAddress}}" bindinput="onAcAddress" /></view>
+      <view style="margin-top: 14rpx;"><text class="label">起送金额（元，0 表示不限）</text><input class="input" type="digit" value="{{acMinOrder}}" bindinput="onAcMinOrder" /></view>
+      <view class="btn" style="margin-top: 24rpx;" bindtap="submitAddCampus">确认新增院区</view>
+    </view>
+  </view>
+
+  <!-- ============ 弹窗：管理端编辑病区科室主数据 ============ -->
+  <view wx:if="{{editDeptTarget}}" class="mask">
+    <view class="sheet cp-sheet">
+      <view class="row"><text class="bold">编辑病区：{{editDeptTarget.name}}</text><text class="close" bindtap="closeEditDept">×</text></view>
+      <view class="row" style="gap: 14rpx; margin-top: 14rpx;">
+        <view style="flex:1;"><text class="label">楼栋</text><input class="input" placeholder="如：住院部A栋" value="{{edBuilding}}" bindinput="onEdBuilding" /></view>
+        <view style="flex:1;"><text class="label">楼层</text><input class="input" placeholder="如：6F" value="{{edFloor}}" bindinput="onEdFloor" /></view>
+      </view>
+      <view class="row" style="gap: 14rpx; margin-top: 14rpx;">
+        <view style="flex:1;"><text class="label">护士站电话</text><input class="input" placeholder="选填" value="{{edNursePhone}}" bindinput="onEdNursePhone" /></view>
+        <view style="flex:1;"><text class="label">床位数</text><input class="input" type="number" value="{{edBedCount}}" bindinput="onEdBedCount" /></view>
+      </view>
+      <view style="margin-top: 14rpx;"><text class="label">配送时段</text><input class="input" placeholder="如：08:30-19:00" value="{{edDeliveryWindow}}" bindinput="onEdDeliveryWindow" /></view>
+      <view style="margin-top: 14rpx;"><text class="label">病区配送注意事项</text><input class="input" placeholder="如：需在前台登记后进入" value="{{edDeliveryNotice}}" bindinput="onEdDeliveryNotice" /></view>
+      <view style="margin-top: 16rpx;">
+        <text class="label">院感与配送属性（点击切换）</text>
+        <view class="cp-dept-grid" style="margin-top: 8rpx;">
+          <view class="cp-dept-pill {{edIsIcu ? 'on' : ''}}" data-k="edIsIcu" bindtap="toggleEdFlag">{{edIsIcu ? '✓ ' : ''}}ICU 重症病区</view>
+          <view class="cp-dept-pill {{edIsIsolation ? 'on' : ''}}" data-k="edIsIsolation" bindtap="toggleEdFlag">{{edIsIsolation ? '✓ ' : ''}}隔离病区</view>
+          <view class="cp-dept-pill {{edNeedNurse ? 'on' : ''}}" data-k="edNeedNurse" bindtap="toggleEdFlag">{{edNeedNurse ? '✓ ' : ''}}需护士站代收</view>
+        </view>
+      </view>
+      <view style="margin-top: 16rpx;">
+        <text class="label">病区状态（停用后保留历史数据）</text>
+        <view class="row" style="gap: 10rpx; margin-top: 8rpx;">
+          <view class="of-item {{edStatus === 'active' ? 'on' : ''}}" data-st="active" bindtap="onEdStatus">启用中</view>
+          <view class="of-item {{edStatus === 'disabled' ? 'on' : ''}}" data-st="disabled" bindtap="onEdStatus">已停用</view>
+        </view>
+      </view>
+      <view class="btn" style="margin-top: 24rpx;" bindtap="submitEditDept">保存病区配置</view>
     </view>
   </view>
 </view>

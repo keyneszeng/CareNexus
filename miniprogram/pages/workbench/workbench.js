@@ -130,6 +130,8 @@ Page({
     cpImageUrl: '',
     cpUploading: false,
     editProdId: '',
+    cpListingGroups: [],
+    cpListingCount: 0,
     showCreateCoupon: false,
     ccName: '',
     ccType: 'full_reduce',
@@ -141,6 +143,21 @@ Page({
     csName: '',
     csPhone: '',
     csRole: 'rider',
+    showAddCampus: false,
+    acName: '',
+    acAddress: '',
+    acMinOrder: '0',
+    editDeptTarget: null,
+    edBuilding: '',
+    edFloor: '',
+    edNursePhone: '',
+    edBedCount: '',
+    edDeliveryWindow: '',
+    edDeliveryNotice: '',
+    edIsIcu: false,
+    edIsIsolation: false,
+    edNeedNurse: false,
+    edStatus: 'active',
     orderKeyword: '',
     adminOrderFilter: 'all',
     filteredAdminOrders: [],
@@ -1851,7 +1868,19 @@ Page({
     if (!item) return;
     app.globalData.tenantId = item.id;
     this.setData({ adminTenantIdx: idx, dashCampusIdx: 0 });
-    this.loadTab(this.data.tab);
+    if (picked.id && picked.id !== 'ALL') {
+      app.api('/tenant/config', 'GET', {}, res => {
+        if (res.code === 0 && res.data) {
+          const camps = res.data.campuses || [];
+          const opts = [{ id: '', name: '全部院区' }].concat(camps.map(c => ({ id: c.id, name: c.name })));
+          this.setData({ config: res.data, campuses: camps, dashCampusOptions: opts });
+        }
+        this.loadTab(this.data.tab);
+      });
+    } else {
+      this.setData({ campuses: [], dashCampusOptions: [{ id: '', name: '全部院区' }] });
+      this.loadTab(this.data.tab);
+    }
   },
 
   pickTenantFromDash(e) {
@@ -2020,24 +2049,147 @@ Page({
     });
   },
 
+  buildCpListingGroups(campuses, selectedPairs) {
+    const selSet = new Set((selectedPairs || []).map(l => String(l.campusId) + '::' + String(l.departmentId)));
+    const scopes = (this.data.role === 'ops_admin' && this.data.user && Array.isArray(this.data.user.scopes))
+      ? this.data.user.scopes
+      : null;
+    const allowedDepts = scopes && scopes.length ? new Set(scopes.map(s => s.departmentId)) : null;
+    let count = 0;
+    const groups = (campuses || []).map(c => {
+      const depts = (c.departments || [])
+        .filter(d => !allowedDepts || allowedDepts.has(d.id))
+        .map(d => {
+          const checked = selSet.has(String(c.id) + '::' + String(d.id));
+          if (checked) count++;
+          return { id: d.id, name: d.name, campusId: c.id, checked };
+        });
+      return {
+        campusId: c.id,
+        campusName: c.name,
+        allSelected: depts.length > 0 && depts.every(d => d.checked),
+        departments: depts
+      };
+    }).filter(g => g.departments.length > 0);
+    return { groups, count };
+  },
+  ensureCampusesForProdModal(cb) {
+    if (Array.isArray(this.data.campuses) && this.data.campuses.length > 0) {
+      cb(this.data.campuses);
+      return;
+    }
+    if (this.data.role === 'platform_admin' && (!app.globalData.tenantId || app.globalData.tenantId === 'ALL')) {
+      cb([]);
+      return;
+    }
+    app.api('/tenant/config', 'GET', {}, res => {
+      const camps = (res.code === 0 && res.data && res.data.campuses) ? res.data.campuses : [];
+      if (camps.length) this.setData({ campuses: camps });
+      cb(camps);
+    });
+  },
+  toggleCpDept(e) {
+    const { cid, did } = e.currentTarget.dataset;
+    let count = 0;
+    const groups = (this.data.cpListingGroups || []).map(g => {
+      const departments = g.departments.map(d => {
+        const checked = (g.campusId === cid && d.id === did) ? !d.checked : d.checked;
+        if (checked) count++;
+        return Object.assign({}, d, { checked });
+      });
+      return Object.assign({}, g, { departments, allSelected: departments.length > 0 && departments.every(d => d.checked) });
+    });
+    this.setData({ cpListingGroups: groups, cpListingCount: count });
+  },
+  toggleCpCampusGroup(e) {
+    const cid = e.currentTarget.dataset.cid;
+    let count = 0;
+    const groups = (this.data.cpListingGroups || []).map(g => {
+      const targetChecked = g.campusId === cid ? !g.allSelected : null;
+      const departments = g.departments.map(d => {
+        const checked = targetChecked !== null ? targetChecked : d.checked;
+        if (checked) count++;
+        return Object.assign({}, d, { checked });
+      });
+      return Object.assign({}, g, { departments, allSelected: departments.length > 0 && departments.every(d => d.checked) });
+    });
+    this.setData({ cpListingGroups: groups, cpListingCount: count });
+  },
+  selectAllCpDepts() {
+    let count = 0;
+    const groups = (this.data.cpListingGroups || []).map(g => {
+      const departments = g.departments.map(d => {
+        count++;
+        return Object.assign({}, d, { checked: true });
+      });
+      return Object.assign({}, g, { departments, allSelected: departments.length > 0 });
+    });
+    this.setData({ cpListingGroups: groups, cpListingCount: count });
+  },
+  clearAllCpDepts() {
+    const groups = (this.data.cpListingGroups || []).map(g => {
+      const departments = g.departments.map(d => Object.assign({}, d, { checked: false }));
+      return Object.assign({}, g, { departments, allSelected: false });
+    });
+    this.setData({ cpListingGroups: groups, cpListingCount: 0 });
+  },
+  getSelectedCpListings() {
+    const pairs = [];
+    (this.data.cpListingGroups || []).forEach(g => {
+      g.departments.forEach(d => {
+        if (d.checked) pairs.push({ campusId: g.campusId, departmentId: d.id });
+      });
+    });
+    return pairs;
+  },
   openCreateProd() {
-    this.setData({ showCreateProd: true, editProdId: '', cpName: '', cpSku: '', cpCategory: '日常护理', cpPrice: '', cpStock: '50', cpSpec: '', cpImageUrl: '', cpUploading: false });
+    this.ensureCampusesForProdModal(camps => {
+      const defaultPairs = [];
+      camps.forEach(c => (c.departments || []).forEach(d => defaultPairs.push({ campusId: c.id, departmentId: d.id })));
+      const built = this.buildCpListingGroups(camps, defaultPairs);
+      this.setData({
+        showCreateProd: true,
+        editProdId: '',
+        cpName: '',
+        cpSku: '',
+        cpCategory: '日常护理',
+        cpPrice: '',
+        cpStock: '50',
+        cpSpec: '',
+        cpImageUrl: '',
+        cpUploading: false,
+        cpListingGroups: built.groups,
+        cpListingCount: built.count
+      });
+    });
   },
   openEditProd(e) {
     const id = e.currentTarget.dataset.id;
     const p = (this.data.adminProducts || []).find(x => x.id === id);
     if (!p) return;
-    this.setData({
-      showCreateProd: true,
-      editProdId: p.id,
-      cpName: p.name || '',
-      cpSku: p.sku || '',
-      cpCategory: p.category || '日常护理',
-      cpPrice: String(p.price !== undefined ? p.price : ''),
-      cpStock: String(p.stock !== undefined ? p.stock : 0),
-      cpSpec: p.spec || '',
-      cpImageUrl: p.imageUrl || '',
-      cpUploading: false
+    this.ensureCampusesForProdModal(camps => {
+      const initialPairs = Array.isArray(p.listings) ? p.listings : [];
+      const built = this.buildCpListingGroups(camps, initialPairs);
+      this.setData({
+        showCreateProd: true,
+        editProdId: p.id,
+        cpName: p.name || '',
+        cpSku: p.sku || '',
+        cpCategory: p.category || '日常护理',
+        cpPrice: String(p.price !== undefined ? p.price : ''),
+        cpStock: String(p.stock !== undefined ? p.stock : 0),
+        cpSpec: p.spec || '',
+        cpImageUrl: p.imageUrl || '',
+        cpUploading: false,
+        cpListingGroups: built.groups,
+        cpListingCount: built.count
+      });
+      app.api('/products/' + p.id + '/listings', 'GET', {}, res => {
+        if (res.code === 0 && Array.isArray(res.data)) {
+          const fresh = this.buildCpListingGroups(camps, res.data);
+          this.setData({ cpListingGroups: fresh.groups, cpListingCount: fresh.count });
+        }
+      });
     });
   },
   closeCreateProd() {
@@ -2125,6 +2277,7 @@ Page({
       wx.showToast({ title: '请填写商品名称与 SKU', icon: 'none' });
       return;
     }
+    const selectedListings = this.getSelectedCpListings();
     if (editProdId) {
       app.api('/products/' + editProdId, 'PATCH', {
         name: cpName.trim(),
@@ -2138,16 +2291,19 @@ Page({
           wx.showToast({ title: res.message || '保存失败', icon: 'none' });
           return;
         }
-        wx.showToast({ title: '商品已更新', icon: 'success' });
-        this.setData({ showCreateProd: false, editProdId: '' });
-        this.loadAdminProducts();
+        app.api('/products/' + editProdId + '/listings', 'PUT', { listings: selectedListings }, lres => {
+          if (lres.code !== 0) {
+            wx.showToast({ title: lres.message || '病区上架更新失败', icon: 'none' });
+            this.loadAdminProducts();
+            return;
+          }
+          wx.showToast({ title: '商品与病区已更新', icon: 'success' });
+          this.setData({ showCreateProd: false, editProdId: '' });
+          this.loadAdminProducts();
+        });
       });
       return;
     }
-    const targetCampus = (this.data.dashCampuses || []).find(c => !this.data.dashCampusId || c.id === this.data.dashCampusId) || (this.data.dashCampuses || [])[0];
-    const autoListings = targetCampus && Array.isArray(targetCampus.departments)
-      ? targetCampus.departments.map(d => ({ campusId: targetCampus.id, departmentId: d.id }))
-      : [];
     app.api('/products', 'POST', {
       name: cpName.trim(),
       sku: cpSku.trim(),
@@ -2157,7 +2313,7 @@ Page({
       stock: parseInt(cpStock, 10) || 0,
       imageUrl: cpImageUrl || '',
       deliveryModes: ['bed', 'pickup'],
-      listings: autoListings
+      listings: selectedListings
     }, res => {
       if (res.code !== 0) {
         wx.showToast({ title: res.message || '新增失败', icon: 'none' });
@@ -2676,6 +2832,184 @@ Page({
         return;
       }
       wx.showToast({ title: '配送费规则已保存', icon: 'success' });
+    });
+  },
+
+  refreshTenantCampuses() {
+    app.api('/tenant/config', 'GET', {}, res => {
+      if (res.code !== 0 || !res.data) return;
+      const camps = res.data.campuses || [];
+      const opts = [{ id: '', name: '全部院区' }].concat(camps.map(c => ({ id: c.id, name: c.name })));
+      this.setData({
+        config: res.data,
+        campuses: camps,
+        dashCampusOptions: opts,
+        feeBase: String(res.data.baseFee !== undefined ? res.data.baseFee : this.data.feeBase),
+        feeFree: String(res.data.freeThreshold !== undefined ? res.data.freeThreshold : this.data.feeFree)
+      });
+    });
+  },
+
+  openAddCampus() {
+    this.setData({ showAddCampus: true, acName: '', acAddress: '', acMinOrder: '0' });
+  },
+  closeAddCampus() { this.setData({ showAddCampus: false }); },
+  onAcName(e) { this.setData({ acName: e.detail.value }); },
+  onAcAddress(e) { this.setData({ acAddress: e.detail.value }); },
+  onAcMinOrder(e) { this.setData({ acMinOrder: e.detail.value }); },
+  submitAddCampus() {
+    const name = String(this.data.acName || '').trim();
+    if (!name) {
+      wx.showToast({ title: '请填写院区名称', icon: 'none' });
+      return;
+    }
+    app.api('/tenant/campuses', 'POST', {
+      name,
+      address: String(this.data.acAddress || '').trim(),
+      minOrderAmount: Number(this.data.acMinOrder) || 0
+    }, res => {
+      if (res.code !== 0) {
+        wx.showToast({ title: res.message || '新增失败', icon: 'none' });
+        return;
+      }
+      wx.showToast({ title: '院区已新增', icon: 'success' });
+      this.setData({ showAddCampus: false });
+      this.refreshTenantCampuses();
+    });
+  },
+
+  editCampusMinOrder(e) {
+    const cid = e.currentTarget.dataset.cid;
+    const c = (this.data.campuses || []).find(x => x.id === cid);
+    if (!c) return;
+    wx.showModal({
+      title: '修改起送金额 · ' + c.name,
+      editable: true,
+      content: String(c.minOrderAmount || 0),
+      placeholderText: '请输入起送金额（元，0 表示不限）',
+      success: r => {
+        if (!r.confirm) return;
+        const val = Number(String(r.content || '').trim());
+        if (!Number.isFinite(val) || val < 0) {
+          wx.showToast({ title: '起送金额必须为非负数字', icon: 'none' });
+          return;
+        }
+        app.api('/tenant/campuses/' + cid + '/min-order', 'PATCH', { minOrderAmount: val }, res => {
+          if (res.code !== 0) {
+            wx.showToast({ title: res.message || '修改失败', icon: 'none' });
+            return;
+          }
+          wx.showToast({ title: '起送金额已更新', icon: 'success' });
+          this.refreshTenantCampuses();
+        });
+      }
+    });
+  },
+
+  deleteCampus(e) {
+    const cid = e.currentTarget.dataset.cid;
+    const c = (this.data.campuses || []).find(x => x.id === cid);
+    if (!c) return;
+    wx.showModal({
+      title: '删除院区',
+      content: '确定删除院区「' + c.name + '」及其下病区吗？若存在历史订单将无法删除。',
+      confirmColor: '#dc2626',
+      success: r => {
+        if (!r.confirm) return;
+        app.api('/tenant/campuses/' + cid, 'DELETE', {}, res => {
+          if (res.code !== 0) {
+            wx.showToast({ title: res.message || '删除失败', icon: 'none' });
+            return;
+          }
+          wx.showToast({ title: '院区已删除', icon: 'success' });
+          this.refreshTenantCampuses();
+        });
+      }
+    });
+  },
+
+  openAddDept(e) {
+    const cid = e.currentTarget.dataset.cid;
+    const c = (this.data.campuses || []).find(x => x.id === cid);
+    if (!c) return;
+    wx.showModal({
+      title: '新增病区 · ' + c.name,
+      editable: true,
+      placeholderText: '请输入病区/科室名称（如：骨科三病区）',
+      success: r => {
+        if (!r.confirm) return;
+        const name = String(r.content || '').trim();
+        if (!name) {
+          wx.showToast({ title: '请填写病区名称', icon: 'none' });
+          return;
+        }
+        app.api('/tenant/departments', 'POST', { campusId: cid, name }, res => {
+          if (res.code !== 0) {
+            wx.showToast({ title: res.message || '新增失败', icon: 'none' });
+            return;
+          }
+          wx.showToast({ title: '病区已新增', icon: 'success' });
+          this.refreshTenantCampuses();
+        });
+      }
+    });
+  },
+
+  openEditDept(e) {
+    if (this.data.role !== 'platform_admin' && this.data.role !== 'hospital_admin') return;
+    const { cid, did } = e.currentTarget.dataset;
+    const c = (this.data.campuses || []).find(x => x.id === cid);
+    const d = c && (c.departments || []).find(x => x.id === did);
+    if (!d) return;
+    this.setData({
+      editDeptTarget: d,
+      edBuilding: d.building || '',
+      edFloor: d.floor || '',
+      edNursePhone: d.nursePhone || '',
+      edBedCount: d.bedCount ? String(d.bedCount) : '',
+      edDeliveryWindow: d.deliveryWindow || '',
+      edDeliveryNotice: d.deliveryNotice || '',
+      edIsIcu: !!d.isIcu,
+      edIsIsolation: !!d.isIsolation,
+      edNeedNurse: !!d.needNurseCollect,
+      edStatus: d.status === 'disabled' ? 'disabled' : 'active'
+    });
+  },
+  closeEditDept() { this.setData({ editDeptTarget: null }); },
+  onEdBuilding(e) { this.setData({ edBuilding: e.detail.value }); },
+  onEdFloor(e) { this.setData({ edFloor: e.detail.value }); },
+  onEdNursePhone(e) { this.setData({ edNursePhone: e.detail.value }); },
+  onEdBedCount(e) { this.setData({ edBedCount: e.detail.value }); },
+  onEdDeliveryWindow(e) { this.setData({ edDeliveryWindow: e.detail.value }); },
+  onEdDeliveryNotice(e) { this.setData({ edDeliveryNotice: e.detail.value }); },
+  toggleEdFlag(e) {
+    const k = e.currentTarget.dataset.k;
+    if (!k) return;
+    this.setData({ [k]: !this.data[k] });
+  },
+  onEdStatus(e) { this.setData({ edStatus: e.currentTarget.dataset.st }); },
+  submitEditDept() {
+    const d = this.data.editDeptTarget;
+    if (!d) return;
+    app.api('/tenant/departments/' + d.id, 'PATCH', {
+      building: String(this.data.edBuilding || '').trim(),
+      floor: String(this.data.edFloor || '').trim(),
+      nursePhone: String(this.data.edNursePhone || '').trim(),
+      bedCount: parseInt(this.data.edBedCount, 10) || 0,
+      deliveryWindow: String(this.data.edDeliveryWindow || '').trim(),
+      deliveryNotice: String(this.data.edDeliveryNotice || '').trim(),
+      isIcu: !!this.data.edIsIcu,
+      isIsolation: !!this.data.edIsIsolation,
+      needNurseCollect: !!this.data.edNeedNurse,
+      status: this.data.edStatus
+    }, res => {
+      if (res.code !== 0) {
+        wx.showToast({ title: res.message || '保存失败', icon: 'none' });
+        return;
+      }
+      wx.showToast({ title: '病区配置已保存', icon: 'success' });
+      this.setData({ editDeptTarget: null });
+      this.refreshTenantCampuses();
     });
   },
 

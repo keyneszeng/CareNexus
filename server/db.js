@@ -133,6 +133,18 @@ CREATE TABLE IF NOT EXISTS platform_accounts (
   password TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'platform_admin'
 );
+CREATE TRIGGER IF NOT EXISTS trg_platform_accounts_singleton
+BEFORE INSERT ON platform_accounts
+WHEN (SELECT COUNT(*) FROM platform_accounts) >= 1
+BEGIN
+  SELECT RAISE(ABORT, '每个服务器仅允许存在唯一系统管理员账号');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_platform_accounts_no_delete
+BEFORE DELETE ON platform_accounts
+WHEN (SELECT COUNT(*) FROM platform_accounts) <= 1
+BEGIN
+  SELECT RAISE(ABORT, '不能删除服务器唯一的系统管理员账号');
+END;
 CREATE TABLE IF NOT EXISTS staff (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,

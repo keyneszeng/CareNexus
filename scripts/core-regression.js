@@ -70,6 +70,20 @@ async function api(path, opt = {}) {
     patientPhoneLogin.code === 0 && patientPhoneLogin.data?.user?.isStaff !== true,
     'code=' + patientPhoneLogin.code
   );
+  // 医院工作人员登录其他医院小程序时，应降级为普通用户并回显所属医院信息
+  const crossTenantLogin = await api('/auth/phone-login', {
+    method: 'POST',
+    body: { phone: '13910001001', password: 'wrong-password-ignored', appid: 'wx_zhujiang_demo' }
+  });
+  check(
+    '跨院工作人员降级为普通用户',
+    crossTenantLogin.code === 0 &&
+      crossTenantLogin.data?.user?.isStaff === false &&
+      crossTenantLogin.data?.user?.staffTenantMismatch === true &&
+      !!crossTenantLogin.data?.user?.homeTenantName &&
+      !!crossTenantLogin.data?.user?.currentTenantName,
+    JSON.stringify({ code: crossTenantLogin.code, user: crossTenantLogin.data?.user })
+  );
   const notifications = await api('/orders/notifications', { token: A, tenant: 't_01' });
   check(
     '订单履约通知可读',
@@ -108,6 +122,41 @@ async function api(path, opt = {}) {
   const prods = await api('/products', { token: A, tenant: 't_01' });
   check('商品列表可读', prods.code === 0 && (prods.data || []).length > 0);
   check('配送标签回显', Array.isArray((prods.data || []).find(p => p.id === 'p_01')?.deliveryModes));
+
+  // ---- 商品按院区/病区上架：小程序新增商品弹窗依赖的读写接口 ----
+  const listingProd = await api('/products', {
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: {
+      name: '回归病区上架商品',
+      sku: 'SKU-LISTING-' + Date.now(),
+      category: '日常护理',
+      price: 9,
+      stock: 10,
+      deliveryModes: ['bed'],
+      listings: [{ campusId: 'c_01', departmentId: 'd_01' }]
+    }
+  });
+  const listingProdId = listingProd.data?.id;
+  const listingRead = listingProdId ? await api(`/products/${listingProdId}/listings`, { token: A, tenant: 't_01' }) : null;
+  check(
+    '商品病区上架列表可读',
+    listingProd.code === 0 && listingRead?.code === 0 && (listingRead.data || []).length === 1,
+    JSON.stringify({ create: listingProd.code, read: listingRead?.code })
+  );
+  if (listingProdId) {
+    const listingWrite = await api(`/products/${listingProdId}/listings`, {
+      method: 'PUT', token: A, tenant: 't_01',
+      body: { listings: [{ campusId: 'c_01', departmentId: 'd_01' }, { campusId: 'c_01', departmentId: 'd_02' }] }
+    });
+    const listingAfter = await api(`/products/${listingProdId}/listings`, { token: A, tenant: 't_01' });
+    check(
+      '商品病区上架可保存',
+      listingWrite.code === 0 && listingAfter.code === 0 && (listingAfter.data || []).length === 2,
+      JSON.stringify({ write: listingWrite.code, count: listingAfter.data?.length })
+    );
+  }
   const badTag = await api('/products', {
     method: 'POST',
     token: A,
@@ -673,6 +722,73 @@ async function api(path, opt = {}) {
   });
   check('配送员不可审批上架合规', riderReview.code === 403, 'code=' + riderReview.code);
 
+  // ---- 骑手管理权限必须映射到 riderManage，不能被通用 orders 规则提前吞掉 ----
+  // 逐级下发：平台先给医院管理员，医院管理员再给本院运营管理员
+  const grantRiderToH = await api('/permissions/grants', {
+    method: 'PATCH',
+    token: A,
+    body: { targetId: 'sw_01', items: [{ key: 'riderManage', read: true, write: false }] }
+  });
+  const grantRiderToO = await api('/permissions/grants', {
+    method: 'PATCH',
+    token: H,
+    tenant: 't_01',
+    body: {
+      targetId: 'sw_02',
+      items: [
+        { key: 'riderManage', read: true, write: false },
+        { key: 'orders', read: false, write: false }
+      ]
+    }
+  });
+  const riderManageRead = await api('/riders/manage', { token: O, tenant: 't_01' });
+  const ordersRead = await api('/orders', { token: O, tenant: 't_01' });
+  check(
+    '骑手管理按 riderManage 单独授权',
+    grantRiderToH.code === 0 &&
+      grantRiderToO.code === 0 &&
+      riderManageRead.code === 0 &&
+      ordersRead.code === 403,
+    JSON.stringify({ grantH: grantRiderToH.code, grantO: grantRiderToO.code, riders: riderManageRead.code, orders: ordersRead.code })
+  );
+
+  // ---- 租户绑定真实微信小程序 AppID（1 Web + N 独立小程序） ----
+  const appidSuffix = Date.now().toString(36).slice(-6);
+  const createdTenant = await api('/tenants', {
+    method: 'POST',
+    token: A,
+    body: { name: '回归绑定医院', code: 'REGAPPID' + appidSuffix.toUpperCase(), appid: 'wx_reg_' + appidSuffix }
+  });
+  const createdTenantId = createdTenant.data?.id;
+  check(
+    '创建租户支持自定义 AppID',
+    createdTenant.code === 0 && createdTenant.data?.appid === 'wx_reg_' + appidSuffix,
+    'code=' + createdTenant.code
+  );
+  const invalidAppid = await api('/tenants', {
+    method: 'POST', token: A,
+    body: { name: '非法 AppID 医院', code: 'BADAPPID' + appidSuffix.toUpperCase(), appid: 'not_a_wx_appid' }
+  });
+  check('非法 AppID 被拒绝', invalidAppid.code !== 0 && /AppID/.test(invalidAppid.message || ''), invalidAppid.message || '');
+  const duplicateAppid = await api('/tenants', {
+    method: 'POST', token: A,
+    body: { name: '重复 AppID 医院', code: 'DUPAPPID' + appidSuffix.toUpperCase(), appid: 'wx_reg_' + appidSuffix }
+  });
+  check('重复 AppID 被拒绝', duplicateAppid.code !== 0 && /已被其他医院/.test(duplicateAppid.message || ''), duplicateAppid.message || '');
+  if (createdTenantId) {
+    const changedAppid = await api(`/tenants/${createdTenantId}/appid`, {
+      method: 'PATCH', token: A, body: { appid: 'wx_reg2_' + appidSuffix }
+    });
+    const occupiedAppid = await api(`/tenants/${createdTenantId}/appid`, {
+      method: 'PATCH', token: A, body: { appid: 'wx_yixian_demo' }
+    });
+    check(
+      '平台可更新且不可占用已绑定 AppID',
+      changedAppid.code === 0 && changedAppid.data?.appid === 'wx_reg2_' + appidSuffix && occupiedAppid.code !== 0,
+      JSON.stringify({ change: changedAppid.code, occupied: occupiedAppid.code })
+    );
+  }
+
   // ---- 演示短信验证码与员工自助改密 ----
   const sms = await api('/auth/sms/send', { method: 'POST', body: { phone: '13800000001' } });
   check('演练短信验证码固定为 654321', sms.data?.demoCode === '654321', 'demoCode=' + sms.data?.demoCode);
@@ -700,6 +816,30 @@ async function api(path, opt = {}) {
   const path = require('path');
   const Database = require(path.join(__dirname, '..', 'server', 'node_modules', 'better-sqlite3'));
   const db = new Database(process.env.CARENA_DB_PATH);
+
+  // 平台账号 singleton 约束（事务末尾强制回滚，断言不污染隔离库）
+  let singletonBlocked = false;
+  try {
+    db.transaction(() => {
+      db.prepare('INSERT INTO platform_accounts (id,name,phone,password,role) VALUES (?,?,?,?,?)').run(
+        'pa_reg_dup', '回归重复系统管理员', '13800009999', 'x', 'platform_admin'
+      );
+      throw new Error('__REGRESSION_ROLLBACK__');
+    })();
+  } catch (e) {
+    singletonBlocked = /唯一系统管理员/.test(e.message || '');
+  }
+  let lastAdminDeleteBlocked = false;
+  try {
+    db.transaction(() => {
+      db.prepare('DELETE FROM platform_accounts WHERE id=?').run('pa_01');
+      throw new Error('__REGRESSION_ROLLBACK__');
+    })();
+  } catch (e) {
+    lastAdminDeleteBlocked = /不能删除服务器唯一/.test(e.message || '');
+  }
+  check('平台账号唯一性受约束', singletonBlocked && lastAdminDeleteBlocked, JSON.stringify({ singletonBlocked, lastAdminDeleteBlocked }));
+
   for (const id of all) {
     db.prepare('DELETE FROM returns WHERE order_id=?').run(id);
     db.prepare('DELETE FROM order_items WHERE order_id=?').run(id);

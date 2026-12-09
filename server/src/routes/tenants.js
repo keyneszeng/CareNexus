@@ -187,7 +187,12 @@ module.exports = function tenantRoutes(app, ctx) {
     const tid = genId('t_'),
       cid = genId('c_'),
       did = genId('d_');
-    const appid = 'wx_' + code.toLowerCase().replace(/[^a-z0-9]/g, '') + '_' + Date.now().toString(36).slice(-4);
+    const customAppid = String(b.appid || '').trim();
+    if (customAppid) {
+      if (!/^wx[a-zA-Z0-9_-]{4,60}$/.test(customAppid)) return fail(res, '小程序 AppID 格式不正确（需以 wx 开头）');
+      if (db.prepare('SELECT 1 FROM tenants WHERE appid=?').get(customAppid)) return fail(res, '该小程序 AppID 已被其他医院租户绑定');
+    }
+    const appid = customAppid || ('wx_' + code.toLowerCase().replace(/[^a-z0-9]/g, '') + '_' + Date.now().toString(36).slice(-4));
     const tx = db.transaction(() => {
       db.prepare(
         `INSERT INTO tenants (id,name,code,appid,sub_mchid,contact_phone,service_hours,base_fee,free_threshold,ui_preset,banner_title,banner_sub,notice_enabled,notice_title,notice_items)
@@ -230,6 +235,20 @@ module.exports = function tenantRoutes(app, ctx) {
     });
     tx();
     ok(res, { id: tid, appid, code, initialPassword: adminPhone ? '123456' : null });
+  });
+
+  // 平台总管理员绑定/更新医院租户的真实微信小程序 AppID（支持 1 Web + N 独立小程序部署）
+  app.patch('/api/v1/tenants/:id/appid', auth, tenant, requireRole(R.PLATFORM), (req, res) => {
+    const t = db.prepare('SELECT * FROM tenants WHERE id=?').get(req.params.id);
+    if (!t) return fail(res, '租户不存在', 404);
+    const appid = String(req.body?.appid || '').trim();
+    if (!/^wx[a-zA-Z0-9_-]{4,60}$/.test(appid)) return fail(res, '小程序 AppID 格式不正确（需以 wx 开头）');
+    const dup = db.prepare('SELECT id FROM tenants WHERE appid=? AND id<>?').get(appid, t.id);
+    if (dup) return fail(res, '该小程序 AppID 已被其他医院租户绑定');
+    const prev = t.appid;
+    db.prepare('UPDATE tenants SET appid=? WHERE id=?').run(appid, t.id);
+    recordAudit(req, 'tenant_appid_update', 'tenant', t.id, `更新医院「${t.name}」小程序 AppID：${prev} -> ${appid}`);
+    ok(res, { id: t.id, appid });
   });
 
   app.patch('/api/v1/tenant/delivery-fee', auth, tenant, requireRole(...MANAGERS), (req, res) => {

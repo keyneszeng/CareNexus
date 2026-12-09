@@ -149,9 +149,13 @@ module.exports = function authRoutes(app, ctx) {
       });
     }
 
-    // 2. 再按手机号匹配医院工作人员（医院管理员 / 运营管理员 / 配送员）
+    // 2. 再按手机号匹配医院工作人员（仅在登录其所属医院小程序时启用工作台，跨院小程序自动降级为普通用户商城）
     const s = db.prepare('SELECT * FROM staff WHERE phone=?').get(phone);
-    if (s) {
+    const crossTenantStaff = !!(s && appid && s.tenant_id && s.tenant_id !== t.id);
+    const crossHomeTenantName = crossTenantStaff
+      ? (db.prepare('SELECT name FROM tenants WHERE id=?').get(s.tenant_id)?.name || '所属医院')
+      : '';
+    if (s && !crossTenantStaff) {
       if (s.status !== 'active') return fail(res, '该工作人员账号已停用，请联系医院管理员', 401);
       if (!verifiedByWechat) {
         if (smsCode) {
@@ -220,7 +224,10 @@ module.exports = function authRoutes(app, ctx) {
         isStaff: false,
         tenantId: t.id,
         openid,
-        scopes: []
+        scopes: [],
+        staffTenantMismatch: crossTenantStaff,
+        homeTenantName: crossHomeTenantName,
+        currentTenantName: t.name
       }
     });
   });

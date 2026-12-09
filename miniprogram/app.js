@@ -22,7 +22,10 @@ App({
     const g = this.globalData;
     try {
       const info = wx.getAccountInfoSync();
-      g.appid = g.appidMap[info.miniProgram.appId] || g.appid;
+      const wxAppId = info && info.miniProgram && info.miniProgram.appId;
+      if (wxAppId) {
+        g.appid = g.appidMap[wxAppId] || wxAppId;
+      }
     } catch (e) {}
     g.token = wx.getStorageSync('mall_token') || '';
     g.user = wx.getStorageSync('mall_user') || null;
@@ -134,6 +137,13 @@ App({
         wx.setStorageSync('mall_token', j.data.token);
         wx.setStorageSync('mall_user', u);
         wx.setStorageSync('mall_view_mode', mode);
+        if (u && u.staffTenantMismatch) {
+          wx.showModal({
+            title: '已切换为普通用户商城',
+            content: '检测到您为「' + (u.homeTenantName || '其他医院') + '」工作人员，当前小程序为「' + (u.currentTenantName || '本院') + '」，已为您以普通用户身份登录商城；如需使用工作台请打开所属医院小程序。',
+            showCancel: false
+          });
+        }
         cb && cb(true, u);
       },
       fail() {
