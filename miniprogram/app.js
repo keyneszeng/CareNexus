@@ -7,7 +7,10 @@ App({
     // 真机调试用固定 HTTPS 应用地址；正式发布需换自己的 HTTPS 域名并在微信后台配置 request 合法域名
     apiBase: 'https://wbapp-vjxq5tu1s2dllhqf2ycywu.apps.workbuddy.host/api/v1',
     // 演示用 AppID → 租户映射；真实 SaaS 由服务端按小程序自身 appid 解析
-    appidMap: { wxc21090f69a556c5f: 'wx_yixian_demo' },
+    appidMap: {
+      wxc21090f69a556c5f: 'wx_yixian_demo',
+      wx1b39ae238a00c7e5: 'wx_yixian_demo'
+    },
     appid: 'wx_yixian_demo',
     token: '',
     user: null,
