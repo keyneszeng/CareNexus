@@ -188,6 +188,30 @@ async function api(path, opt = {}) {
   check('指派骑手', asg.code === 0 && asg.data?.status === 'assigned');
   const re = await api(`/orders/${oid}/assign`, { method: 'POST', token: A, tenant: 't_01', body: { riderId: 'sw_04' } });
   check('改派必须填原因', re.code !== 0 && /原因/.test(re.message));
+
+  // ---- 配送异常上报：骑手仅可上报本人名下订单 ----
+  const ownException = await api('/order-exceptions', {
+    method: 'POST', token: R, tenant: 't_01',
+    body: { orderId: oid, exceptionType: 'damaged', note: '回归骑手本人异常上报' }
+  });
+  check('骑手可上报本人订单异常', ownException.code === 0, 'code=' + ownException.code);
+  const otherOrder = await api('/orders', {
+    method: 'POST', token: P,
+    body: { ...orderBody, idempotencyKey: idem + '_exc' }
+  });
+  const otherOid = otherOrder.data?.id;
+  if (otherOid) {
+    await api(`/orders/${otherOid}/pay-confirm`, { method: 'POST', token: P, body: {} });
+    await api(`/orders/${otherOid}/print-and-advance`, { method: 'POST', token: A, tenant: 't_01', body: {} });
+    await api(`/orders/${otherOid}/advance`, { method: 'POST', token: A, tenant: 't_01', body: { nextStatus: 'prepared' } });
+    await api(`/orders/${otherOid}/assign`, { method: 'POST', token: A, tenant: 't_01', body: { riderId: 'sw_04' } });
+  }
+  const crossException = await api('/order-exceptions', {
+    method: 'POST', token: R, tenant: 't_01',
+    body: { orderId: otherOid || 'ORD_NOT_EXIST', exceptionType: 'damaged' }
+  });
+  check('骑手不可上报他人订单异常', crossException.code === 403, 'code=' + crossException.code);
+
   check(
     '骑手取货',
     (await api(`/orders/${oid}/advance`, { method: 'POST', token: R, tenant: 't_01', body: { nextStatus: 'delivering' } })).data?.status ===

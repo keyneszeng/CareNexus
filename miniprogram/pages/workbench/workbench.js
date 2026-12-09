@@ -127,6 +127,20 @@ Page({
     cpPrice: '',
     cpStock: '50',
     cpSpec: '',
+    cpImageUrl: '',
+    cpUploading: false,
+    editProdId: '',
+    showCreateCoupon: false,
+    ccName: '',
+    ccType: 'full_reduce',
+    ccThreshold: '50',
+    ccAmount: '8',
+    ccTotal: '100',
+    ccValidTo: '',
+    showCreateStaff: false,
+    csName: '',
+    csPhone: '',
+    csRole: 'rider',
     orderKeyword: '',
     adminOrderFilter: 'all',
     filteredAdminOrders: [],
@@ -1762,7 +1776,8 @@ Page({
         return;
       }
       wx.showToast({ title: '已更新状态', icon: 'success' });
-      this.loadTasks();
+      if (this.data.role === 'rider') this.loadTasks();
+      else this.loadAdminOrders();
     });
   },
 
@@ -1837,6 +1852,15 @@ Page({
     app.globalData.tenantId = item.id;
     this.setData({ adminTenantIdx: idx, dashCampusIdx: 0 });
     this.loadTab(this.data.tab);
+  },
+
+  pickTenantFromDash(e) {
+    const tid = e.currentTarget.dataset.tid;
+    if (!tid) return;
+    const idx = (this.data.adminTenants || []).findIndex(t => t.id === tid);
+    if (idx >= 0) {
+      this.onAdminTenantChange({ detail: { value: idx } });
+    }
   },
 
   onDashCampusChange(e) {
@@ -1997,10 +2021,93 @@ Page({
   },
 
   openCreateProd() {
-    this.setData({ showCreateProd: true, cpName: '', cpSku: '', cpCategory: '日常护理', cpPrice: '', cpStock: '50', cpSpec: '' });
+    this.setData({ showCreateProd: true, editProdId: '', cpName: '', cpSku: '', cpCategory: '日常护理', cpPrice: '', cpStock: '50', cpSpec: '', cpImageUrl: '', cpUploading: false });
+  },
+  openEditProd(e) {
+    const id = e.currentTarget.dataset.id;
+    const p = (this.data.adminProducts || []).find(x => x.id === id);
+    if (!p) return;
+    this.setData({
+      showCreateProd: true,
+      editProdId: p.id,
+      cpName: p.name || '',
+      cpSku: p.sku || '',
+      cpCategory: p.category || '日常护理',
+      cpPrice: String(p.price !== undefined ? p.price : ''),
+      cpStock: String(p.stock !== undefined ? p.stock : 0),
+      cpSpec: p.spec || '',
+      cpImageUrl: p.imageUrl || '',
+      cpUploading: false
+    });
   },
   closeCreateProd() {
-    this.setData({ showCreateProd: false });
+    this.setData({ showCreateProd: false, editProdId: '' });
+  },
+  chooseCpImage() {
+    if (this.data.cpUploading) return;
+    const handleFile = (filePath, size) => {
+      if (size && size > 2 * 1024 * 1024) {
+        wx.showToast({ title: '图片不能超过 2MB', icon: 'none' });
+        return;
+      }
+      this.uploadCpImageFile(filePath);
+    };
+    if (typeof wx.chooseMedia === 'function') {
+      wx.chooseMedia({
+        count: 1,
+        mediaType: ['image'],
+        sourceType: ['album', 'camera'],
+        sizeType: ['compressed'],
+        success: res => {
+          const f = res.tempFiles && res.tempFiles[0];
+          if (f && f.tempFilePath) handleFile(f.tempFilePath, f.size);
+        }
+      });
+    } else {
+      wx.chooseImage({
+        count: 1,
+        sizeType: ['compressed'],
+        sourceType: ['album', 'camera'],
+        success: res => {
+          const fp = (res.tempFilePaths && res.tempFilePaths[0]) || '';
+          const sz = res.tempFiles && res.tempFiles[0] ? res.tempFiles[0].size : 0;
+          if (fp) handleFile(fp, sz);
+        }
+      });
+    }
+  },
+  uploadCpImageFile(filePath) {
+    const extMatch = String(filePath || '').match(/\.([a-zA-Z0-9]+)(?:\?.*)?$/);
+    const rawExt = extMatch ? extMatch[1].toLowerCase() : 'jpg';
+    const mime = rawExt === 'png' ? 'png' : rawExt === 'webp' ? 'webp' : rawExt === 'gif' ? 'gif' : 'jpeg';
+    this.setData({ cpUploading: true });
+    wx.getFileSystemManager().readFile({
+      filePath,
+      encoding: 'base64',
+      success: r => {
+        const dataUri = 'data:image/' + mime + ';base64,' + r.data;
+        app.api('/upload/image', 'POST', { data: dataUri }, res => {
+          this.setData({ cpUploading: false });
+          if (res.code !== 0 || !res.data || !res.data.url) {
+            wx.showToast({ title: (res && res.message) || '图片上传失败', icon: 'none' });
+            return;
+          }
+          this.setData({ cpImageUrl: res.data.url });
+          wx.showToast({ title: '图片上传成功', icon: 'success' });
+        });
+      },
+      fail: () => {
+        this.setData({ cpUploading: false });
+        wx.showToast({ title: '读取图片失败，请重试', icon: 'none' });
+      }
+    });
+  },
+  previewCpImage() {
+    if (!this.data.cpImageUrl) return;
+    wx.previewImage({ urls: [this.data.cpImageUrl], current: this.data.cpImageUrl });
+  },
+  clearCpImage() {
+    this.setData({ cpImageUrl: '' });
   },
   onCpName(e) { this.setData({ cpName: e.detail.value }); },
   onCpSku(e) { this.setData({ cpSku: e.detail.value }); },
@@ -2009,9 +2116,32 @@ Page({
   onCpStock(e) { this.setData({ cpStock: e.detail.value }); },
   onCpSpec(e) { this.setData({ cpSpec: e.detail.value }); },
   submitCreateProd() {
-    const { cpName, cpSku, cpCategory, cpPrice, cpStock, cpSpec } = this.data;
-    if (!cpName.trim() || !cpSku.trim()) {
+    if (this.data.cpUploading) {
+      wx.showToast({ title: '请等待图片上传完成', icon: 'none' });
+      return;
+    }
+    const { editProdId, cpName, cpSku, cpCategory, cpPrice, cpStock, cpSpec, cpImageUrl } = this.data;
+    if (!cpName.trim() || (!editProdId && !cpSku.trim())) {
       wx.showToast({ title: '请填写商品名称与 SKU', icon: 'none' });
+      return;
+    }
+    if (editProdId) {
+      app.api('/products/' + editProdId, 'PATCH', {
+        name: cpName.trim(),
+        category: cpCategory.trim() || '日常护理',
+        spec: cpSpec.trim() || '标准规格',
+        price: Number(cpPrice) || 0,
+        stock: parseInt(cpStock, 10) || 0,
+        imageUrl: cpImageUrl || ''
+      }, res => {
+        if (res.code !== 0) {
+          wx.showToast({ title: res.message || '保存失败', icon: 'none' });
+          return;
+        }
+        wx.showToast({ title: '商品已更新', icon: 'success' });
+        this.setData({ showCreateProd: false, editProdId: '' });
+        this.loadAdminProducts();
+      });
       return;
     }
     const targetCampus = (this.data.dashCampuses || []).find(c => !this.data.dashCampusId || c.id === this.data.dashCampusId) || (this.data.dashCampuses || [])[0];
@@ -2025,6 +2155,7 @@ Page({
       spec: cpSpec.trim() || '标准规格',
       price: Number(cpPrice) || 0,
       stock: parseInt(cpStock, 10) || 0,
+      imageUrl: cpImageUrl || '',
       deliveryModes: ['bed', 'pickup'],
       listings: autoListings
     }, res => {
@@ -2249,8 +2380,12 @@ Page({
       app.api('/riders/manage', 'GET', {}, res => {
         if (res.code === 0) this.setData({ adminRidersManage: res.data || [] });
       });
+      const excMap = { out_of_stock: '缺货', wrong_item: '错发', damaged: '破损', lost: '丢件', overdue: '超时' };
       app.api('/order-exceptions', 'GET', {}, res => {
-        if (res.code === 0) this.setData({ adminExceptions: res.data || [] });
+        if (res.code === 0) {
+          const rows = (res.data || []).map(x => Object.assign({}, x, { typeLabel: excMap[x.exceptionType] || x.exceptionType || '异常' }));
+          this.setData({ adminExceptions: rows });
+        }
       });
     } else if (panel === 'announcements') {
       app.api('/announcements', 'GET', {}, res => {
@@ -2265,8 +2400,12 @@ Page({
         if (res.code === 0) this.setData({ adminServiceOrders: (res.data || []).map(decorateOrder) });
       });
     } else if (panel === 'staff') {
+      const roleMap = { platform_admin: '系统总管理员', hospital_admin: '医院管理员', ops_admin: '运营管理员', rider: '配送员' };
       app.api('/staff', 'GET', {}, res => {
-        if (res.code === 0) this.setData({ adminStaffList: res.data || [] });
+        if (res.code === 0) {
+          const rows = (res.data || []).map(x => Object.assign({}, x, { roleLabel: roleMap[x.role] || x.role }));
+          this.setData({ adminStaffList: rows });
+        }
       });
     } else if (panel === 'audit') {
       app.api('/audit-logs', 'GET', {}, res => {
@@ -2310,6 +2449,103 @@ Page({
       }
       wx.showToast({ title: '已删除公告', icon: 'success' });
       this.loadMorePanelData('announcements');
+    });
+  },
+
+  resolveException(e) {
+    const id = e.currentTarget.dataset.id;
+    app.api('/order-exceptions/' + id, 'PATCH', { status: 'resolved' }, res => {
+      if (res.code !== 0) {
+        wx.showToast({ title: res.message || '结案失败', icon: 'none' });
+        return;
+      }
+      wx.showToast({ title: '异常工单已结案', icon: 'success' });
+      this.loadMorePanelData('riders');
+    });
+  },
+
+  openCreateCoupon() {
+    this.setData({ showCreateCoupon: true, ccName: '', ccType: 'full_reduce', ccThreshold: '50', ccAmount: '8', ccTotal: '100', ccValidTo: '' });
+  },
+  closeCreateCoupon() { this.setData({ showCreateCoupon: false }); },
+  onCcName(e) { this.setData({ ccName: e.detail.value }); },
+  onCcType(e) { this.setData({ ccType: e.currentTarget.dataset.t }); },
+  onCcThreshold(e) { this.setData({ ccThreshold: e.detail.value }); },
+  onCcAmount(e) { this.setData({ ccAmount: e.detail.value }); },
+  onCcTotal(e) { this.setData({ ccTotal: e.detail.value }); },
+  onCcValidTo(e) { this.setData({ ccValidTo: e.detail.value }); },
+  submitCreateCoupon() {
+    const { ccName, ccType, ccThreshold, ccAmount, ccTotal, ccValidTo } = this.data;
+    if (!ccName.trim()) {
+      wx.showToast({ title: '请填写优惠券名称', icon: 'none' });
+      return;
+    }
+    app.api('/coupons', 'POST', {
+      name: ccName.trim(),
+      type: ccType,
+      threshold: Number(ccThreshold) || 0,
+      amount: Number(ccAmount) || 0,
+      total: parseInt(ccTotal, 10) || 100,
+      validTo: ccValidTo.trim()
+    }, res => {
+      if (res.code !== 0) {
+        wx.showToast({ title: res.message || '创建失败', icon: 'none' });
+        return;
+      }
+      wx.showToast({ title: '优惠券已创建', icon: 'success' });
+      this.setData({ showCreateCoupon: false });
+      this.loadMorePanelData('coupons');
+    });
+  },
+
+  activateServiceOrder(e) {
+    const id = e.currentTarget.dataset.id;
+    app.api('/service/orders/' + id + '/activate', 'POST', {}, res => {
+      if (res.code !== 0) {
+        wx.showToast({ title: res.message || '开通失败', icon: 'none' });
+        return;
+      }
+      wx.showToast({ title: '服务包已开通', icon: 'success' });
+      this.loadMorePanelData('service');
+    });
+  },
+
+  openCreateStaff() {
+    this.setData({ showCreateStaff: true, csName: '', csPhone: '', csRole: 'rider' });
+  },
+  closeCreateStaff() { this.setData({ showCreateStaff: false }); },
+  onCsName(e) { this.setData({ csName: e.detail.value }); },
+  onCsPhone(e) { this.setData({ csPhone: e.detail.value }); },
+  onCsRole(e) { this.setData({ csRole: e.currentTarget.dataset.r }); },
+  submitCreateStaff() {
+    const { csName, csPhone, csRole } = this.data;
+    if (!csName.trim() || !/^1\d{10}$/.test(csPhone.trim())) {
+      wx.showToast({ title: '请填写姓名与11位手机号', icon: 'none' });
+      return;
+    }
+    app.api('/staff', 'POST', { name: csName.trim(), phone: csPhone.trim(), role: csRole }, res => {
+      if (res.code !== 0) {
+        wx.showToast({ title: res.message || '添加失败', icon: 'none' });
+        return;
+      }
+      wx.showToast({ title: '工作人员已添加', icon: 'success' });
+      this.setData({ showCreateStaff: false });
+      this.loadMorePanelData('staff');
+    });
+  },
+
+  toggleStaffStatus(e) {
+    const id = e.currentTarget.dataset.id;
+    const cur = (this.data.adminStaffList || []).find(s => s.id === id);
+    if (!cur) return;
+    const next = cur.status === 'active' ? 'disabled' : 'active';
+    app.api('/staff/' + id + '/status', 'PATCH', { status: next }, res => {
+      if (res.code !== 0) {
+        wx.showToast({ title: res.message || '操作失败', icon: 'none' });
+        return;
+      }
+      wx.showToast({ title: next === 'active' ? '账号已启用' : '账号已停用', icon: 'success' });
+      this.loadMorePanelData('staff');
     });
   },
 

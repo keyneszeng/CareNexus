@@ -106,7 +106,7 @@ module.exports = function riderManageRoutes(app, ctx) {
     ok(res, rows);
   });
 
-  app.post('/api/v1/order-exceptions', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+  app.post('/api/v1/order-exceptions', auth, tenant, requireRole(...MANAGERS, R.RIDER), (req, res) => {
     if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
     const b = req.body || {};
     const orderId = String(b.orderId || '').trim();
@@ -115,8 +115,11 @@ module.exports = function riderManageRoutes(app, ctx) {
     if (!['out_of_stock', 'wrong_item', 'damaged', 'lost', 'overdue'].includes(exceptionType)) {
       return fail(res, '异常类型仅支持缺货/错发/破损/丢件/超时');
     }
-    const order = db.prepare('SELECT id, tenant_id FROM orders WHERE id=? AND tenant_id=?').get(orderId, req.tid);
+    const order = db.prepare('SELECT id, tenant_id, rider_id FROM orders WHERE id=? AND tenant_id=?').get(orderId, req.tid);
     if (!order) return fail(res, '订单不存在', 404);
+    if (req.user.role === R.RIDER && order.rider_id !== req.user.id) {
+      return fail(res, '配送员仅可上报本人名下订单的配送异常', 403);
+    }
     const compensationAmount = Math.max(0, Number(b.compensationAmount || 0) || 0);
     const id = genId('exc_');
     db.prepare(
