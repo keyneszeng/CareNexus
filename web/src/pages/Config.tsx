@@ -105,6 +105,8 @@ export default function Config({
 }) {
   const [baseFee, setBaseFee] = useState('3');
   const [freeThreshold, setFreeThreshold] = useState('38');
+  const [expressFee, setExpressFee] = useState('8');
+  const [expressFreeThreshold, setExpressFreeThreshold] = useState('99');
   const [minOrders, setMinOrders] = useState<Record<string, string>>({});
   const [pointsRate, setPointsRate] = useState('1');
   const [rebateUnitPrice, setRebateUnitPrice] = useState('0.01');
@@ -125,6 +127,8 @@ export default function Config({
     if (!config) return;
     setBaseFee(String(config.baseFee));
     setFreeThreshold(String(config.freeThreshold));
+    setExpressFee(String(config.expressFee ?? 8));
+    setExpressFreeThreshold(String(config.expressFreeThreshold ?? 99));
     setMinOrders(Object.fromEntries(config.campuses.map(c => [c.id, String(c.minOrderAmount ?? 0)])));
     setPointsRate(String(config.pointsRate ?? 1));
     setRebateUnitPrice(String(config.rebateUnitPrice ?? 0.01));
@@ -159,6 +163,30 @@ export default function Config({
       return;
     }
     toast(`配送费规则已更新：单笔 ${money(b)}，满 ${money(f)} 免配送费`, 'success');
+    refresh();
+  };
+
+  const saveExpressFee = async () => {
+    const ef = Number(expressFee),
+      et = Number(expressFreeThreshold);
+    if (!Number.isFinite(ef) || ef < 0 || !Number.isFinite(et) || et < 0) {
+      toast('快递费与满免门槛必须是非负数字', 'error');
+      return;
+    }
+    const j = await api('/tenant/delivery-fee', {
+      method: 'PATCH',
+      body: { expressFee: ef, expressFreeThreshold: et }
+    });
+    if (j.code !== 0) {
+      toast(j.message, 'error');
+      return;
+    }
+    toast(
+      et > 0
+        ? `快递到家运费规则已更新：单笔 ${money(ef)}，满 ${money(et)} 免运费`
+        : `快递到家运费规则已更新：单笔固定 ${money(ef)}（不设满免）`,
+      'success'
+    );
     refresh();
   };
 
@@ -390,6 +418,47 @@ export default function Config({
           </div>
           <button onClick={saveFee} className={BTN.primary}>
             保存配送费规则
+          </button>
+        </div>
+      </div>
+
+      <div className="p-4 rounded-xl border border-slate-200 bg-white">
+        <div className="flex items-center justify-between mb-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-800">快递到家商品 · 快递费设置</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              适用于选择「快递到家」配送方式的订单；商品金额 ≥ 满免门槛时自动包邮（门槛填 0 表示始终收取基础快递费）
+            </p>
+          </div>
+          <span className="px-2 py-0.5 text-[11px] bg-amber-50 text-amber-700 border border-amber-200 rounded font-medium">
+            院外快递独立计费
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+          <div>
+            <label className={LABEL}>快递到家基础运费（元）</label>
+            <input
+              type="number"
+              step="0.5"
+              min={0}
+              value={expressFee}
+              onChange={e => setExpressFee(e.target.value)}
+              className={`${INPUT} tabular-nums`}
+            />
+          </div>
+          <div>
+            <label className={LABEL}>满额免快递费门槛（元，0 为不免）</label>
+            <input
+              type="number"
+              step="1"
+              min={0}
+              value={expressFreeThreshold}
+              onChange={e => setExpressFreeThreshold(e.target.value)}
+              className={`${INPUT} tabular-nums`}
+            />
+          </div>
+          <button onClick={saveExpressFee} className={BTN.primary}>
+            保存快递费规则
           </button>
         </div>
       </div>

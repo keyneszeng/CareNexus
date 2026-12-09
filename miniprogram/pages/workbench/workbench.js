@@ -324,6 +324,8 @@ Page({
     themeVars: { primary: '#1e5b96', secondary: '#2e7ac4' },
     feeBase: '',
     feeFree: '',
+    feeExpress: '8',
+    feeExpressFree: '99',
     oldPwd: '',
     newPwd: '',
     confirmPwd: '',
@@ -521,6 +523,8 @@ Page({
         matchedCampus: matched && matched.id ? matched : null,
         feeBase: String(cfg.baseFee),
         feeFree: String(cfg.freeThreshold),
+        feeExpress: String(cfg.expressFee !== undefined ? cfg.expressFee : 8),
+        feeExpressFree: String(cfg.expressFreeThreshold !== undefined ? cfg.expressFreeThreshold : 99),
         minOrderAmount: Number((campuses[campusIdx] || {}).minOrderAmount) || 0,
         themeClass:
           cfg.uiPreset === 'custom' && cfg.customUi && cfg.customUi.matchedPreset && cfg.customUi.matchedPreset !== 'medical_blue'
@@ -1312,7 +1316,7 @@ Page({
       wx.showToast({ title: '未达起送金额 ' + min.toFixed(2) + ' 元，还差 ' + (min - sub).toFixed(2) + ' 元', icon: 'none' });
       return;
     }
-    const fee = this.data.ckMode === 'pickup' ? 0 : sub >= Number(cfg.freeThreshold) ? 0 : Number(cfg.baseFee);
+    const fee = this.data.ckMode === 'pickup' ? 0 : this.data.ckMode === 'express' ? (Number(cfg.expressFreeThreshold) > 0 && sub >= Number(cfg.expressFreeThreshold) ? 0 : Number(cfg.expressFee !== undefined ? cfg.expressFee : 8)) : (Number(cfg.freeThreshold) > 0 && sub >= Number(cfg.freeThreshold) ? 0 : Number(cfg.baseFee));
     const disc = this.calcCouponDiscount(sub);
     this.setData({ showCheckout: true, ckFee: fee.toFixed(2), ckTotal: (sub + fee - disc).toFixed(2), couponDiscount: disc.toFixed(2) });
   },
@@ -1335,7 +1339,7 @@ Page({
       wx.showToast({ title: '未达本病区起送金额 ' + min.toFixed(2) + ' 元', icon: 'none' });
       return;
     }
-    const fee = mode === 'pickup' ? 0 : sub >= Number(cfg.freeThreshold) ? 0 : Number(cfg.baseFee);
+    const fee = mode === 'pickup' ? 0 : mode === 'express' ? (Number(cfg.expressFreeThreshold) > 0 && sub >= Number(cfg.expressFreeThreshold) ? 0 : Number(cfg.expressFee !== undefined ? cfg.expressFee : 8)) : (Number(cfg.freeThreshold) > 0 && sub >= Number(cfg.freeThreshold) ? 0 : Number(cfg.baseFee));
     const disc = this.calcCouponDiscount(sub);
     this.setData({ ckMode: mode, ckFee: fee.toFixed(2), ckTotal: (sub + fee - disc).toFixed(2), couponDiscount: disc.toFixed(2) });
   },
@@ -2834,6 +2838,25 @@ Page({
       wx.showToast({ title: '配送费规则已保存', icon: 'success' });
     });
   },
+  onFeeExpress(e) {
+    this.setData({ feeExpress: e.detail.value });
+  },
+  onFeeExpressFree(e) {
+    this.setData({ feeExpressFree: e.detail.value });
+  },
+  saveExpressFee() {
+    app.api('/tenant/delivery-fee', 'PATCH', {
+      expressFee: Number(this.data.feeExpress),
+      expressFreeThreshold: Number(this.data.feeExpressFree)
+    }, res => {
+      if (res.code !== 0) {
+        wx.showToast({ title: res.message, icon: 'none' });
+        return;
+      }
+      wx.showToast({ title: '快递费规则已保存', icon: 'success' });
+      this.refreshTenantCampuses();
+    });
+  },
 
   refreshTenantCampuses() {
     app.api('/tenant/config', 'GET', {}, res => {
@@ -2845,7 +2868,9 @@ Page({
         campuses: camps,
         dashCampusOptions: opts,
         feeBase: String(res.data.baseFee !== undefined ? res.data.baseFee : this.data.feeBase),
-        feeFree: String(res.data.freeThreshold !== undefined ? res.data.freeThreshold : this.data.feeFree)
+        feeFree: String(res.data.freeThreshold !== undefined ? res.data.freeThreshold : this.data.feeFree),
+        feeExpress: String(res.data.expressFee !== undefined ? res.data.expressFee : this.data.feeExpress),
+        feeExpressFree: String(res.data.expressFreeThreshold !== undefined ? res.data.expressFreeThreshold : this.data.feeExpressFree)
       });
     });
   },

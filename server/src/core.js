@@ -256,6 +256,12 @@ function getTenantOrFail(tid) {
 function calcDeliveryFee(tenant, subtotal, mode) {
   if (mode === 'pickup') return 0;
   if (!tenant) return 0;
+  if (mode === 'express') {
+    const expFee = tenant.express_fee !== undefined && tenant.express_fee !== null ? Number(tenant.express_fee) : 8;
+    const expFree = tenant.express_free_threshold !== undefined && tenant.express_free_threshold !== null ? Number(tenant.express_free_threshold) : 99;
+    if (expFree > 0 && subtotal >= expFree) return 0;
+    return Number.isFinite(expFee) && expFee >= 0 ? expFee : 0;
+  }
   const base = Number(tenant.base_fee) || 0;
   const threshold = Number(tenant.free_threshold) || 0;
   if (threshold > 0 && subtotal >= threshold) return 0;

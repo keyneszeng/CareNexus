@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS tenants (
   service_hours TEXT DEFAULT '',
   base_fee REAL DEFAULT 0,
   free_threshold REAL DEFAULT 0,
+  express_fee REAL DEFAULT 8,
+  express_free_threshold REAL DEFAULT 99,
   points_rate REAL DEFAULT 1,
   rebate_unit_price REAL DEFAULT 0.01,
   audience_enabled INTEGER DEFAULT 0,
@@ -993,6 +995,8 @@ const tenantCols = db
   .map(c => c.name);
 if (!tenantCols.includes('auto_print')) db.exec('ALTER TABLE tenants ADD COLUMN auto_print INTEGER DEFAULT 0');
 if (!tenantCols.includes('print_copies')) db.exec('ALTER TABLE tenants ADD COLUMN print_copies INTEGER DEFAULT 1');
+if (!tenantCols.includes('express_fee')) db.exec('ALTER TABLE tenants ADD COLUMN express_fee REAL DEFAULT 8');
+if (!tenantCols.includes('express_free_threshold')) db.exec('ALTER TABLE tenants ADD COLUMN express_free_threshold REAL DEFAULT 99');
 
 // 兼容已有库：患者档案字段自动补列（不删数据）
 const patientCols = db

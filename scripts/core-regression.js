@@ -184,6 +184,30 @@ async function api(path, opt = {}) {
   const campusDash = await api('/dashboard?campusId=c_01', { token: H, tenant: 't_01' });
   check('看板支持院区筛选', campusDash.code === 0, 'code=' + campusDash.code);
 
+  // ---- 快递到家独立运费：租户配置读写与校验 ----
+  const expressCfg = await api('/tenant/delivery-fee', {
+    method: 'PATCH',
+    token: A,
+    tenant: 't_01',
+    body: { expressFee: 8, expressFreeThreshold: 99 }
+  });
+  const cfgAfter = await api('/tenant/config', { token: A, tenant: 't_01' });
+  const badExpress = await api('/tenant/delivery-fee', {
+    method: 'PATCH',
+    token: A,
+    tenant: 't_01',
+    body: { expressFee: -1 }
+  });
+  check(
+    '快递费规则保存并回显',
+    expressCfg.code === 0 &&
+      expressCfg.data?.expressFee === 8 &&
+      cfgAfter.data?.expressFee === 8 &&
+      cfgAfter.data?.expressFreeThreshold === 99,
+    JSON.stringify({ save: expressCfg.code, fee: cfgAfter.data?.config?.expressFee })
+  );
+  check('非法快递费被拒', badExpress.code !== 0 && /非负/.test(badExpress.message || ''), badExpress.message || '');
+
   // ---- 下单与支付 ----
   const idem = 'reg_' + Date.now();
   const orderBody = {

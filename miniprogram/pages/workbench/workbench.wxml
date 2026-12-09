@@ -717,6 +717,19 @@
           <view class="btn" style="margin-top: 28rpx;" bindtap="saveFee">保存配送费规则</view>
         </view>
         <view class="card">
+          <view class="bold">快递到家商品 · 快递费设置</view>
+          <view class="muted">仅对选择「快递到家」的订单生效；满免门槛填 0 表示不免邮</view>
+          <view style="margin-top: 20rpx;">
+            <text class="label">快递到家基础运费（元）</text>
+            <input class="input" type="digit" value="{{feeExpress}}" bindinput="onFeeExpress" />
+          </view>
+          <view style="margin-top: 20rpx;">
+            <text class="label">满额免快递费门槛（元，0 为不免）</text>
+            <input class="input" type="digit" value="{{feeExpressFree}}" bindinput="onFeeExpressFree" />
+          </view>
+          <view class="btn" style="margin-top: 28rpx;" bindtap="saveExpressFee">保存快递费规则</view>
+        </view>
+        <view class="card">
           <view class="row">
             <view>
               <view class="bold">院区与病区组织</view>

@@ -39,6 +39,8 @@ module.exports = function tenantRoutes(app, ctx) {
         hotline: t.contact_phone,
         baseFee: Number(t.base_fee),
         freeThreshold: Number(t.free_threshold),
+        expressFee: t.express_fee !== undefined && t.express_fee !== null ? Number(t.express_fee) : 8,
+        expressFreeThreshold: t.express_free_threshold !== undefined && t.express_free_threshold !== null ? Number(t.express_free_threshold) : 99,
         notice: { enabled: !!t.notice_enabled, title: t.notice_title, items: JSON.parse(t.notice_items || '[]') }
       }
     });
@@ -84,6 +86,8 @@ module.exports = function tenantRoutes(app, ctx) {
       serviceHours: t.service_hours,
       baseFee: Number(t.base_fee),
       freeThreshold: Number(t.free_threshold),
+      expressFee: t.express_fee !== undefined && t.express_fee !== null ? Number(t.express_fee) : 8,
+      expressFreeThreshold: t.express_free_threshold !== undefined && t.express_free_threshold !== null ? Number(t.express_free_threshold) : 99,
       pointsRate: Number(t.points_rate) || 1,
       rebateUnitPrice: Number(t.rebate_unit_price) || 0.01,
       audienceEnabled: !!t.audience_enabled,
@@ -158,6 +162,8 @@ module.exports = function tenantRoutes(app, ctx) {
         serviceHours: t.service_hours,
         baseFee: Number(t.base_fee),
         freeThreshold: Number(t.free_threshold),
+        expressFee: t.express_fee !== undefined && t.express_fee !== null ? Number(t.express_fee) : 8,
+        expressFreeThreshold: t.express_free_threshold !== undefined && t.express_free_threshold !== null ? Number(t.express_free_threshold) : 99,
         staffCount: db.prepare('SELECT COUNT(*) c FROM staff WHERE tenant_id=?').get(t.id).c,
         productCount: db.prepare('SELECT COUNT(*) c FROM products WHERE tenant_id=?').get(t.id).c,
         orderCount: db.prepare('SELECT COUNT(*) c FROM orders WHERE tenant_id=?').get(t.id).c
@@ -253,12 +259,32 @@ module.exports = function tenantRoutes(app, ctx) {
 
   app.patch('/api/v1/tenant/delivery-fee', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
-    const baseFee = Number(req.body?.baseFee),
-      freeThreshold = Number(req.body?.freeThreshold);
+    const cur = getTenantOrFail(req.tid);
+    if (!cur) return fail(res, '租户不存在', 404);
+    const b = req.body || {};
+    const baseFee = b.baseFee !== undefined ? Number(b.baseFee) : Number(cur.base_fee || 0);
+    const freeThreshold = b.freeThreshold !== undefined ? Number(b.freeThreshold) : Number(cur.free_threshold || 0);
+    const expressFee = b.expressFee !== undefined ? Number(b.expressFee) : Number(cur.express_fee ?? 8);
+    const expressFreeThreshold = b.expressFreeThreshold !== undefined ? Number(b.expressFreeThreshold) : Number(cur.express_free_threshold ?? 99);
     if (!Number.isFinite(baseFee) || baseFee < 0) return fail(res, '配送费必须是非负数字');
     if (!Number.isFinite(freeThreshold) || freeThreshold < 0) return fail(res, '免配送费门槛必须是非负数字');
-    db.prepare('UPDATE tenants SET base_fee=?, free_threshold=? WHERE id=?').run(baseFee, freeThreshold, req.tid);
-    ok(res, { baseFee, freeThreshold });
+    if (!Number.isFinite(expressFee) || expressFee < 0) return fail(res, '快递到家运费必须是非负数字');
+    if (!Number.isFinite(expressFreeThreshold) || expressFreeThreshold < 0) return fail(res, '快递到家满免门槛必须是非负数字');
+    db.prepare('UPDATE tenants SET base_fee=?, free_threshold=?, express_fee=?, express_free_threshold=? WHERE id=?').run(
+      baseFee,
+      freeThreshold,
+      expressFee,
+      expressFreeThreshold,
+      req.tid
+    );
+    recordAudit(
+      req,
+      'tenant_delivery_fee_update',
+      'tenant',
+      req.tid,
+      `更新运费规则：院内 ¥${baseFee}/满¥${freeThreshold}免；快递到家 ¥${expressFee}/满¥${expressFreeThreshold}免`
+    );
+    ok(res, { baseFee, freeThreshold, expressFee, expressFreeThreshold });
   });
 
   // 科室业绩积分系数与返还单价：财务配置，不写死在代码中

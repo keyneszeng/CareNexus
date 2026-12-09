@@ -117,6 +117,8 @@ export interface TenantConfig {
   serviceHours: string;
   baseFee: number;
   freeThreshold: number;
+  expressFee?: number;
+  expressFreeThreshold?: number;
   pointsRate: number;
   rebateUnitPrice: number;
   audienceEnabled: boolean;
@@ -142,6 +144,8 @@ export interface TenantSummary {
   serviceHours: string;
   baseFee: number;
   freeThreshold: number;
+  expressFee?: number;
+  expressFreeThreshold?: number;
   staffCount: number;
   productCount: number;
   orderCount: number;
