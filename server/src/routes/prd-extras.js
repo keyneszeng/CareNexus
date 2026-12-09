@@ -7,6 +7,7 @@ module.exports = function prdExtraRoutes(app, ctx) {
   const {
     db,
     fmt,
+    R,
     MANAGERS,
     ok,
     fail,
@@ -404,13 +405,48 @@ module.exports = function prdExtraRoutes(app, ctx) {
     ok(res, { enabled: false, quota: 0, message: '职工身份额度接口已预留，本期未开放' })
   );
 
-  // 操作审计日志（P0-5）
-  app.get('/api/v1/audit-logs', auth, tenant, requireRole(...MANAGERS), (req, res) => {
-    const tc = tenantClause(req.tid);
+  // 操作审计日志（P0-5）：仅系统管理员与医院管理员可查看；
+  // 系统管理员可查看全系统日志，医院管理员仅可查看归属于其名下医院账号的日志
+  app.get('/api/v1/audit-logs', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
     const limit = Math.min(parseInt(req.query.limit, 10) || 200, 1000);
+    if (req.user.role === R.PLATFORM) {
+      const showAll = req.tid === 'ALL' || String(req.query.scope || '') === 'all';
+      const rows = showAll
+        ? db
+            .prepare(
+              `SELECT a.*, COALESCE(t.name, '') AS tenant_name
+               FROM audit_logs a
+               LEFT JOIN tenants t ON t.id = COALESCE(NULLIF(a.actor_tenant_id, ''), a.tenant_id)
+               ORDER BY a.created_at DESC, a.id DESC LIMIT ?`
+            )
+            .all(limit)
+        : db
+            .prepare(
+              `SELECT a.*, COALESCE(t.name, '') AS tenant_name
+               FROM audit_logs a
+               LEFT JOIN tenants t ON t.id = COALESCE(NULLIF(a.actor_tenant_id, ''), a.tenant_id)
+               WHERE a.tenant_id = ? OR a.actor_tenant_id = ?
+               ORDER BY a.created_at DESC, a.id DESC LIMIT ?`
+            )
+            .all(req.tid, req.tid, limit);
+      return ok(res, rows.map(camel));
+    }
+    const myTid = req.user.tenantId || '';
+    if (!myTid) return ok(res, []);
     const rows = db
-      .prepare(`SELECT * FROM audit_logs WHERE 1=1 ${tc.sql} ORDER BY created_at DESC, id DESC LIMIT ${limit}`)
-      .all(...tc.args);
+      .prepare(
+        `SELECT a.*, COALESCE(t.name, '') AS tenant_name
+         FROM audit_logs a
+         LEFT JOIN tenants t ON t.id = COALESCE(NULLIF(a.actor_tenant_id, ''), a.tenant_id)
+         WHERE a.actor_role NOT IN ('platform_admin', '')
+           AND (
+             a.actor_tenant_id = ?
+             OR (a.actor_tenant_id = '' AND a.actor_id = '' AND a.tenant_id = ?)
+             OR (a.actor_id <> '' AND EXISTS (SELECT 1 FROM staff s WHERE s.id = a.actor_id AND s.tenant_id = ?))
+           )
+         ORDER BY a.created_at DESC, a.id DESC LIMIT ?`
+      )
+      .all(myTid, myTid, myTid, limit);
     ok(res, rows.map(camel));
   });
 };

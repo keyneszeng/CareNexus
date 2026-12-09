@@ -28,6 +28,7 @@ module.exports = function deliveryProviderRoutes(app, ctx) {
     tenantClause,
     genId,
     recordAudit,
+    emitOrderNotification,
     camel,
     orderScopeSql,
     pushMessage
@@ -350,6 +351,21 @@ module.exports = function deliveryProviderRoutes(app, ctx) {
       `外部配送状态回传 ${b.status} → ${next}，骑手 ${rider.name || '-'}，事件 ${eventId}`
     );
     deliveryLog({ level: 'info', action: 'callback', provider: p.code, orderId, eventId, status: next });
+    const extMap = {
+      assigned: 'order_assigned',
+      delivering: 'order_delivering',
+      delivered: 'order_delivered',
+      completed: 'order_completed',
+      cancelled: 'order_cancelled'
+    };
+    if (extMap[next]) {
+      emitOrderNotification({ ...o, status: next }, extMap[next], {
+        fromStatus: o.status,
+        toStatus: next,
+        message: `外部配送（${p.name}）回传状态 → ${next}${rider.name ? `，骑手：${rider.name}` : ''}`,
+        actorName: p.name || '外部配送'
+      });
+    }
     ok(res, { id: o.id, status: next, riderSource: 'third_party' });
   });
 

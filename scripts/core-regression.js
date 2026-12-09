@@ -49,6 +49,36 @@ async function api(path, opt = {}) {
   ).data?.token;
   check('五类角色登录', !!A && !!H && !!O && !!R && !!P);
 
+  // ---- 小程序统一手机号认证与新增售后/通知接口 ----
+  const staffPhoneLogin = await api('/auth/phone-login', {
+    method: 'POST',
+    body: { phone: '13800000001', password: '123456', appid: 'wx_yixian_demo' }
+  });
+  check(
+    '工作人员手机号密码认证',
+    staffPhoneLogin.code === 0 && staffPhoneLogin.data?.user?.isStaff === true,
+    'code=' + staffPhoneLogin.code
+  );
+  const patientPhoneLogin = await api('/auth/phone-login', {
+    method: 'POST',
+    body: { phone: '13900139000', name: '回归患者', appid: 'wx_yixian_demo' }
+  });
+  check(
+    '普通用户手机号免验证认证',
+    patientPhoneLogin.code === 0 && patientPhoneLogin.data?.user?.isStaff !== true,
+    'code=' + patientPhoneLogin.code
+  );
+  const notifications = await api('/orders/notifications', { token: A, tenant: 't_01' });
+  check(
+    '订单履约通知可读',
+    notifications.code === 0 && Array.isArray(notifications.data?.items) && typeof notifications.data?.latestId === 'number',
+    JSON.stringify({ code: notifications.code, items: notifications.data?.items?.length })
+  );
+  const invoices = await api('/after-sales/invoices', { token: A, tenant: 't_01' });
+  check('开票售后列表可读', invoices.code === 0 && Array.isArray(invoices.data));
+  const reviews = await api('/after-sales/reviews', { token: A, tenant: 't_01' });
+  check('订单评价列表可读', reviews.code === 0 && Array.isArray(reviews.data));
+
   // ---- 权限 ----
   await api('/permissions/grants', {
     method: 'PATCH',

@@ -121,6 +121,22 @@ module.exports = function tenantRoutes(app, ctx) {
     };
   }
 
+  // 小程序端公开配置（支持游客模式浏览院区、科室与配送说明）
+  app.get('/api/v1/mp/config', (req, res) => {
+    const appid = String(req.query.appid || '').trim();
+    const tid = String(req.query.tenantId || '').trim();
+    const t = appid
+      ? db.prepare('SELECT * FROM tenants WHERE appid=? AND status=1').get(appid)
+      : tid
+        ? db.prepare('SELECT * FROM tenants WHERE id=? AND status=1').get(tid)
+        : db.prepare('SELECT * FROM tenants WHERE status=1 ORDER BY created_at LIMIT 1').get();
+    if (!t) return fail(res, '未知租户', 404);
+    const payload = tenantConfigPayload(t);
+    delete payload.subMchid;
+    delete payload.subscription;
+    ok(res, payload);
+  });
+
   app.get('/api/v1/tenant/config', auth, tenant, (req, res) => {
     if (req.tid === 'ALL') return fail(res, '请先选择具体租户');
     const t = getTenantOrFail(req.tid);

@@ -5,7 +5,7 @@
  * + 登录安全审计日志（4.17 FR-SEC-002）
  */
 module.exports = function riderManageRoutes(app, ctx) {
-  const { db, fmt, R, MANAGERS, ok, fail, auth, requireRole, tenant, scopeOf, tenantClause, genId, recordAudit, camel } = ctx;
+  const { db, fmt, R, MANAGERS, ok, fail, auth, requireRole, tenant, scopeOf, tenantClause, genId, recordAudit, emitOrderNotification, camel } = ctx;
 
   // ---- 1. 配送员档案、排班负载与时效考核（FR-RDR-001~003） ----
   app.get('/api/v1/riders/manage', auth, tenant, requireRole(...MANAGERS), (req, res) => {
@@ -158,12 +158,26 @@ module.exports = function riderManageRoutes(app, ctx) {
     ok(res, { id: row.id, status });
   });
 
-  // ---- 3. 登录安全审计日志（FR-SEC-002） ----
-  app.get('/api/v1/login-logs', auth, tenant, requireRole(...MANAGERS), (req, res) => {
-    const tc = tenantClause(req.tid);
+  // ---- 3. 登录安全审计日志（FR-SEC-002）：仅系统管理员与医院管理员可查看 ----
+  app.get('/api/v1/login-logs', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
+    if (req.user.role === R.PLATFORM) {
+      const showAll = req.tid === 'ALL' || String(req.query.scope || '') === 'all';
+      const tc = showAll ? { sql: '', args: [] } : tenantClause(req.tid);
+      const rows = db
+        .prepare(`SELECT * FROM login_logs WHERE 1=1 ${tc.sql} ORDER BY id DESC LIMIT 100`)
+        .all(...tc.args)
+        .map(r => ({ ...camel(r), success: !!r.success }));
+      return ok(res, rows);
+    }
+    const myTid = req.user.tenantId || '';
+    if (!myTid) return ok(res, []);
     const rows = db
-      .prepare(`SELECT * FROM login_logs WHERE 1=1 ${tc.sql} ORDER BY id DESC LIMIT 100`)
-      .all(...tc.args)
+      .prepare(
+        `SELECT * FROM login_logs
+         WHERE tenant_id = ? AND role NOT IN ('platform_admin', '')
+         ORDER BY id DESC LIMIT 100`
+      )
+      .all(myTid)
       .map(r => ({ ...camel(r), success: !!r.success }));
     ok(res, rows);
   });
@@ -204,6 +218,14 @@ module.exports = function riderManageRoutes(app, ctx) {
     const nextStatus = ['pending_print', 'printed', 'prepared'].includes(order.status) ? 'assigned' : order.status;
     db.prepare(`UPDATE orders SET rider_id=?, rider_source='self_operated', status=? WHERE id=?`).run(chosen.id, nextStatus, order.id);
     recordAudit(req, 'order_auto_assign', 'order', order.id, `自动按负载派单给「${chosen.name}」（当前在途 ${chosen.activeLoad}/${chosen.maxLoad}）`);
+    emitOrderNotification({ ...order, rider_id: chosen.id, status: nextStatus }, 'order_assigned', {
+      fromStatus: order.status,
+      toStatus: nextStatus,
+      riderId: chosen.id,
+      title: '智能自动派单成功',
+      message: `已按负载自动派单给「${chosen.name}」（在途 ${chosen.activeLoad}/${chosen.maxLoad}）`,
+      actorName: req.user.name || ''
+    });
     ok(res, { orderId: order.id, riderId: chosen.id, riderName: chosen.name, activeLoad: chosen.activeLoad, maxLoad: chosen.maxLoad });
   });
 

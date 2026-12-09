@@ -65,15 +65,18 @@ module.exports = function miniProgramRoutes(app, ctx) {
     ok(res, { tenantId: t.id, campusId: d.campus_id, departmentId: d.id, minOrderAmount, products: list });
   });
 
-  // 患者档案：首次下单的姓名/手机号/床号自动落库，前端据此自动填充
-  app.get('/api/v1/mp/profile', auth, requireRole(R.USER), (req, res) => {
-    const openid = req.user.openid;
-    const p = openid ? db.prepare('SELECT * FROM patients WHERE openid=?').get(openid) : null;
+  // 用户档案：支持普通用户与工作人员（以手机号为唯一系统关联认证）
+  app.get('/api/v1/mp/profile', auth, (req, res) => {
+    const phone = String(req.user.phone || '').trim();
+    const openid = req.user.openid || (phone ? 'ph_' + phone : '');
+    const p =
+      (openid ? db.prepare('SELECT * FROM patients WHERE openid=?').get(openid) : null) ||
+      (phone ? db.prepare('SELECT * FROM patients WHERE phone=? ORDER BY last_login_at DESC LIMIT 1').get(phone) : null);
     const dept = p && p.department_id ? db.prepare('SELECT id,name,campus_id FROM departments WHERE id=?').get(p.department_id) : null;
     const campus = dept ? db.prepare('SELECT id,name FROM campuses WHERE id=?').get(dept.campus_id) : null;
     ok(res, {
       name: p && p.patient_name ? p.patient_name : req.user.name || '',
-      phone: p && p.phone ? p.phone : req.user.phone || '',
+      phone: phone || (p && p.phone) || '',
       bedNo: p ? p.bed_no || '' : '',
       departmentId: p ? p.department_id || '' : '',
       campusId: p && p.campus_id ? p.campus_id : dept ? dept.campus_id : '',
@@ -85,14 +88,25 @@ module.exports = function miniProgramRoutes(app, ctx) {
     });
   });
 
+  // 个人订单：统一按手机号 / 手机号关联 openid 归属（普通用户与工作人员均可查看自己的下单记录）
   app.get('/api/v1/mp/orders', auth, (req, res) => {
-    if (req.user.role !== R.USER) return fail(res, '仅患者端可用', 403);
-    // 微信登录按 openid 归属，手机号登录按手机号归属
-    const byOpenid = !!req.user.openid;
-    const list = db
-      .prepare(`SELECT * FROM orders WHERE tenant_id=? AND ${byOpenid ? 'openid' : 'contact_phone'}=? ORDER BY created_at DESC LIMIT 100`)
-      .all(req.user.tenantId, byOpenid ? req.user.openid : req.user.phone)
-      .map(orderPayload);
-    ok(res, list);
+    const phone = String(req.user.phone || '').trim();
+    const openid = req.user.openid || (phone ? 'ph_' + phone : '');
+    const tid = req.user.tenantId || String(req.headers['x-tenant-id'] || req.query.tenantId || '').trim();
+    let rows = [];
+    if (phone && openid) {
+      rows = tid
+        ? db.prepare('SELECT * FROM orders WHERE tenant_id=? AND (contact_phone=? OR openid=?) ORDER BY created_at DESC LIMIT 100').all(tid, phone, openid)
+        : db.prepare('SELECT * FROM orders WHERE (contact_phone=? OR openid=?) ORDER BY created_at DESC LIMIT 100').all(phone, openid);
+    } else if (openid) {
+      rows = tid
+        ? db.prepare('SELECT * FROM orders WHERE tenant_id=? AND openid=? ORDER BY created_at DESC LIMIT 100').all(tid, openid)
+        : db.prepare('SELECT * FROM orders WHERE openid=? ORDER BY created_at DESC LIMIT 100').all(openid);
+    } else if (phone) {
+      rows = tid
+        ? db.prepare('SELECT * FROM orders WHERE tenant_id=? AND contact_phone=? ORDER BY created_at DESC LIMIT 100').all(tid, phone)
+        : db.prepare('SELECT * FROM orders WHERE contact_phone=? ORDER BY created_at DESC LIMIT 100').all(phone);
+    }
+    ok(res, rows.map(orderPayload));
   });
 };

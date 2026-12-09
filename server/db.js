@@ -702,6 +702,49 @@ CREATE TABLE IF NOT EXISTS analytics_events (
 );
 CREATE INDEX IF NOT EXISTS idx_categories_tenant ON categories(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit_logs(tenant_id);
+CREATE TABLE IF NOT EXISTS order_notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL,
+  campus_id TEXT DEFAULT '',
+  department_id TEXT DEFAULT '',
+  rider_id TEXT DEFAULT '',
+  order_id TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  from_status TEXT DEFAULT '',
+  to_status TEXT DEFAULT '',
+  title TEXT NOT NULL,
+  message TEXT DEFAULT '',
+  patient_name TEXT DEFAULT '',
+  bed_no TEXT DEFAULT '',
+  total_amount REAL DEFAULT 0,
+  actor_name TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+CREATE INDEX IF NOT EXISTS idx_order_notif_tenant_id ON order_notifications(tenant_id, id DESC);
+CREATE TABLE IF NOT EXISTS order_invoices (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  campus_id TEXT DEFAULT '',
+  department_id TEXT DEFAULT '',
+  order_id TEXT NOT NULL UNIQUE,
+  openid TEXT DEFAULT '',
+  patient_name TEXT DEFAULT '',
+  contact_phone TEXT DEFAULT '',
+  invoice_type TEXT DEFAULT 'personal',
+  title TEXT NOT NULL,
+  tax_no TEXT DEFAULT '',
+  email TEXT NOT NULL,
+  remark TEXT DEFAULT '',
+  amount REAL DEFAULT 0,
+  status TEXT DEFAULT 'pending',
+  invoice_no TEXT DEFAULT '',
+  invoice_url TEXT DEFAULT '',
+  handle_note TEXT DEFAULT '',
+  handled_by TEXT DEFAULT '',
+  handled_at TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+CREATE INDEX IF NOT EXISTS idx_order_invoices_tenant ON order_invoices(tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_products_tenant ON products(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_orders_tenant ON orders(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(tenant_id,status);
@@ -1056,7 +1099,16 @@ ensureColumns('stock_logs', [
 ]);
 ensureColumns('audit_logs', [
   ['before_value', "TEXT DEFAULT ''"],
-  ['after_value', "TEXT DEFAULT ''"]
+  ['after_value', "TEXT DEFAULT ''"],
+  ['actor_id', "TEXT DEFAULT ''"],
+  ['actor_tenant_id', "TEXT DEFAULT ''"]
+]);
+ensureColumns('order_reviews', [
+  ['patient_name', "TEXT DEFAULT ''"],
+  ['department_id', "TEXT DEFAULT ''"],
+  ['reply', "TEXT DEFAULT ''"],
+  ['replied_by', "TEXT DEFAULT ''"],
+  ['replied_at', "TEXT DEFAULT ''"]
 ]);
 try {
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idem ON orders(tenant_id,idempotency_key) WHERE idempotency_key<>''");

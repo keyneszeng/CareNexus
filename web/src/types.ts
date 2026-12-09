@@ -26,7 +26,6 @@ export interface Perms {
   merchants: boolean;
   supply: boolean;
   messages: boolean;
-  decoration: boolean;
   coupons: boolean;
   serviceOrders: boolean;
   audience: boolean;
@@ -230,6 +229,54 @@ export interface Order {
   createdAt: string;
   items: OrderItem[];
   location: string;
+  payStatus?: string;
+  invoice?: OrderInvoice | null;
+  review?: OrderReview | null;
+}
+
+export interface OrderInvoice {
+  id: string;
+  tenantId: string;
+  campusId?: string;
+  departmentId?: string;
+  orderId: string;
+  patientName: string;
+  contactPhone: string;
+  bedNo?: string;
+  location?: string;
+  orderStatus?: string;
+  invoiceType: 'personal' | 'enterprise';
+  title: string;
+  taxNo: string;
+  email: string;
+  remark: string;
+  amount: number;
+  status: 'pending' | 'issued' | 'rejected';
+  invoiceNo: string;
+  invoiceUrl: string;
+  handleNote: string;
+  handledBy: string;
+  handledAt: string;
+  createdAt: string;
+}
+
+export interface OrderReview {
+  id: string;
+  tenantId: string;
+  orderId: string;
+  productId: string;
+  patientName: string;
+  contactPhone?: string;
+  bedNo?: string;
+  location?: string;
+  totalAmount?: number;
+  rating: number;
+  content: string;
+  status: 'published' | 'hidden';
+  reply: string;
+  repliedBy: string;
+  repliedAt: string;
+  createdAt: string;
 }
 
 export interface ReturnOrder {
@@ -386,6 +433,9 @@ export interface DeptPerf {
 export interface AuditLog {
   id: number;
   tenantId: string;
+  actorId?: string;
+  actorTenantId?: string;
+  tenantName?: string;
   actor: string;
   actorRole: string;
   action: string;
@@ -560,15 +610,6 @@ export interface MessageLog {
   status: string;
   createdAt: string;
 }
-export interface PageSchema {
-  id: string;
-  pageKey: string;
-  name: string;
-  components: { type: string; title: string; enabled: boolean }[];
-  status: string;
-  publishedAt: string;
-}
-
 export interface StorefrontCategory {
   label: string;
   icon: string;
@@ -787,5 +828,24 @@ export interface LoginLogItem {
   userAgent: string;
   success: boolean;
   message: string;
+  createdAt: string;
+}
+
+export interface OrderNotificationItem {
+  id: number;
+  tenantId: string;
+  campusId: string;
+  departmentId: string;
+  riderId: string;
+  orderId: string;
+  eventType: string;
+  fromStatus: string;
+  toStatus: string;
+  title: string;
+  message: string;
+  patientName: string;
+  bedNo: string;
+  totalAmount: number;
+  actorName: string;
   createdAt: string;
 }

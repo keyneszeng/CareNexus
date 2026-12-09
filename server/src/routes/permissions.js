@@ -27,8 +27,8 @@ module.exports = function permissionRoutes(app, ctx) {
     s.tenant_id tenantId,t.name tenantName
     FROM staff s LEFT JOIN tenants t ON t.id=s.tenant_id`;
 
-  // 医院管理员专属模块：院区规划、员工白名单、权限下发、多商户财务结算不可转授给运营管理员
-  const HOSPITAL_ONLY_MODULES = new Set(['campusManage', 'whitelist', 'grantManage', 'merchants']);
+  // 医院管理员专属模块：院区规划、员工白名单、权限下发、多商户财务结算、操作审计不可转授给运营管理员
+  const HOSPITAL_ONLY_MODULES = new Set(['campusManage', 'whitelist', 'grantManage', 'merchants', 'audit']);
 
   // 当前管理员可给哪些下级管理员下发权限
   function manageableTargets(u) {

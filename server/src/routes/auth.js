@@ -38,6 +38,41 @@ module.exports = function authRoutes(app, ctx) {
     } catch {}
   }
 
+  function verifySmsCode(phone, smsCode) {
+    if (!smsCode) return { ok: false, message: '请输入短信验证码' };
+    const row = db.prepare('SELECT * FROM sms_codes WHERE phone=?').get(String(phone));
+    if (!row || row.code !== String(smsCode).trim()) return { ok: false, message: '短信验证码不正确' };
+    if (Number(row.expires_at) < Date.now()) return { ok: false, message: '短信验证码已过期，请重新获取' };
+    return { ok: true };
+  }
+
+  async function resolveWechatPhone(wxPhoneCode) {
+    if (!wxPhoneCode || !process.env.WECHAT_APPID || !process.env.WECHAT_SECRET) return null;
+    try {
+      const tkRes = await fetch(
+        'https://api.weixin.qq.com/cgi-bin/token?grant_type=client_credential&appid=' +
+          encodeURIComponent(process.env.WECHAT_APPID) +
+          '&secret=' +
+          encodeURIComponent(process.env.WECHAT_SECRET)
+      );
+      const tk = await tkRes.json();
+      if (!tk || !tk.access_token) return null;
+      const phRes = await fetch(
+        'https://api.weixin.qq.com/wxa/business/getuserphonenumber?access_token=' + encodeURIComponent(tk.access_token),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: wxPhoneCode })
+        }
+      );
+      const ph = await phRes.json();
+      const num = ph && ph.phone_info && (ph.phone_info.purePhoneNumber || ph.phone_info.phoneNumber);
+      return num ? String(num).replace(/^\+?86/, '') : null;
+    } catch {
+      return null;
+    }
+  }
+
   // ================= 认证 =================
   app.post('/api/v1/auth/login', (req, res) => {
     const { phone, password } = req.body || {};
@@ -46,24 +81,154 @@ module.exports = function authRoutes(app, ctx) {
     const pa = db.prepare('SELECT * FROM platform_accounts WHERE phone=?').get(String(phone).trim());
     if (pa) {
       if (!verifyPassword(password, pa.password)) { recordLogin(req, { accountId: pa.id, phone: pa.phone, role: R.PLATFORM, success: 0, message: '密码错误' }); return fail(res, '账号或密码错误', 401); }
-      const token = sign({ type: 'platform', id: pa.id, role: R.PLATFORM, name: pa.name, phone: pa.phone, tenantId: '' });
+      const token = sign({ type: 'platform', id: pa.id, role: R.PLATFORM, name: pa.name, phone: pa.phone, openid: 'ph_' + pa.phone, tenantId: '', isStaff: true });
       recordLogin(req, { accountId: pa.id, phone: pa.phone, role: R.PLATFORM, success: 1, message: '登录成功' });
-      return ok(res, { token, user: { id: pa.id, name: pa.name, phone: pa.phone, role: R.PLATFORM, tenantId: '', scopes: [] } });
+      return ok(res, { token, user: { id: pa.id, name: pa.name, phone: pa.phone, role: R.PLATFORM, staffRole: R.PLATFORM, isStaff: true, openid: 'ph_' + pa.phone, tenantId: '', scopes: [] } });
     }
     const s = db.prepare('SELECT * FROM staff WHERE phone=?').get(String(phone).trim());
     if (!s) return fail(res, '该手机号不在白名单，无法登录', 401);
     if (s.status !== 'active') return fail(res, '该账号已停用，请联系医院管理员', 401);
     if (!verifyPassword(password, s.password)) { recordLogin(req, { tenantId: s.tenant_id, accountId: s.id, phone: s.phone, role: s.role, success: 0, message: '密码错误' }); return fail(res, '账号或密码错误', 401); }
     const scopes = db.prepare('SELECT campus_id campusId, department_id departmentId FROM staff_scopes WHERE staff_id=?').all(s.id);
-    const token = sign({ type: 'staff', id: s.id, role: s.role, name: s.name, phone: s.phone, tenantId: s.tenant_id });
+    const token = sign({ type: 'staff', id: s.id, role: s.role, name: s.name, phone: s.phone, openid: 'ph_' + s.phone, tenantId: s.tenant_id, isStaff: true });
     recordLogin(req, { tenantId: s.tenant_id, accountId: s.id, phone: s.phone, role: s.role, success: 1, message: '登录成功' });
-    ok(res, { token, user: { id: s.id, name: s.name, phone: s.phone, role: s.role, tenantId: s.tenant_id, scopes } });
+    ok(res, { token, user: { id: s.id, name: s.name, phone: s.phone, role: s.role, staffRole: s.role, isStaff: true, openid: 'ph_' + s.phone, tenantId: s.tenant_id, scopes } });
   });
 
-  // 患者/家属：手机号 + 姓名即可（无需密码），订单按手机号归属
+  // 微信小程序统一手机号认证：手机号作为唯一系统关联认证，自动识别普通用户与医院工作人员
+  app.post('/api/v1/auth/phone-login', async (req, res) => {
+    const body = req.body || {};
+    const { smsCode, password, name, wxPhoneCode, appid } = body;
+    let phone = String(body.phone || '').trim();
+    let verifiedByWechat = false;
+
+    if (wxPhoneCode) {
+      const wxNum = await resolveWechatPhone(wxPhoneCode);
+      if (wxNum) {
+        phone = wxNum;
+        verifiedByWechat = true;
+      }
+    }
+    if (!phone || !/^1\d{10}$/.test(phone)) return fail(res, '请输入正确的 11 位手机号');
+
+    const t = appid
+      ? db.prepare('SELECT * FROM tenants WHERE appid=? AND status=1').get(appid)
+      : db.prepare('SELECT * FROM tenants WHERE status=1 ORDER BY created_at LIMIT 1').get();
+    if (!t) return fail(res, '未知租户', 404);
+
+    if (isAccountLocked(phone)) {
+      return fail(res, '连续登录失败已达 5 次，账号已临时锁定 15 分钟（FR-SEC-002）', 429);
+    }
+
+    const openid = 'ph_' + phone;
+
+    // 1. 先按手机号匹配系统总管理员
+    const pa = db.prepare('SELECT * FROM platform_accounts WHERE phone=?').get(phone);
+    if (pa) {
+      if (!verifiedByWechat) {
+        if (smsCode) {
+          const chk = verifySmsCode(phone, smsCode);
+          if (!chk.ok) {
+            recordLogin(req, { accountId: pa.id, phone, role: R.PLATFORM, success: 0, message: chk.message });
+            return fail(res, chk.message, 401);
+          }
+        } else if (password) {
+          if (!verifyPassword(password, pa.password)) {
+            recordLogin(req, { accountId: pa.id, phone, role: R.PLATFORM, success: 0, message: '密码错误' });
+            return fail(res, '账号或密码错误', 401);
+          }
+        } else {
+          return fail(res, '工作人员手机号请通过短信验证码或登录密码完成认证', 401);
+        }
+      }
+      const token = sign({ type: 'platform', id: pa.id, role: R.PLATFORM, name: pa.name, phone, openid, tenantId: '', isStaff: true });
+      recordLogin(req, { accountId: pa.id, phone, role: R.PLATFORM, success: 1, message: '小程序手机号认证登录' });
+      return ok(res, {
+        token,
+        user: { id: pa.id, name: pa.name, phone, role: R.PLATFORM, staffRole: R.PLATFORM, isStaff: true, tenantId: '', openid, scopes: [] }
+      });
+    }
+
+    // 2. 再按手机号匹配医院工作人员（医院管理员 / 运营管理员 / 配送员）
+    const s = db.prepare('SELECT * FROM staff WHERE phone=?').get(phone);
+    if (s) {
+      if (s.status !== 'active') return fail(res, '该工作人员账号已停用，请联系医院管理员', 401);
+      if (!verifiedByWechat) {
+        if (smsCode) {
+          const chk = verifySmsCode(phone, smsCode);
+          if (!chk.ok) {
+            recordLogin(req, { tenantId: s.tenant_id, accountId: s.id, phone, role: s.role, success: 0, message: chk.message });
+            return fail(res, chk.message, 401);
+          }
+        } else if (password) {
+          if (!verifyPassword(password, s.password)) {
+            recordLogin(req, { tenantId: s.tenant_id, accountId: s.id, phone, role: s.role, success: 0, message: '密码错误' });
+            return fail(res, '账号或密码错误', 401);
+          }
+        } else {
+          return fail(res, '工作人员手机号请通过短信验证码或登录密码完成认证', 401);
+        }
+      }
+      const scopes = db.prepare('SELECT campus_id campusId, department_id departmentId FROM staff_scopes WHERE staff_id=?').all(s.id);
+      const token = sign({ type: 'staff', id: s.id, role: s.role, name: s.name, phone, openid, tenantId: s.tenant_id, isStaff: true });
+      recordLogin(req, { tenantId: s.tenant_id, accountId: s.id, phone, role: s.role, success: 1, message: '小程序手机号认证登录' });
+      return ok(res, {
+        token,
+        user: { id: s.id, name: s.name, phone, role: s.role, staffRole: s.role, isStaff: true, tenantId: s.tenant_id, openid, scopes }
+      });
+    }
+
+    // 3. 普通用户（患者/家属）：手机号唯一关联认证
+    if (!verifiedByWechat) {
+      if (smsCode) {
+        const chk = verifySmsCode(phone, smsCode);
+        if (!chk.ok) return fail(res, chk.message, 401);
+      } else if (process.env.DEMO_PATIENT_LOGIN !== 'true') {
+        return fail(res, '请输入短信验证码或使用微信手机号一键登录', 401);
+      }
+    }
+    const existing = db.prepare('SELECT * FROM patients WHERE openid=?').get(openid);
+    const displayName = String(name || '').trim() || (existing && (existing.patient_name || existing.nickname)) || ('用户' + phone.slice(-4));
+    db.prepare(
+      `INSERT INTO patients (openid,tenant_id,nickname,patient_name,phone,last_login_at)
+       VALUES (?,?,?,?,?,?)
+       ON CONFLICT(openid) DO UPDATE SET tenant_id=excluded.tenant_id, phone=excluded.phone,
+         nickname=COALESCE(NULLIF(excluded.nickname,''), patients.nickname),
+         patient_name=COALESCE(NULLIF(excluded.patient_name,''), patients.patient_name),
+         last_login_at=excluded.last_login_at`
+    ).run(openid, t.id, displayName, String(name || '').trim() || (existing && existing.patient_name) || '', phone, fmt(new Date()));
+
+    const token = sign({
+      type: 'patient',
+      id: 'pt_' + phone,
+      role: R.USER,
+      name: displayName,
+      phone,
+      openid,
+      tenantId: t.id,
+      isStaff: false
+    });
+    recordLogin(req, { tenantId: t.id, accountId: 'pt_' + phone, phone, role: R.USER, success: 1, message: '小程序手机号认证登录' });
+    ok(res, {
+      token,
+      user: {
+        id: 'pt_' + phone,
+        name: displayName,
+        phone,
+        role: R.USER,
+        staffRole: '',
+        isStaff: false,
+        tenantId: t.id,
+        openid,
+        scopes: []
+      }
+    });
+  });
+
+  // 患者/家属：手机号 + 姓名即可（兼容旧入口），订单按手机号归属
   app.post('/api/v1/auth/patient-login', (req, res) => {
     if (process.env.DEMO_PATIENT_LOGIN !== 'true') {
-      return fail(res, '生产环境已禁用免验证手机号登录，请使用微信授权登录', 403);
+      return fail(res, '生产环境已禁用免验证手机号登录，请使用手机号验证码或微信手机号认证登录', 403);
     }
     const { phone, name, appid } = req.body || {};
     if (!phone || !/^1\d{10}$/.test(String(phone))) return fail(res, '请输入正确的 11 位手机号');
@@ -77,7 +242,8 @@ module.exports = function authRoutes(app, ctx) {
       name: String(name).trim(),
       phone: String(phone),
       openid: 'ph_' + phone,
-      tenantId: t.id
+      tenantId: t.id,
+      isStaff: false
     });
     ok(res, {
       token,
@@ -86,6 +252,8 @@ module.exports = function authRoutes(app, ctx) {
         name: String(name).trim(),
         phone: String(phone),
         role: R.USER,
+        staffRole: '',
+        isStaff: false,
         tenantId: t.id,
         openid: 'ph_' + phone,
         scopes: []

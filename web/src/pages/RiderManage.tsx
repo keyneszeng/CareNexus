@@ -11,7 +11,8 @@ const EXC_TYPE: Record<string, string> = {
   overdue: '超时未达'
 };
 
-export default function RiderManage({ tick }: { tick: number }) {
+export default function RiderManage({ user, tick }: { user?: { role: string }; tick: number }) {
+  const canViewLogins = user?.role === 'platform_admin' || user?.role === 'hospital_admin';
   const [sub, setSub] = useState<'riders' | 'exceptions' | 'logins'>('riders');
   const [riders, setRiders] = useState<RiderManageItem[]>([]);
   const [exceptions, setExceptions] = useState<OrderExceptionItem[]>([]);
@@ -34,11 +35,11 @@ export default function RiderManage({ tick }: { tick: number }) {
     const [r1, r2, r3] = await Promise.all([
       api<RiderManageItem[]>('/riders/manage'),
       api<OrderExceptionItem[]>('/order-exceptions'),
-      api<LoginLogItem[]>('/login-logs')
+      canViewLogins ? api<LoginLogItem[]>('/login-logs') : Promise.resolve({ code: -1, data: [] as LoginLogItem[], message: '' })
     ]);
     if (r1.code === 0) setRiders(r1.data);
     if (r2.code === 0) setExceptions(r2.data);
-    if (r3.code === 0) setLogins(r3.data);
+    if (canViewLogins && r3.code === 0) setLogins(r3.data);
   };
 
   useEffect(() => {
@@ -88,7 +89,7 @@ export default function RiderManage({ tick }: { tick: number }) {
         {[
           { k: 'riders', label: `配送员排班与考核（${riders.length}）` },
           { k: 'exceptions', label: `异常订单工单与赔付（${exceptions.length}）` },
-          { k: 'logins', label: `登录安全审计日志（${logins.length}）` }
+          ...(canViewLogins ? [{ k: 'logins', label: `登录安全审计日志（${logins.length}）` }] : [])
         ].map(t => (
           <button key={t.k} onClick={() => setSub(t.k as typeof sub)} className={sub === t.k ? BTN.primary : BTN.ghost}>
             {t.label}

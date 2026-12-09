@@ -395,6 +395,51 @@ module.exports = function productRoutes(app, ctx) {
     );
   });
 
+  // 已下架商品允许删除（保留历史订单快照，清理上架关系与库存台账）
+  app.delete('/api/v1/products/:id', auth, tenant, requireRole(...MANAGERS), (req, res) => {
+    const p = db.prepare('SELECT * FROM products WHERE id=?').get(req.params.id);
+    if (!p || (req.tid !== 'ALL' && p.tenant_id !== req.tid)) return fail(res, '商品不存在', 404);
+    if (p.status !== 'off_shelf') {
+      return fail(res, '仅允许删除已下架的商品，请先下架后再删除', 400);
+    }
+    const sc = scopeOf(req);
+    if (sc) {
+      const listings = db.prepare('SELECT department_id FROM product_listings WHERE product_id=?').all(p.id);
+      if (listings.length > 0 && listings.some(l => !sc.departmentIds.includes(l.department_id))) {
+        return fail(res, '无权限删除包含非管辖病区的商品', 403);
+      }
+      if (listings.length === 0 && !sc.departmentIds.length) {
+        return fail(res, '无权限删除该商品', 403);
+      }
+    }
+    const activeOrder = db
+      .prepare(
+        `SELECT o.id FROM order_items oi JOIN orders o ON o.id=oi.order_id
+         WHERE oi.product_id=? AND o.status NOT IN ('completed','cancelled') LIMIT 1`
+      )
+      .get(p.id);
+    if (activeOrder) {
+      return fail(res, `该商品存在进行中的订单（${activeOrder.id}），履约完成后方可删除`, 409);
+    }
+    const locked = db.prepare('SELECT SUM(locked_qty) s FROM inventory WHERE product_id=?').get(p.id);
+    if ((Number(locked?.s) || 0) > 0) {
+      return fail(res, '该商品仍有预占库存未释放，暂不可删除', 409);
+    }
+    const tx = db.transaction(() => {
+      db.prepare('DELETE FROM product_listings WHERE product_id=?').run(p.id);
+      db.prepare('DELETE FROM inventory WHERE product_id=?').run(p.id);
+      try {
+        db.prepare('DELETE FROM inventory_lots WHERE product_id=?').run(p.id);
+      } catch {}
+      db.prepare('DELETE FROM products WHERE id=?').run(p.id);
+    });
+    tx();
+    recordAudit(req, 'product_delete', 'product', p.id, `删除已下架商品「${p.name}」（SKU: ${p.sku}）`, {
+      before: { id: p.id, sku: p.sku, name: p.name, status: p.status, price: Number(p.price) }
+    });
+    ok(res, { id: p.id, deleted: true });
+  });
+
   // FR-INV-007：条码扫码识别商品（入库/拣货/盘点扫码核对）
   app.get('/api/v1/products/scan', auth, tenant, requireRole(...MANAGERS), (req, res) => {
     const code = String(req.query.barcode || req.query.code || '').trim();

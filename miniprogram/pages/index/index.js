@@ -5,7 +5,7 @@ Page({
   onShow() {
     const g = app.globalData;
     this.setData({ fontScale: g.fontScale || 1 });
-    const url = g.token && g.user ? '/pages/workbench/workbench' : '/pages/login/login';
-    wx.reLaunch({ url });
+    // 支持游客直接浏览商城，登录态与工作人员身份由手机号统一关联认证
+    wx.reLaunch({ url: '/pages/workbench/workbench' });
   }
 });

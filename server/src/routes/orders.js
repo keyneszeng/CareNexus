@@ -27,8 +27,110 @@ module.exports = function orderRoutes(app, ctx) {
     orderSeq,
     orderScopeSql,
     orderPayload,
-    couponDiscount
+    couponDiscount,
+    emitOrderNotification,
+    addOrderNotifClient,
+    removeOrderNotifClient,
+    jwt,
+    SECRET,
+    hasPerm,
+    scopeOf,
+    camel
   } = ctx;
+
+  // ================= 订单履约实时通知（增量查询 + SSE 推送） =================
+  app.get('/api/v1/orders/notifications', auth, tenant, requireRole(...STAFF_ROLES), (req, res) => {
+    const u = req.user;
+    const afterId = parseInt(req.query.afterId, 10) || 0;
+    const limit = Math.min(parseInt(req.query.limit, 10) || 40, 200);
+    const where = ['id > ?'];
+    const args = [afterId];
+    if (u.role === R.PLATFORM) {
+      if (req.tid !== 'ALL') {
+        where.push('tenant_id = ?');
+        args.push(req.tid);
+      }
+    } else if (u.role === R.HOSPITAL) {
+      where.push('tenant_id = ?');
+      args.push(u.tenantId || '');
+    } else if (u.role === R.OPS) {
+      const sc = scopeOf(req);
+      const deps = sc?.departmentIds || [];
+      if (!deps.length) return ok(res, { items: [], latestId: afterId });
+      where.push('tenant_id = ?');
+      args.push(u.tenantId || '');
+      where.push(`department_id IN (${deps.map(() => '?').join(',')})`);
+      args.push(...deps);
+    } else if (u.role === R.RIDER) {
+      where.push('tenant_id = ? AND rider_id = ?');
+      args.push(u.tenantId || '', u.id);
+    } else {
+      return fail(res, '无权限查看订单履约通知', 403);
+    }
+    const rows = db
+      .prepare(`SELECT * FROM order_notifications WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ?`)
+      .all(...args, limit)
+      .map(r => ({ ...camel(r), totalAmount: Number(r.total_amount) || 0 }));
+    const latestId = rows.length ? Math.max(afterId, ...rows.map(r => Number(r.id) || 0)) : afterId;
+    ok(res, { items: rows, latestId });
+  });
+
+  app.get('/api/v1/orders/notifications/stream', (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : String(req.query.token || '');
+    if (!token) return res.status(401).json({ code: 401, message: '未登录', data: null });
+    let u;
+    try {
+      u = jwt.verify(token, SECRET);
+    } catch {
+      return res.status(401).json({ code: 401, message: '登录已过期', data: null });
+    }
+    if (!STAFF_ROLES.includes(u.role)) return res.status(403).json({ code: 403, message: '无权限订阅订单通知', data: null });
+    if (u.type === 'staff') {
+      const s = db.prepare('SELECT status,role,tenant_id FROM staff WHERE id=?').get(u.id);
+      if (!s || s.status !== 'active' || s.role !== u.role || s.tenant_id !== u.tenantId) {
+        return res.status(401).json({ code: 401, message: '账号状态已变更，请重新登录', data: null });
+      }
+    }
+    if ((u.role === R.HOSPITAL || u.role === R.OPS) && !hasPerm(u, 'orders', 'read')) {
+      return res.status(403).json({ code: 403, message: '该模块读权限未下发（orders）', data: null });
+    }
+    const tid = u.role === R.PLATFORM ? String(req.headers['x-tenant-id'] || req.query.tenantId || 'ALL') : u.tenantId || '';
+    const departmentIds = u.role === R.OPS
+      ? db.prepare('SELECT department_id FROM staff_scopes WHERE staff_id=?').all(u.id).map(r => r.department_id)
+      : [];
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+    const maxRow = db.prepare('SELECT COALESCE(MAX(id), 0) m FROM order_notifications').get();
+    res.write(`event: ready\ndata: ${JSON.stringify({ latestId: Number(maxRow?.m) || 0 })}\n\n`);
+
+    const client = {
+      res,
+      userId: u.id,
+      role: u.role,
+      tenantId: u.tenantId || '',
+      tid,
+      departmentIds
+    };
+    addOrderNotifClient(client);
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(heartbeat);
+        removeOrderNotifClient(client);
+      }
+    }, 25000);
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      removeOrderNotifClient(client);
+    });
+  });
 
   // ================= 订单 =================
 
@@ -261,6 +363,13 @@ module.exports = function orderRoutes(app, ctx) {
       }
     });
     tx();
+    emitOrderNotification(id, 'order_created', {
+      fromStatus: '',
+      toStatus: 'pending_payment',
+      title: '新订单下单成功',
+      message: `${patientName}（${dept.name} ${bed.std || ''}）提交新订单，金额 ¥${totalAmount.toFixed(2)}，待支付`,
+      actorName: patientName || req.user.name || ''
+    });
     ok(res, { id, goodsAmount: payableGoods, discount, deliveryFee, totalAmount, orderType, serviceStatus });
   });
 };

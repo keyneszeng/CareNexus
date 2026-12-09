@@ -1,21 +1,24 @@
 const app = getApp();
 
-const DEMO_STAFF = [
-  { role: '医院管理员', phone: '13910001001' },
-  { role: '运营管理员', phone: '13910001002' },
-  { role: '配送员', phone: '13910002001' },
-  { role: '系统总管理员', phone: '13800000001' }
+const DEMO_ACCOUNTS = [
+  { role: '普通用户', phone: '13888886666', isStaff: false },
+  { role: '配送员', phone: '13910002001', isStaff: true },
+  { role: '运营管理员', phone: '13910001002', isStaff: true },
+  { role: '医院管理员', phone: '13910001001', isStaff: true },
+  { role: '系统总管理员', phone: '13800000001', isStaff: true }
 ];
 
 Page({
   data: {
-    mode: 'patient',
+    authMethod: 'sms', // 'sms' 手机号验证码（统一认证） | 'pwd' 工作人员密码
     phone: '',
-    name: '',
+    smsCode: '',
     password: '',
+    demoCode: '',
+    countdown: 0,
     err: '',
     busy: false,
-    demoStaff: DEMO_STAFF,
+    demoAccounts: DEMO_ACCOUNTS,
     brand: '',
     fontScale: 1
   },
@@ -25,64 +28,120 @@ Page({
     this.setData({ brand: cfg ? cfg.brand : '', fontScale: app.globalData.fontScale || 1 });
   },
 
-  switchMode(e) {
-    this.setData({ mode: e.currentTarget.dataset.mode, err: '' });
+  onUnload() {
+    if (this._timer) clearInterval(this._timer);
+  },
+
+  switchAuthMethod(e) {
+    this.setData({ authMethod: e.currentTarget.dataset.method, err: '' });
   },
 
   onPhone(e) {
-    this.setData({ phone: e.detail.value });
+    this.setData({ phone: e.detail.value.trim(), err: '' });
   },
-  onName(e) {
-    this.setData({ name: e.detail.value });
+  onSmsCode(e) {
+    this.setData({ smsCode: e.detail.value.trim(), err: '' });
   },
   onPassword(e) {
-    this.setData({ password: e.detail.value });
+    this.setData({ password: e.detail.value, err: '' });
   },
 
-  fillDemo(e) {
-    this.setData({ mode: 'staff', phone: e.currentTarget.dataset.phone, password: '123456', err: '' });
+  sendSms() {
+    const phone = this.data.phone;
+    if (!/^1\d{10}$/.test(phone)) {
+      this.setData({ err: '请先输入正确的 11 位手机号' });
+      return;
+    }
+    if (this.data.countdown > 0) return;
+    this.setData({ err: '' });
+    app.sendLoginSms(phone, (ok, data) => {
+      if (!ok) {
+        this.setData({ err: typeof data === 'string' ? data : '验证码发送失败' });
+        return;
+      }
+      const code = data && data.demoCode ? String(data.demoCode) : '';
+      this.setData({
+        demoCode: code,
+        smsCode: code || this.data.smsCode,
+        countdown: 60
+      });
+      if (this._timer) clearInterval(this._timer);
+      this._timer = setInterval(() => {
+        const next = this.data.countdown - 1;
+        if (next <= 0) {
+          clearInterval(this._timer);
+          this.setData({ countdown: 0 });
+        } else {
+          this.setData({ countdown: next });
+        }
+      }, 1000);
+      wx.showToast({ title: code ? '验证码已发送（演练 ' + code + '）' : '验证码已发送', icon: 'none' });
+    });
   },
 
-  // 微信授权登录（昵称 + 定位 → 后端换 openid 并匹配院区）
-  wxLogin() {
+  // 微信手机号一键认证（真机返回 e.detail.code，由服务端换取真实手机号并自动识别角色）
+  onWechatPhone(e) {
     if (this.data.busy) return;
+    const code = e && e.detail && e.detail.code;
+    if (!code) {
+      this.setData({ err: '未获取微信手机号授权，您可使用下方手机号验证码登录' });
+      return;
+    }
     this.setData({ busy: true, err: '' });
-    app.wxLogin((ok, data) => {
+    app.loginByPhone({ wxPhoneCode: code, phone: this.data.phone }, (ok, res) => {
       this.setData({ busy: false });
       if (!ok) {
-        this.setData({ err: typeof data === 'string' ? data : '微信登录失败' });
+        this.setData({ err: typeof res === 'string' ? res : '微信手机号认证失败，请改用短信验证码' });
         return;
       }
       wx.reLaunch({ url: '/pages/workbench/workbench' });
     });
   },
 
+  fillDemo(e) {
+    const phone = e.currentTarget.dataset.phone;
+    const isStaff = e.currentTarget.dataset.staff === '1';
+    if (isStaff && this.data.authMethod === 'pwd') {
+      this.setData({ phone, password: '123456', err: '' });
+    } else {
+      this.setData({ phone, authMethod: 'sms', err: '' });
+      this.sendSms();
+    }
+  },
+
   submit() {
-    const { mode, phone, name, password } = this.data;
+    const { authMethod, phone, smsCode, password } = this.data;
     if (!/^1\d{10}$/.test(phone)) {
       this.setData({ err: '请输入正确的 11 位手机号' });
       return;
     }
-    if (mode === 'patient' && !name.trim()) {
-      this.setData({ err: '请输入姓名' });
+    if (authMethod === 'sms' && !smsCode) {
+      this.setData({ err: '请输入 6 位短信验证码' });
       return;
     }
-    if (mode === 'staff' && !password) {
-      this.setData({ err: '请输入密码' });
+    if (authMethod === 'pwd' && !password) {
+      this.setData({ err: '请输入工作人员登录密码' });
       return;
     }
     this.setData({ busy: true, err: '' });
-
-    const done = (ok, msg) => {
+    const payload = authMethod === 'sms' ? { phone, smsCode } : { phone, password };
+    app.loginByPhone(payload, (ok, res) => {
       this.setData({ busy: false });
       if (!ok) {
-        this.setData({ err: msg || '登录失败' });
+        this.setData({ err: typeof res === 'string' ? res : '认证失败，请重试' });
         return;
       }
-      wx.reLaunch({ url: '/pages/workbench/workbench' });
-    };
+      wx.showToast({
+        title: res && res.isStaff ? '已识别工作人员身份' : '手机号认证成功',
+        icon: 'success'
+      });
+      setTimeout(() => {
+        wx.reLaunch({ url: '/pages/workbench/workbench' });
+      }, 300);
+    });
+  },
 
-    if (mode === 'patient') app.loginPatient(phone, name.trim(), done);
-    else app.loginStaff(phone, password, done);
+  enterGuest() {
+    wx.reLaunch({ url: '/pages/workbench/workbench' });
   }
 });

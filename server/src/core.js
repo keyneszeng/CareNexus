@@ -115,7 +115,6 @@ const CONFIG_MODULES = [
   { key: 'merchants', label: '多商户与结算' },
   { key: 'supply', label: '供应链与库存台账' },
   { key: 'messages', label: '订阅消息与通知' },
-  { key: 'decoration', label: '可视化装修' },
   { key: 'coupons', label: '优惠券营销' },
   { key: 'serviceOrders', label: '服务包履约' },
   { key: 'audience', label: '人群与职工专区' },
@@ -134,11 +133,11 @@ const PERM_PATHS = [
   [/^\/api\/v1\/(products|stock-logs)/, 'products'],
   [/^\/api\/v1\/delivery\//, 'orders'],
   [/^\/api\/v1\/returns/, 'returns'],
+  [/^\/api\/v1\/after-sales/, 'returns'],
   [/^\/api\/v1\/staff/, 'whitelist'],
   [/^\/api\/v1\/(merchants|settlements)/, 'merchants'],
   [/^\/api\/v1\/(suppliers|purchase-orders|stock-checks)/, 'supply'],
   [/^\/api\/v1\/message\//, 'messages'],
-  [/^\/api\/v1\/decoration/, 'decoration'],
   [/^\/api\/v1\/coupons/, 'coupons'],
   [/^\/api\/v1\/service\//, 'serviceOrders'],
   [/^\/api\/v1\/dept-performance/, 'deptPerf'],
@@ -171,6 +170,8 @@ function permOfPath(p) {
 function hasPerm(user, permKey, mode) {
   if (!user) return false;
   if (user.role === R.PLATFORM) return true;
+  // 审计日志仅限系统管理员与医院管理员访问，运营管理员及其他角色一律禁止
+  if (permKey === 'audit' && user.role !== R.HOSPITAL) return false;
   if (user.role !== R.HOSPITAL && user.role !== R.OPS) return false;
   // 指定到人的授权优先；未为该员工配置过的模块回退到角色级默认配置
   const personal = db
@@ -290,9 +291,11 @@ function recordAudit(req, action, targetType, targetId, detail, extra = {}) {
   try {
     db.prepare(
       `INSERT INTO audit_logs
-      (tenant_id,actor,actor_role,action,target_type,target_id,detail,before_value,after_value,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`
+      (tenant_id,actor_id,actor_tenant_id,actor,actor_role,action,target_type,target_id,detail,before_value,after_value,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
     ).run(
       req.tid && req.tid !== 'ALL' ? req.tid : req.user?.tenantId || '',
+      req.user?.id || '',
+      req.user?.tenantId || '',
       req.user?.name || 'system',
       req.user?.role || '',
       action,
@@ -307,6 +310,122 @@ function recordAudit(req, action, targetType, targetId, detail, extra = {}) {
     console.error('audit write failed:', e.message);
   }
 }
+// ============ 订单履约实时通知中心（DB 持久化 + SSE 实时推送） ============
+const orderNotifClients = new Set();
+
+function addOrderNotifClient(client) {
+  orderNotifClients.add(client);
+}
+function removeOrderNotifClient(client) {
+  orderNotifClients.delete(client);
+}
+
+function canClientReceiveOrderNotif(client, n) {
+  if (!client || !n) return false;
+  if (client.role === R.PLATFORM) {
+    return client.tid === 'ALL' || client.tid === n.tenantId;
+  }
+  if (client.tenantId !== n.tenantId) return false;
+  if (client.role === R.HOSPITAL) return true;
+  if (client.role === R.OPS) {
+    return Array.isArray(client.departmentIds) && client.departmentIds.includes(n.departmentId);
+  }
+  if (client.role === R.RIDER) {
+    return !!n.riderId && n.riderId === client.userId;
+  }
+  return false;
+}
+
+const ORDER_EVENT_META = {
+  order_created: { title: '新订单下单成功', defaultMsg: '患者已提交新订单，等待支付' },
+  order_paid: { title: '订单支付成功 · 待打单', defaultMsg: '订单已完成支付，请及时打印配货单' },
+  order_printed: { title: '已打印配货单 · 待配货', defaultMsg: '配货单已打印，进入配货环节' },
+  order_prepared: { title: '配货完成 · 待指派', defaultMsg: '商品已配货完成，等待指派配送员' },
+  order_assigned: { title: '已指派配送员', defaultMsg: '已为订单分配配送员，等待取货' },
+  order_rejected: { title: '配送员拒单 · 退回待指派', defaultMsg: '配送员拒单，订单已退回待指派队列' },
+  order_delivering: { title: '配送员已取货 · 配送中', defaultMsg: '配送员已取货出发，正在送往病区' },
+  order_delivered: { title: '订单已送达', defaultMsg: '订单已送达指定病区/床位，待确认完成' },
+  order_completed: { title: '订单已完成 · 履约结束', defaultMsg: '订单履约已全部完成' },
+  order_cancelled: { title: '订单已取消', defaultMsg: '订单已取消并释放库存' },
+  order_refund_approved: { title: '退货审核通过 · 退款处理中', defaultMsg: '售后退货已审核通过，正在原路退款' },
+  order_refunded: { title: '售后退款成功', defaultMsg: '退款已成功到账，售后流程结束' },
+  order_invoice_requested: { title: '收到开票售后申请', defaultMsg: '用户申请开具电子发票，请尽快处理' },
+  order_invoice_issued: { title: '电子发票已开具', defaultMsg: '平台已完成开票并发送至用户邮箱' },
+  order_invoice_rejected: { title: '开票申请已驳回', defaultMsg: '平台已驳回该笔开票申请' },
+  order_reviewed: { title: '收到用户订单评价', defaultMsg: '用户已提交订单评分与评价' }
+};
+
+function emitOrderNotification(orderOrId, eventType, opts = {}) {
+  try {
+    const o = typeof orderOrId === 'string'
+      ? db.prepare('SELECT * FROM orders WHERE id=?').get(orderOrId)
+      : orderOrId;
+    if (!o || !o.id) return null;
+    const meta = ORDER_EVENT_META[eventType] || { title: '订单状态更新', defaultMsg: '' };
+    const title = opts.title || meta.title;
+    const message = opts.message || meta.defaultMsg;
+    const fromStatus = opts.fromStatus || '';
+    const toStatus = opts.toStatus || o.status || '';
+    const riderId = opts.riderId !== undefined ? String(opts.riderId || '') : String(o.rider_id || '');
+    const actorName = opts.actorName || '';
+    const createdAt = fmt(new Date());
+    const info = db
+      .prepare(
+        `INSERT INTO order_notifications
+        (tenant_id,campus_id,department_id,rider_id,order_id,event_type,from_status,to_status,title,message,patient_name,bed_no,total_amount,actor_name,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      )
+      .run(
+        o.tenant_id || '',
+        o.campus_id || '',
+        o.department_id || '',
+        riderId,
+        o.id,
+        eventType,
+        fromStatus,
+        toStatus,
+        title,
+        message,
+        o.patient_name || '',
+        o.bed_no || '',
+        Number(o.total_amount) || 0,
+        actorName,
+        createdAt
+      );
+    const payload = {
+      id: Number(info.lastInsertRowid),
+      tenantId: o.tenant_id || '',
+      campusId: o.campus_id || '',
+      departmentId: o.department_id || '',
+      riderId,
+      orderId: o.id,
+      eventType,
+      fromStatus,
+      toStatus,
+      title,
+      message,
+      patientName: o.patient_name || '',
+      bedNo: o.bed_no || '',
+      totalAmount: Number(o.total_amount) || 0,
+      actorName,
+      createdAt
+    };
+    const chunk = `event: order_notification\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const client of Array.from(orderNotifClients)) {
+      if (!canClientReceiveOrderNotif(client, payload)) continue;
+      try {
+        client.res.write(chunk);
+      } catch {
+        orderNotifClients.delete(client);
+      }
+    }
+    return payload;
+  } catch (e) {
+    console.error('order notification emit failed:', e.message);
+    return null;
+  }
+}
+
 // ============ PRD v1.0：三维库存台账 / 支付流水 / 埋点 通用能力 ============
 // 库存账按「院区 × 店铺 × 仓库」独立建账；products.stock 仍保留为兼容视图（可用量）。
 const DEFAULT_WAREHOUSE = 'MAIN';
@@ -532,6 +651,13 @@ function closeExpiredOrders() {
         payTxWrite(o, String(o.pay_channel || '').includes('支付宝') ? 'alipay' : 'wechat', 'closed', '', o.total_amount);
       });
       tx();
+      emitOrderNotification(o, 'order_cancelled', {
+        fromStatus: 'pending_payment',
+        toStatus: 'cancelled',
+        title: '订单超时自动关闭',
+        message: '超过 15 分钟未支付，系统已自动关闭并释放预占库存',
+        actorName: '系统定时任务'
+      });
     }
     if (expired.length) console.log(`[auto-close] 已关闭 ${expired.length} 笔超时订单`);
   } catch (e) {
@@ -670,6 +796,8 @@ function orderScopeSql(req, alias = 'o') {
 
 // ---- 跨模块复用函数（由原单体入口上提） ----
 function orderPayload(o) {
+  const invRow = db.prepare('SELECT * FROM order_invoices WHERE order_id=?').get(o.id);
+  const revRow = db.prepare('SELECT * FROM order_reviews WHERE order_id=? ORDER BY created_at DESC LIMIT 1').get(o.id);
   return {
     ...camel(o),
     goodsAmount: Number(o.goods_amount),
@@ -685,7 +813,9 @@ function orderPayload(o) {
         : o.rider_id
           ? db.prepare('SELECT name FROM staff WHERE id=?').get(o.rider_id)?.name || ''
           : '',
-    location: locationName(o.tenant_id, o.campus_id, o.department_id)
+    location: locationName(o.tenant_id, o.campus_id, o.department_id),
+    invoice: invRow ? { ...camel(invRow), amount: Number(invRow.amount) || 0 } : null,
+    review: revRow ? { ...camel(revRow), rating: Number(revRow.rating) || 5 } : null
   };
 }
 
@@ -835,6 +965,9 @@ module.exports = {
   PAY_CHANNEL_LABEL,
   normalizeBedNo,
   recordAudit,
+  emitOrderNotification,
+  addOrderNotifClient,
+  removeOrderNotifClient,
   DEFAULT_WAREHOUSE,
   invKey,
   invRow,

@@ -133,10 +133,12 @@ module.exports = function serviceOrderRoutes(app, ctx) {
     ).run(genId('sa_'), o.tenant_id, o.id, o.openid, text, fmt(new Date()));
     ok(res, { orderId: o.id, signedAt: fmt(new Date()) });
   });
-  app.get('/api/v1/mp/service/orders', auth, requireRole(R.USER), (req, res) => {
+  app.get('/api/v1/mp/service/orders', auth, (req, res) => {
+    const tid = req.user.tenantId || String(req.headers['x-tenant-id'] || req.query.tenantId || 't_01');
+    const uid = req.user.openid || (req.user.phone ? 'ph_' + req.user.phone : req.user.id);
     const list = db
-      .prepare(`SELECT * FROM orders WHERE tenant_id=? AND openid=? AND order_type='service' ORDER BY created_at DESC`)
-      .all(req.user.tenantId, req.user.openid);
+      .prepare(`SELECT * FROM orders WHERE tenant_id=? AND (openid=? OR contact_phone=?) AND order_type='service' ORDER BY created_at DESC`)
+      .all(tid, uid, req.user.phone || '');
     ok(
       res,
       list.map(o => ({
@@ -147,15 +149,17 @@ module.exports = function serviceOrderRoutes(app, ctx) {
       }))
     );
   });
-  app.get('/api/v1/mp/service/visits', auth, requireRole(R.USER), (req, res) => {
+  app.get('/api/v1/mp/service/visits', auth, (req, res) => {
+    const tid = req.user.tenantId || String(req.headers['x-tenant-id'] || req.query.tenantId || 't_01');
+    const uid = req.user.openid || (req.user.phone ? 'ph_' + req.user.phone : req.user.id);
     ok(
       res,
       db
         .prepare(
           `SELECT v.* FROM service_visits v JOIN orders o ON o.id=v.order_id
-    WHERE o.tenant_id=? AND o.openid=? ORDER BY v.visit_date DESC`
+    WHERE o.tenant_id=? AND (o.openid=? OR o.contact_phone=?) ORDER BY v.visit_date DESC`
         )
-        .all(req.user.tenantId, req.user.openid)
+        .all(tid, uid, req.user.phone || '')
         .map(camel)
     );
   });

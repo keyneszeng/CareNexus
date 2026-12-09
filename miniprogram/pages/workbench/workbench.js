@@ -86,6 +86,17 @@ Page({
     user: null,
     role: '',
     roleName: '',
+    isGuest: false,
+    isStaff: false,
+    viewMode: 'mall',
+    phoneMask: '',
+    orderFilter: 'all',
+    filteredMyOrders: [],
+    orderCounts: { pendingPay: 0, pendingShip: 0, delivering: 0, pendingReview: 0, afterSales: 0 },
+    meStats: { fav: 0, bought: 0, footprint: 0 },
+    showAddrModal: false,
+    addrBed: '',
+    addrHome: '',
     config: null,
     tabs: [],
     tab: '',
@@ -127,7 +138,7 @@ Page({
     scenes: ['全部', '入院必备', '住院期间', '术后康复', '居家管理', '科室导航'],
     // 参照院内商城版式：双排分类宫格，scene 仍复用原有筛选逻辑，不改变业务口径
     categoryEntries: [
-      { label: '职工专区', icon: '👔', scene: '全部', hl: true },
+      { label: '职工专区', badgeText: '职工\n专区', icon: '👔', scene: '全部', hl: true },
       { label: '住院必需', icon: '🛏', scene: '入院必备' },
       { label: '特殊食品', icon: '🥛', scene: '住院期间' },
       { label: '药食同源', icon: '🌿', scene: '住院期间' },
@@ -136,7 +147,7 @@ Page({
       { label: '食品饮料', icon: '🥤', scene: '住院期间' },
       { label: '日用百货', icon: '🧻', scene: '入院必备' },
       { label: '水果鲜花', icon: '🍎', scene: '住院期间' },
-      { label: '快递到家', icon: '📦', scene: '居家管理', hl: true }
+      { label: '快递到家', badgeText: '院外\n专区', icon: '📦', scene: '居家管理', hl: true }
     ],
     hotTabs: ['全部', '科室护理包', '科室护理用品'],
     hotTab: '全部',
@@ -158,6 +169,17 @@ Page({
     categoryTabs: ['住院必需', '药食同源', '康复保健', '日用百货', '食品饮料', '水果鲜花', '快递到家'],
     categoryTab: '住院必需',
     showReturn: false,
+    showInvoice: false,
+    invOrder: null,
+    invType: 'personal',
+    invTitle: '',
+    invTaxNo: '',
+    invEmail: '',
+    invRemark: '',
+    showReview: false,
+    revOrder: null,
+    revRating: 5,
+    revContent: '',
     retOrder: null,
     retIdx: 0,
     retQty: 1,
@@ -256,33 +278,59 @@ Page({
     );
   },
 
+  maskPhone(phone) {
+    const p = String(phone || '').trim();
+    return /^1\d{10}$/.test(p) ? p.slice(0, 3) + '****' + p.slice(7) : p;
+  },
+
+  applyOrderFilter(orders, filterKey) {
+    const list = orders || this.data.myOrders || [];
+    const fk = filterKey || this.data.orderFilter || 'all';
+    if (fk === 'pending_payment') return list.filter(o => o.status === 'pending_payment');
+    if (fk === 'pending_ship') return list.filter(o => ['pending_print', 'printed', 'prepared', 'assigned'].includes(o.status));
+    if (fk === 'delivering') return list.filter(o => ['delivering', 'delivered'].includes(o.status));
+    if (fk === 'review') return list.filter(o => o.canReview);
+    if (fk === 'after_sales') return list.filter(o => !!(o.returnInfo || o.invoice || o.canReturn || o.canInvoice));
+    return list;
+  },
+
   init() {
     const g = app.globalData;
-    if (!g.token || !g.user) {
-      wx.reLaunch({ url: '/pages/login/login' });
-      return;
-    }
-    const role = g.user.role;
-    const group = role === 'user' ? 'user' : role === 'rider' ? 'rider' : 'admin';
+    const isGuest = !g.token || !g.user;
+    const role = isGuest ? 'user' : g.user.role;
+    const isStaff = !isGuest && (g.user.isStaff || ['platform_admin', 'hospital_admin', 'ops_admin', 'rider'].includes(role));
+    const viewMode = isStaff ? (g.viewMode === 'staff' ? 'staff' : 'mall') : 'mall';
+    const group = viewMode === 'mall' ? 'user' : role === 'rider' ? 'rider' : 'admin';
     const tabs = TABS[group];
+    const footprints = wx.getStorageSync('mall_footprints') || [];
+    const favs = wx.getStorageSync('mall_favs') || [];
+
     this.setData({
-      user: g.user,
+      user: isGuest ? { name: '游客', phone: '', role: 'user' } : g.user,
+      isGuest,
+      isStaff,
+      viewMode,
       role,
-      roleName: ROLE_NAME[role] || role,
+      roleName: isGuest ? '游客' : (ROLE_NAME[role] || role),
+      phoneMask: isGuest ? '' : this.maskPhone(g.user.phone),
       tabs,
-      tab: this.data.tab && tabs.some(t => t.k === this.data.tab) ? this.data.tab : tabs[0].k,
-      ckPatient: g.user.role === 'user' ? g.user.name : '',
-      ckPhone: g.user.phone || ''
+      tab: this.data.tab && (tabs.some(t => t.k === this.data.tab) || (viewMode === 'mall' && ['orders', 'service'].includes(this.data.tab)))
+        ? this.data.tab
+        : tabs[0].k,
+      ckPatient: !isGuest ? (g.user.name || '') : '',
+      ckPhone: !isGuest ? (g.user.phone || '') : '',
+      'meStats.fav': favs.length,
+      'meStats.footprint': footprints.length
     });
-    // 患者：加载首次下单时沉淀的档案，结算表单自动带出
-    if (group === 'user') {
+
+    if (!isGuest && viewMode === 'mall') {
       app.api('/mp/profile', 'GET', {}, res => {
         if (res.code !== 0) return;
         const p = res.data;
         this.setData({
           patientProfile: p,
           ckPatient: p.name || this.data.user.name || '',
-          ckPhone: p.phone || '',
+          ckPhone: p.phone || this.data.user.phone || '',
           ckBed: p.bedNo || '',
           ckFloor: (p.bedNo || '').split('-')[0] || '',
           ckRoom: (p.bedNo || '').split('-')[1] || '',
@@ -291,14 +339,19 @@ Page({
         });
       });
     }
-    app.api('/tenant/config', 'GET', {}, res => {
+
+    const cfgPath = isGuest || (isStaff && role === 'platform_admin' && viewMode === 'mall')
+      ? '/mp/config?appid=' + encodeURIComponent(g.appid || 'wx_yixian_demo')
+      : '/tenant/config';
+
+    app.api(cfgPath, 'GET', {}, res => {
       if (res.code !== 0) {
         this.setData({ loading: false });
         return;
       }
       const cfg = res.data;
+      if (cfg && cfg.id && !g.tenantId) g.tenantId = cfg.id;
       const campuses = cfg.campuses || [];
-      // 默认选中微信登录时按定位匹配到的院区（globalData 与 storage 双兜底）
       const matched = app.globalData.matchedCampus || wx.getStorageSync('mall_matched') || null;
       let campusIdx = 0;
       if (matched && matched.id) {
@@ -316,7 +369,6 @@ Page({
         feeBase: String(cfg.baseFee),
         feeFree: String(cfg.freeThreshold),
         minOrderAmount: Number((campuses[campusIdx] || {}).minOrderAmount) || 0,
-        // FR-OPS-004：主题由租户配置下发，四套预设只换主色与浅底描边
         themeClass:
           cfg.uiPreset === 'custom' && cfg.customUi && cfg.customUi.matchedPreset && cfg.customUi.matchedPreset !== 'medical_blue'
             ? 'theme_' + cfg.customUi.matchedPreset
@@ -330,11 +382,10 @@ Page({
         loading: false
       });
       this.loadStorefront((campuses[campusIdx] || {}).id || '');
-      // FR-DLV-004：配送说明四条款配置改版后（版本号变化）强制弹一次，确认后可重看
       const dn = cfg.deliveryNotice || null;
       const versionKey = 'notice_' + cfg.id + '_v' + (dn && dn.version ? dn.version : 1);
       const seen = wx.getStorageSync(versionKey) || wx.getStorageSync('notice_' + cfg.id);
-      if (group === 'user' && dn && dn.items && dn.items.length && !seen) {
+      if (viewMode === 'mall' && !seen) {
         this.setData({ showNotice: true, deliveryNotice: dn, noticeVersionKey: versionKey });
       }
       this.track('home_view', {
@@ -346,12 +397,15 @@ Page({
   },
 
   loadTab(tab) {
+    const viewMode = this.data.viewMode;
     const role = this.data.role;
-    if (role === 'user') {
+    if (viewMode === 'mall') {
       if (tab === 'mall' || tab === 'category') this.loadProducts();
-      if (tab === 'orders') this.loadMyOrders();
-      if (tab === 'service') this.loadServiceOrders();
-      if (tab === 'mall' || tab === 'cart') this.loadCoupons();
+      if (!this.data.isGuest) {
+        if (tab === 'orders' || tab === 'me') this.loadMyOrders();
+        if (tab === 'service') this.loadServiceOrders();
+        if (tab === 'mall' || tab === 'cart' || tab === 'me') this.loadCoupons();
+      }
     } else if (role === 'rider') {
       if (tab === 'grab') this.loadGrabOrders();
       if (tab === 'tasks' || tab === 'summary') this.loadTasks();
@@ -361,6 +415,95 @@ Page({
       if (tab === 'orders') this.loadAdminOrders();
       if (tab === 'returns') this.loadAdminReturns();
     }
+  },
+
+  switchViewMode(e) {
+    if (!this.data.isStaff) return;
+    const target = e.currentTarget.dataset.mode === 'staff' ? 'staff' : 'mall';
+    app.setViewMode(target);
+    this.setData({ tab: '' });
+    this.init();
+  },
+
+  goLogin() {
+    wx.navigateTo({ url: '/pages/login/login' });
+  },
+
+  requirePhoneAuth(tip) {
+    if (!this.data.isGuest) return true;
+    wx.showModal({
+      title: '手机号认证登录',
+      content: tip || '请先通过手机号认证登录，订单、发票与工作台权限将自动关联您的手机号',
+      confirmText: '去登录',
+      success: r => {
+        if (r.confirm) wx.navigateTo({ url: '/pages/login/login' });
+      }
+    });
+    return false;
+  },
+
+  openOrdersByFilter(e) {
+    if (!this.requirePhoneAuth('查看个人订单需先进行手机号认证登录')) return;
+    const filter = e.currentTarget.dataset.filter || 'all';
+    this.setData({ tab: 'orders', orderFilter: filter, filteredMyOrders: this.applyOrderFilter(this.data.myOrders, filter) });
+    this.loadMyOrders();
+  },
+
+  setOrderFilter(e) {
+    const filter = e.currentTarget.dataset.filter || 'all';
+    this.setData({ orderFilter: filter, filteredMyOrders: this.applyOrderFilter(this.data.myOrders, filter) });
+  },
+
+  openMeTool(e) {
+    const tool = e.currentTarget.dataset.tool;
+    if (tool === 'address') {
+      if (!this.requirePhoneAuth('管理收货地址需先进行手机号认证登录')) return;
+      this.setData({
+        showAddrModal: true,
+        addrBed: this.data.ckBed || (this.data.ckFloor ? this.data.ckFloor + '-' + this.data.ckRoom + '-' + this.data.ckBedNo : ''),
+        addrHome: this.data.ckHomeAddress || wx.getStorageSync('ck_home_address') || ''
+      });
+    } else if (tool === 'invoice') {
+      if (!this.requirePhoneAuth('申请开具电子发票需先进行手机号认证登录')) return;
+      this.setData({ tab: 'orders', orderFilter: 'after_sales' });
+      this.loadMyOrders();
+    } else if (tool === 'balance') {
+      if (!this.requirePhoneAuth('查看红包卡券与余额需先进行手机号认证登录')) return;
+      wx.showModal({
+        title: '我的余额与卡券',
+        content: '可用优惠券：' + (this.data.myCoupons || []).length + ' 张；院内暂不支持储值余额消费，下单可直接抵扣优惠券。',
+        showCancel: false
+      });
+    } else if (tool === 'group') {
+      if (!this.requirePhoneAuth('查看服务包与团购需先进行手机号认证登录')) return;
+      this.setData({ tab: 'service' });
+      this.loadServiceOrders();
+    }
+  },
+
+  closeAddrModal() {
+    this.setData({ showAddrModal: false });
+  },
+  onAddrBed(e) {
+    this.setData({ addrBed: e.detail.value });
+  },
+  onAddrHome(e) {
+    this.setData({ addrHome: e.detail.value });
+  },
+  saveAddrModal() {
+    const bed = String(this.data.addrBed || '').trim();
+    const home = String(this.data.addrHome || '').trim();
+    const parts = bed.split('-');
+    wx.setStorageSync('ck_home_address', home);
+    this.setData({
+      ckBed: bed,
+      ckFloor: parts[0] || '',
+      ckRoom: parts[1] || '',
+      ckBedNo: parts[2] || '',
+      ckHomeAddress: home,
+      showAddrModal: false
+    });
+    wx.showToast({ title: '地址已保存', icon: 'success' });
   },
 
   switchTab(e) {
@@ -380,6 +523,7 @@ Page({
     });
   },
   claimCoupon(e) {
+    if (!this.requirePhoneAuth('领取优惠券需先完成手机号认证')) return;
     const id = e.currentTarget.dataset.id;
     app.api('/mp/coupons/' + id + '/claim', 'POST', {}, res => {
       if (res.code !== 0) {
@@ -751,6 +895,13 @@ Page({
   },
 
   onProductTap(e) {
+    const pid = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
+    if (pid) {
+      const fps = (wx.getStorageSync('mall_footprints') || []).filter(x => x !== pid);
+      fps.unshift(pid);
+      wx.setStorageSync('mall_footprints', fps.slice(0, 50));
+      this.setData({ 'meStats.footprint': Math.min(fps.length, 50) });
+    }
     const id = e.currentTarget.dataset.id;
     if (!id) return;
     this.track('product_click', { productId: id, source: this.data.scene === '全部' ? 'list' : 'category' });
@@ -818,6 +969,7 @@ Page({
   },
 
   openCheckout() {
+    if (!this.requirePhoneAuth('提交订单需先完成手机号认证，用于关联您的订单与配送联系')) return;
     const cfg = this.data.config;
     const sub = Number(this.data.cartSubtotal);
     const min = Number(this.data.minOrderAmount) || 0;
@@ -1064,15 +1216,30 @@ Page({
       const orders = (res.data || []).map(decorateOrder);
       app.api('/returns', 'GET', {}, r2 => {
         const rets = r2.code === 0 ? (r2.data || []).map(decorateReturn) : [];
+        const decorated = orders.map(o => {
+          const mine = rets.find(r => r.orderId === o.id) || null;
+          const invStatusMap = { pending: '待开具', issued: '已开具', rejected: '已驳回' };
+          return Object.assign({}, o, {
+            returnInfo: mine,
+            canReturn: ['delivered', 'completed'].includes(o.status) && !mine,
+            canInvoice: o.status !== 'pending_payment' && o.status !== 'cancelled' && (!o.invoice || o.invoice.status === 'rejected'),
+            canReview: o.status !== 'pending_payment' && o.status !== 'cancelled' && !o.review,
+            invoiceStatusLabel: o.invoice ? invStatusMap[o.invoice.status] || o.invoice.status : ''
+          });
+        });
+        const orderCounts = {
+          pendingPay: decorated.filter(o => o.status === 'pending_payment').length,
+          pendingShip: decorated.filter(o => ['pending_print', 'printed', 'prepared', 'assigned'].includes(o.status)).length,
+          delivering: decorated.filter(o => ['delivering', 'delivered'].includes(o.status)).length,
+          pendingReview: decorated.filter(o => o.canReview).length,
+          afterSales: decorated.filter(o => !!(o.returnInfo || (o.invoice && o.invoice.status === 'pending'))).length
+        };
         this.setData({
           myReturns: rets,
-          myOrders: orders.map(o => {
-            const mine = rets.find(r => r.orderId === o.id) || null;
-            return Object.assign({}, o, {
-              returnInfo: mine,
-              canReturn: ['delivered', 'completed'].includes(o.status) && !mine
-            });
-          })
+          myOrders: decorated,
+          filteredMyOrders: this.applyOrderFilter(decorated, this.data.orderFilter),
+          orderCounts,
+          'meStats.bought': decorated.filter(o => o.status !== 'pending_payment' && o.status !== 'cancelled').length
         });
       });
     });
@@ -1143,6 +1310,79 @@ Page({
         }
         wx.showToast({ title: '退货申请已提交', icon: 'success' });
         this.setData({ showReturn: false });
+        this.loadMyOrders();
+      }
+    );
+  },
+
+  openInvoice(e) {
+    const id = e.currentTarget.dataset.id;
+    const o = this.data.myOrders.find(x => x.id === id);
+    if (!o) return;
+    this.setData({
+      showInvoice: true,
+      invOrder: o,
+      invType: (o.invoice && o.invoice.invoiceType) || 'personal',
+      invTitle: (o.invoice && o.invoice.title) || o.patientName || '',
+      invTaxNo: (o.invoice && o.invoice.taxNo) || '',
+      invEmail: (o.invoice && o.invoice.email) || '',
+      invRemark: (o.invoice && o.invoice.remark) || ''
+    });
+  },
+  closeInvoice() { this.setData({ showInvoice: false }); },
+  onInvType(e) { this.setData({ invType: e.currentTarget.dataset.type }); },
+  onInvTitle(e) { this.setData({ invTitle: e.detail.value }); },
+  onInvTaxNo(e) { this.setData({ invTaxNo: e.detail.value }); },
+  onInvEmail(e) { this.setData({ invEmail: e.detail.value }); },
+  onInvRemark(e) { this.setData({ invRemark: e.detail.value }); },
+  submitInvoice() {
+    const d = this.data;
+    if (!d.invOrder) return;
+    app.api(
+      '/orders/' + d.invOrder.id + '/invoice',
+      'POST',
+      {
+        invoiceType: d.invType,
+        title: d.invTitle,
+        taxNo: d.invTaxNo,
+        email: d.invEmail,
+        remark: d.invRemark
+      },
+      res => {
+        if (res.code !== 0) {
+          wx.showToast({ title: res.message, icon: 'none' });
+          return;
+        }
+        wx.showToast({ title: '开票申请已提交', icon: 'success' });
+        this.setData({ showInvoice: false });
+        this.loadMyOrders();
+      }
+    );
+  },
+
+  openReview(e) {
+    const id = e.currentTarget.dataset.id;
+    const o = this.data.myOrders.find(x => x.id === id);
+    if (!o) return;
+    this.setData({ showReview: true, revOrder: o, revRating: 5, revContent: '' });
+  },
+  closeReview() { this.setData({ showReview: false }); },
+  onRevRating(e) { this.setData({ revRating: Number(e.currentTarget.dataset.rating) || 5 }); },
+  onRevContent(e) { this.setData({ revContent: e.detail.value }); },
+  submitReview() {
+    const d = this.data;
+    if (!d.revOrder) return;
+    app.api(
+      '/orders/' + d.revOrder.id + '/review',
+      'POST',
+      { rating: d.revRating, content: d.revContent },
+      res => {
+        if (res.code !== 0) {
+          wx.showToast({ title: res.message, icon: 'none' });
+          return;
+        }
+        wx.showToast({ title: '评价已提交', icon: 'success' });
+        this.setData({ showReview: false });
         this.loadMyOrders();
       }
     );

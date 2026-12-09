@@ -50,6 +50,7 @@ export default function Products({
   const [restockQty, setRestockQty] = useState('20');
   const [restockNote, setRestockNote] = useState('');
   const [listingTarget, setListingTarget] = useState<Product | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [listingValue, setListingValue] = useState<Scope[]>([]);
 
   useEffect(() => {
@@ -159,6 +160,18 @@ export default function Products({
       return;
     }
     toast(`【${p.name}】已${next === 'on_sale' ? '重新上架' : '下架'}`, 'info');
+    refresh();
+  };
+
+  const doDelete = async () => {
+    if (!deleteTarget) return;
+    const j = await api(`/products/${deleteTarget.id}`, { method: 'DELETE' });
+    if (j.code !== 0) {
+      toast(j.message, 'error');
+      return;
+    }
+    toast(`已删除下架商品【${deleteTarget.name}】`, 'success');
+    setDeleteTarget(null);
     refresh();
   };
 
@@ -327,6 +340,14 @@ export default function Products({
                   >
                     {p.status === 'on_sale' ? '下架' : '上架'}
                   </button>
+                  {p.status === 'off_shelf' && (
+                    <button
+                      onClick={() => setDeleteTarget(p)}
+                      className="px-2.5 py-1 text-[11px] font-medium bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded"
+                    >
+                      删除
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}
@@ -562,6 +583,35 @@ export default function Products({
             <div className="text-[11px] text-slate-500 mt-0.5">当前已覆盖 {listingTarget.listings.length} 个病区，勾选即实时生效</div>
           </div>
           <ScopePicker campuses={config?.campuses || []} value={listingValue} onChange={setListingValue} />
+        </Modal>
+      )}
+
+      {deleteTarget && (
+        <Modal
+          title="确认删除已下架商品"
+          onClose={() => setDeleteTarget(null)}
+          footer={
+            <>
+              <button onClick={() => setDeleteTarget(null)} className={BTN.ghost}>
+                取消
+              </button>
+              <button
+                onClick={doDelete}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-rose-600 hover:bg-rose-700 text-white transition"
+              >
+                确认删除
+              </button>
+            </>
+          }
+        >
+          <div className="p-3 rounded-lg bg-rose-50/70 border border-rose-200 text-rose-800 space-y-1 text-xs">
+            <div className="font-semibold">
+              即将删除已下架商品：【{deleteTarget.name}】（SKU：{deleteTarget.sku}）
+            </div>
+            <div className="text-[11px] text-rose-700">
+              删除后将同步清理该商品的病区上架配置、库存台账与效期批次记录，历史已完成订单不受影响；此操作不可撤销。
+            </div>
+          </div>
         </Modal>
       )}
     </div>

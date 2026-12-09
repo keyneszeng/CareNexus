@@ -63,22 +63,25 @@ module.exports = function couponRoutes(app, ctx) {
     );
     ok(res, { id: c.id });
   });
-  app.get('/api/v1/mp/coupons', auth, requireRole(R.USER), (req, res) => {
-    const tid = req.user.tenantId;
+  app.get('/api/v1/mp/coupons', auth, (req, res) => {
+    const tid = req.user.tenantId || String(req.headers['x-tenant-id'] || req.query.tenantId || 't_01');
+    const uid = req.user.openid || (req.user.phone ? 'ph_' + req.user.phone : req.user.id);
     const list = db.prepare("SELECT * FROM coupons WHERE tenant_id=? AND status='active' ORDER BY threshold").all(tid);
     // claimed 保留为「已领取总数」，是否领过用独立字段，避免前端展示剩余张数时把布尔当数字
     ok(
       res,
       list.map(c => ({
         ...camel(c),
-        claimedByMe: db.prepare('SELECT 1 FROM user_coupons WHERE coupon_id=? AND openid=?').get(c.id, req.user.openid) ? true : false
+        claimedByMe: db.prepare('SELECT 1 FROM user_coupons WHERE coupon_id=? AND openid=?').get(c.id, uid) ? true : false
       }))
     );
   });
-  app.post('/api/v1/mp/coupons/:id/claim', auth, requireRole(R.USER), (req, res) => {
-    const c = db.prepare("SELECT * FROM coupons WHERE id=? AND tenant_id=? AND status='active'").get(req.params.id, req.user.tenantId);
+  app.post('/api/v1/mp/coupons/:id/claim', auth, (req, res) => {
+    const tid = req.user.tenantId || String(req.headers['x-tenant-id'] || req.query.tenantId || 't_01');
+    const uid = req.user.openid || (req.user.phone ? 'ph_' + req.user.phone : req.user.id);
+    const c = db.prepare("SELECT * FROM coupons WHERE id=? AND tenant_id=? AND status='active'").get(req.params.id, tid);
     if (!c) return fail(res, '优惠券不存在', 404);
-    if (db.prepare('SELECT 1 FROM user_coupons WHERE coupon_id=? AND openid=?').get(c.id, req.user.openid))
+    if (db.prepare('SELECT 1 FROM user_coupons WHERE coupon_id=? AND openid=?').get(c.id, uid))
       return fail(res, '已领取该优惠券');
     const todayStr = fmt(new Date()).slice(0, 10);
     if (c.valid_to && todayStr > c.valid_to) return fail(res, '优惠券已过期');
@@ -91,7 +94,7 @@ module.exports = function couponRoutes(app, ctx) {
         genId('uc_'),
         c.id,
         c.tenant_id,
-        req.user.openid
+        uid
       );
       okClaim = true;
     });
@@ -99,14 +102,15 @@ module.exports = function couponRoutes(app, ctx) {
     if (!okClaim) return fail(res, '优惠券已领完');
     ok(res, { couponId: c.id });
   });
-  app.get('/api/v1/mp/my-coupons', auth, requireRole(R.USER), (req, res) => {
+  app.get('/api/v1/mp/my-coupons', auth, (req, res) => {
+    const uid = req.user.openid || (req.user.phone ? 'ph_' + req.user.phone : req.user.id);
     const list = db
       .prepare(
         `SELECT uc.*, c.name, c.type, c.threshold, c.amount, c.valid_from, c.valid_to
     FROM user_coupons uc JOIN coupons c ON c.id=uc.coupon_id
     WHERE uc.openid=? ORDER BY uc.claimed_at DESC`
       )
-      .all(req.user.openid);
+      .all(uid);
     ok(res, list.map(camel));
   });
 };

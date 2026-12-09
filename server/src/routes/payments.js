@@ -29,6 +29,7 @@ module.exports = function paymentRoutes(app, ctx) {
     PAYMENT_ADAPTERS,
     PAY_CHANNEL_LABEL,
     recordAudit,
+    emitOrderNotification,
     invRelease,
     invSell,
     payTxWrite,
@@ -169,6 +170,13 @@ module.exports = function paymentRoutes(app, ctx) {
     })();
     const paid = db.prepare('SELECT * FROM orders WHERE id=?').get(o.id);
     pushMessage('order_created', paid);
+    emitOrderNotification(paid, 'order_paid', {
+      fromStatus: 'pending_payment',
+      toStatus: paidStatus,
+      title: paidStatus === 'pending_activate' ? '服务订单支付成功 · 待激活' : '订单支付成功 · 待打单',
+      message: `${paid.patient_name || '患者'}已支付 ¥${Number(paid.total_amount).toFixed(2)}（${channelLabel}），请及时处理`,
+      actorName: req.user.name || paid.patient_name || ''
+    });
     trackEvent(o.tenant_id, 'payment_success', o.openid, {
       orderId: o.id,
       channel,
@@ -204,6 +212,13 @@ module.exports = function paymentRoutes(app, ctx) {
       payTxWrite(o, String(o.pay_channel || '').includes('支付宝') ? 'alipay' : 'wechat', 'closed', '', o.total_amount);
     });
     tx();
+    emitOrderNotification(o, 'order_cancelled', {
+      fromStatus: 'pending_payment',
+      toStatus: 'cancelled',
+      title: '订单已取消',
+      message: `订单 ${o.id}（${o.patient_name || '患者'}）已取消并释放预占库存`,
+      actorName: req.user.name || o.patient_name || ''
+    });
     ok(res, { id: o.id, status: 'cancelled' });
   });
 
@@ -249,6 +264,13 @@ module.exports = function paymentRoutes(app, ctx) {
         })();
         const paid = db.prepare('SELECT * FROM orders WHERE id=?').get(o.id);
         pushMessage('order_created', paid);
+        emitOrderNotification(paid, 'order_paid', {
+          fromStatus: 'pending_payment',
+          toStatus: paidStatus,
+          title: paidStatus === 'pending_activate' ? '服务订单支付成功 · 待激活' : '订单支付成功 · 待打单',
+          message: `${paid.patient_name || '患者'}微信支付 ¥${Number(paid.total_amount).toFixed(2)} 到账，请及时处理`,
+          actorName: '微信支付回调'
+        });
         trackEvent(o.tenant_id, 'payment_success', o.openid, { orderId: o.id, channel: 'wechat', amount: Number(o.total_amount) });
       }
     }
@@ -289,6 +311,23 @@ module.exports = function paymentRoutes(app, ctx) {
       });
       pushMessage('order_delivered', o);
     }
+    const advEventMap = {
+      printed: ['order_printed', '已打单 · 待配货', `订单 ${o.id} 已进入待配货环节`],
+      prepared: ['order_prepared', '配货完成 · 待指派', `订单 ${o.id} 已配货完成，等待指派配送员`],
+      delivering: ['order_delivering', '配送员已取货 · 配送中', `订单 ${o.id} 正在送往 ${o.dept_snapshot || ''} ${o.bed_no || ''}`],
+      delivered: ['order_delivered', '订单已送达', `订单 ${o.id} 已送达 ${o.dept_snapshot || ''} ${o.bed_no || ''}`],
+      completed: ['order_completed', '订单已完成 · 履约结束', `订单 ${o.id} 履约已全部完成`]
+    };
+    const advMeta = advEventMap[next];
+    if (advMeta) {
+      emitOrderNotification({ ...o, status: next }, advMeta[0], {
+        fromStatus: o.status,
+        toStatus: next,
+        title: advMeta[1],
+        message: advMeta[2],
+        actorName: req.user.name || ''
+      });
+    }
     ok(res, { id: o.id, status: next });
   });
 
@@ -313,6 +352,15 @@ module.exports = function paymentRoutes(app, ctx) {
       `${first ? '打印配货单' : '补打配货单'} ${o.id}，打印人 ${who}，时间 ${at}`,
       { before: { status: o.status }, after: { status: first ? 'printed' : o.status } }
     );
+    if (first) {
+      emitOrderNotification({ ...o, status: 'printed' }, 'order_printed', {
+        fromStatus: o.status,
+        toStatus: 'printed',
+        title: '已打印配货单 · 待配货',
+        message: `${who} 已打印配货单，进入配货环节`,
+        actorName: who
+      });
+    }
     ok(res, { id: o.id, status: first ? 'printed' : o.status, reprinted: !first, printedBy: who, printedAt: at });
   });
 
@@ -347,6 +395,16 @@ module.exports = function paymentRoutes(app, ctx) {
         : `指派配送员 ${rider.name}（${rider.id}）`,
       { before: { riderId: prevRider, status: o.status }, after: { riderId: rider.id, status: 'assigned' } }
     );
+    emitOrderNotification({ ...o, rider_id: rider.id, status: 'assigned' }, 'order_assigned', {
+      fromStatus: o.status,
+      toStatus: 'assigned',
+      riderId: rider.id,
+      title: reassign ? '订单已改派配送员' : '已指派配送员',
+      message: reassign
+        ? `已改派给配送员「${rider.name}」（原因：${reason}）`
+        : `已指派配送员「${rider.name}」负责配送至 ${o.dept_snapshot || ''} ${o.bed_no || ''}`,
+      actorName: req.user.name || ''
+    });
     ok(res, { id: o.id, riderId: rider.id, riderName: rider.name, status: 'assigned', reassigned: reassign });
   });
 
@@ -362,6 +420,14 @@ module.exports = function paymentRoutes(app, ctx) {
     recordAudit(req, 'order_reject', 'order', o.id, `配送员 ${req.user.name || req.user.id} 拒单，原因：${reason}`, {
       before: { riderId: o.rider_id, status: o.status },
       after: { riderId: '', status: 'prepared' }
+    });
+    emitOrderNotification({ ...o, rider_id: '', status: 'prepared' }, 'order_rejected', {
+      fromStatus: o.status,
+      toStatus: 'prepared',
+      riderId: o.rider_id,
+      title: '配送员拒单 · 退回待指派',
+      message: `配送员「${req.user.name || req.user.id}」拒单（原因：${reason}），请尽快重新指派`,
+      actorName: req.user.name || ''
     });
     ok(res, { id: o.id, status: 'prepared', rejected: true });
   });
