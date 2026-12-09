@@ -48,6 +48,8 @@ async function api(path, opt = {}) {
     await api('/auth/patient-login', { method: 'POST', body: { phone: '13900139000', name: '回归患者', appid: 'wx_yixian_demo' } })
   ).data?.token;
   check('五类角色登录', !!A && !!H && !!O && !!R && !!P);
+  const customHeaderMe = await fetch(B + '/auth/me', { headers: { 'X-CareNexus-Token': A } }).then(r => r.json());
+  check('自定义令牌头可鉴权', customHeaderMe.code === 0, 'code=' + customHeaderMe.code);
 
   // ---- 小程序统一手机号认证与新增售后/通知接口 ----
   const staffPhoneLogin = await api('/auth/phone-login', {

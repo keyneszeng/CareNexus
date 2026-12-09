@@ -79,7 +79,14 @@ function sign(payload) {
 }
 
 function auth(req, res, next) {
-  const h = req.headers.authorization || '';
+  // WorkBuddy 固定 HTTPS 代理会剥离 Authorization 头；小程序改用 X-CareNexus-Token 传递令牌。
+  // 标准 Bearer 头仍为首选，query token 仅用于 SSE 等无法设置请求头的场景。
+  const custom = req.headers['x-carenexus-token'] || '';
+  const queryToken = req.query && req.query.token ? String(req.query.token) : '';
+  const h =
+    req.headers.authorization ||
+    (custom ? 'Bearer ' + custom : '') ||
+    (queryToken ? 'Bearer ' + queryToken : '');
   if (!h.startsWith('Bearer ')) return res.status(401).json({ code: 401, message: '未登录', data: null });
   try {
     const decoded = jwt.verify(h.slice(7), SECRET);

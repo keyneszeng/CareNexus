@@ -72,7 +72,11 @@ App({
       'Content-Type': 'application/json',
       'X-Tenant-Id': g.tenantId || ''
     };
-    if (g.token) header.Authorization = 'Bearer ' + g.token;
+    if (g.token) {
+      header.Authorization = 'Bearer ' + g.token;
+      // WorkBuddy 固定 HTTPS 代理会剥离 Authorization；自定义头可透传到后端。
+      header['X-CareNexus-Token'] = g.token;
+    }
     wx.request({
       url: withShare(g.apiBase + path),
       method: method || 'GET',
