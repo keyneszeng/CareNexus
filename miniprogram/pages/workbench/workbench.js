@@ -53,8 +53,8 @@ const TABS = {
     { k: 'dash', n: '看板' },
     { k: 'products', n: '产品' },
     { k: 'orders', n: '订单' },
-    { k: 'returns', n: '退货' },
-    { k: 'config', n: '配置' },
+    { k: 'returns', n: '售后' },
+    { k: 'more', n: '管理' },
     { k: 'me', n: '我的' }
   ]
 };
@@ -97,6 +97,60 @@ Page({
     showAddrModal: false,
     addrBed: '',
     addrHome: '',
+    showProductDetail: false,
+    detailProduct: null,
+    detailQty: 1,
+    detailIsFav: false,
+    floatX: 0,
+    floatY: 0,
+    floatReady: false,
+    // 员工工作台（对齐 Web 端）
+    staffNotifOn: true,
+    staffNotifLatestId: 0,
+    staffNotifBanner: null,
+    adminTenants: [],
+    adminTenantIdx: 0,
+    dashCampusOptions: [{ id: '', name: '全部院区' }],
+    dashCampusIdx: 0,
+    dashKpi: null,
+    dashCampusesSummary: [],
+    dashTenantSummary: [],
+    dashTrend7: [],
+    dashCatShare: [],
+    prodKeyword: '',
+    prodStatusFilter: 'all',
+    filteredAdminProducts: [],
+    showCreateProd: false,
+    cpName: '',
+    cpSku: '',
+    cpCategory: '日常护理',
+    cpPrice: '',
+    cpStock: '50',
+    cpSpec: '',
+    orderKeyword: '',
+    adminOrderFilter: 'all',
+    filteredAdminOrders: [],
+    afterSalesTab: 'returns',
+    adminInvoices: [],
+    adminReviews: [],
+    handleInvTarget: null,
+    handleInvNo: '',
+    handleInvUrl: '',
+    handleInvNote: '',
+    replyRevTarget: null,
+    replyRevText: '',
+    morePanel: '',
+    adminRidersManage: [],
+    adminExceptions: [],
+    adminAnnouncements: [],
+    showCreateAnn: false,
+    annTitle: '',
+    annContent: '',
+    annLevel: 'normal',
+    adminCoupons: [],
+    adminServiceOrders: [],
+    adminStaffList: [],
+    adminAuditLogs: [],
     config: null,
     tabs: [],
     tab: '',
@@ -164,7 +218,8 @@ Page({
       dash: '📈',
       products: '📦',
       returns: '↩',
-      config: '⚙'
+      config: '⚙',
+      more: '⊞'
     },
     categoryTabs: ['住院必需', '药食同源', '康复保健', '日用百货', '食品饮料', '水果鲜花', '快递到家'],
     categoryTab: '住院必需',
@@ -246,10 +301,77 @@ Page({
     countdown: 0
   },
 
+  onHide() {
+    this.stopStaffNotifPoll();
+  },
+  onUnload() {
+    this.stopStaffNotifPoll();
+  },
+
   onShow() {
     const scale = app.globalData.fontScale || 1;
     this.setData({ fontScale: scale, fontScalePct: Math.round(scale * 100) });
+    this.initFloatNoticePos();
     this.init();
+  },
+
+  initFloatNoticePos() {
+    if (this.data.floatReady) return;
+    let winW = 375, winH = 667, safeTop = 24;
+    try {
+      const info = typeof wx.getWindowInfo === 'function' ? wx.getWindowInfo() : wx.getSystemInfoSync();
+      winW = info.windowWidth || 375;
+      winH = info.windowHeight || 667;
+      safeTop = (info.safeArea && info.safeArea.top) || info.statusBarHeight || 24;
+    } catch (e) {}
+    this._winInfo = { winW, winH, safeTop };
+    const saved = wx.getStorageSync('float_notice_pos');
+    const minX = 6, maxX = Math.max(minX, winW - 76);
+    const minY = safeTop + 56, maxY = Math.max(minY, winH - 135);
+    const x = saved && Number.isFinite(Number(saved.x)) ? Math.min(maxX, Math.max(minX, Number(saved.x))) : maxX;
+    const y = saved && Number.isFinite(Number(saved.y)) ? Math.min(maxY, Math.max(minY, Number(saved.y))) : Math.max(minY, winH - 168);
+    this.setData({ floatX: Math.round(x), floatY: Math.round(y), floatReady: true });
+  },
+
+  onNoticeTouchStart(e) {
+    const t = e.touches && e.touches[0];
+    if (!t) return;
+    this._noticeDrag = {
+      startX: t.clientX,
+      startY: t.clientY,
+      origX: this.data.floatX,
+      origY: this.data.floatY,
+      moved: false
+    };
+  },
+
+  onNoticeTouchMove(e) {
+    const t = e.touches && e.touches[0];
+    const d = this._noticeDrag;
+    if (!t || !d) return;
+    const dx = t.clientX - d.startX;
+    const dy = t.clientY - d.startY;
+    if (Math.abs(dx) > 5 || Math.abs(dy) > 5) d.moved = true;
+    const wi = this._winInfo || { winW: 375, winH: 667, safeTop: 24 };
+    const minX = 6, maxX = Math.max(minX, wi.winW - 76);
+    const minY = wi.safeTop + 56, maxY = Math.max(minY, wi.winH - 135);
+    const nx = Math.round(Math.min(maxX, Math.max(minX, d.origX + dx)));
+    const ny = Math.round(Math.min(maxY, Math.max(minY, d.origY + dy)));
+    this.setData({ floatX: nx, floatY: ny });
+  },
+
+  onNoticeTouchEnd() {
+    if (this._noticeDrag && this._noticeDrag.moved) {
+      wx.setStorageSync('float_notice_pos', { x: this.data.floatX, y: this.data.floatY });
+      this._suppressNoticeTap = true;
+      setTimeout(() => { this._suppressNoticeTap = false; }, 120);
+    }
+    this._noticeDrag = null;
+  },
+
+  onNoticeFloatTap() {
+    if (this._suppressNoticeTap) return;
+    this.showNoticeTip();
   },
 
   onFontScaleChange(e) {
@@ -392,6 +514,17 @@ Page({
         departmentId: (departments[0] || {}).id || '',
         bedSelected: !!(this.data.ckFloor && this.data.ckRoom && this.data.ckBedNo)
       });
+      this.setData({ dashCampusOptions: [{ id: '', name: '全部院区' }].concat(campuses) });
+      if (viewMode === 'staff') {
+        const savedNotif = wx.getStorageSync('mp_order_notif_enabled');
+        const notifOn = savedNotif === '' || savedNotif === undefined ? true : !!savedNotif;
+        this.setData({ staffNotifOn: notifOn });
+        if (role === 'platform_admin') this.loadAdminTenants();
+        if (notifOn) this.startStaffNotifPoll();
+        else this.stopStaffNotifPoll();
+      } else {
+        this.stopStaffNotifPoll();
+      }
       this.loadTab(this.data.tab);
     });
   },
@@ -413,7 +546,8 @@ Page({
       if (tab === 'dash') this.loadDash();
       if (tab === 'products') this.loadAdminProducts();
       if (tab === 'orders') this.loadAdminOrders();
-      if (tab === 'returns') this.loadAdminReturns();
+      if (tab === 'returns') this.loadAfterSalesTab();
+      if (tab === 'more' && this.data.morePanel) this.loadMorePanelData(this.data.morePanel);
     }
   },
 
@@ -894,41 +1028,211 @@ Page({
     this.loadProducts();
   },
 
+  findProductById(id) {
+    if (!id) return null;
+    const fromAll = (this.data.allProducts || []).find(x => x.id === id);
+    if (fromAll) return fromAll;
+    const fromList = (this.data.products || []).find(x => x.id === id);
+    if (fromList) return fromList;
+    const recoList = (this.data.recommend && this.data.recommend.products) || [];
+    const rp = recoList.find(x => x.id === id);
+    if (!rp) return null;
+    return Object.assign({
+      qty: 0,
+      stock: Number(rp.stock) || 99,
+      saleable: rp.saleable !== false,
+      soldOut: rp.saleable === false,
+      priceText: Number(rp.price || 0).toFixed(2),
+      spec: rp.spec || '标准规格',
+      category: rp.category || '院内优选',
+      refundPolicy: rp.refundPolicy || '未拆封可退',
+      deliveryTagText: rp.deliveryTagText || '支持院内配送'
+    }, rp);
+  },
+
   onProductTap(e) {
-    const pid = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
-    if (pid) {
-      const fps = (wx.getStorageSync('mall_footprints') || []).filter(x => x !== pid);
-      fps.unshift(pid);
-      wx.setStorageSync('mall_footprints', fps.slice(0, 50));
-      this.setData({ 'meStats.footprint': Math.min(fps.length, 50) });
-    }
-    const id = e.currentTarget.dataset.id;
+    const id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
     if (!id) return;
+    const fps = (wx.getStorageSync('mall_footprints') || []).filter(x => x !== id);
+    fps.unshift(id);
+    wx.setStorageSync('mall_footprints', fps.slice(0, 50));
+    const favs = wx.getStorageSync('mall_favs') || [];
+    const prod = this.findProductById(id);
+    this.setData({ 'meStats.footprint': Math.min(fps.length, 50) });
     this.track('product_click', { productId: id, source: this.data.scene === '全部' ? 'list' : 'category' });
+    if (!prod) return;
+    const inCart = (this.data.cart || []).find(c => c.productId === id);
+    this.setData({
+      showProductDetail: true,
+      detailProduct: Object.assign({}, prod, {
+        priceText: prod.priceText || Number(prod.price || 0).toFixed(2),
+        inCartQty: inCart ? inCart.qty : (prod.qty || 0)
+      }),
+      detailQty: 1,
+      detailIsFav: favs.indexOf(id) >= 0
+    });
+  },
+
+  noop() {},
+
+  closeProductDetail() {
+    this.setData({ showProductDetail: false, detailProduct: null });
+  },
+
+  toggleFavDetail() {
+    const p = this.data.detailProduct;
+    if (!p) return;
+    let favs = wx.getStorageSync('mall_favs') || [];
+    const exists = favs.indexOf(p.id) >= 0;
+    if (exists) favs = favs.filter(x => x !== p.id);
+    else favs.unshift(p.id);
+    wx.setStorageSync('mall_favs', favs);
+    this.setData({ detailIsFav: !exists, 'meStats.fav': favs.length });
+    wx.showToast({ title: exists ? '已取消收藏' : '已加入收藏夹', icon: 'none' });
+  },
+
+  changeDetailQty(e) {
+    const delta = Number(e.currentTarget.dataset.delta || 0);
+    const p = this.data.detailProduct;
+    if (!p) return;
+    const maxStock = Math.max(1, Number(p.stock) || 99);
+    const next = Math.min(maxStock, Math.max(1, (Number(this.data.detailQty) || 1) + delta));
+    if (delta > 0 && next === this.data.detailQty && next >= maxStock) {
+      wx.showToast({ title: '库存仅剩 ' + maxStock + ' 件', icon: 'none' });
+    }
+    this.setData({ detailQty: next });
+  },
+
+  addDetailToCart() {
+    const p = this.data.detailProduct;
+    if (!p) return;
+    const ok = this.setProductQty(p.id, (p.inCartQty || 0) + (Number(this.data.detailQty) || 1), p);
+    if (ok) {
+      wx.showToast({ title: '已加入购物车', icon: 'success' });
+      this.closeProductDetail();
+    }
+  },
+
+  buyNowFromDetail() {
+    const p = this.data.detailProduct;
+    if (!p) return;
+    const ok = this.setProductQty(p.id, Math.max(1, (p.inCartQty || 0) + (Number(this.data.detailQty) || 1)), p);
+    if (ok) {
+      this.closeProductDetail();
+      this.openCheckout();
+    }
+  },
+
+  setProductQty(id, targetQty, fallbackProd) {
+    const p = this.findProductById(id) || fallbackProd;
+    if (!p) return false;
+    const next = Math.max(0, Number(targetQty) || 0);
+    if (next > 0 && p.saleable === false) {
+      wx.showToast({ title: p.unavailableReason || '本病区暂不可配送', icon: 'none' });
+      return false;
+    }
+    if (next > Number(p.stock || 0)) {
+      wx.showToast({ title: '库存仅剩 ' + p.stock + ' 件', icon: 'none' });
+      return false;
+    }
+    const allProducts = (this.data.allProducts || []).map(x => (x.id === id ? Object.assign({}, x, { qty: next }) : x));
+    const products = (this.data.products || []).map(x => (x.id === id ? Object.assign({}, x, { qty: next }) : x));
+    const cartMap = {};
+    (this.data.cart || []).forEach(c => { cartMap[c.productId] = Object.assign({}, c); });
+    if (next > 0) {
+      cartMap[id] = {
+        productId: p.id,
+        name: p.name,
+        spec: p.spec || '',
+        imageUrl: p.imageUrl || '',
+        price: Number(p.price || 0),
+        priceText: Number(p.price || 0).toFixed(2),
+        qty: next,
+        stock: Number(p.stock || 99),
+        subtotalText: (Number(p.price || 0) * next).toFixed(2)
+      };
+    } else {
+      delete cartMap[id];
+    }
+    const cart = Object.keys(cartMap).map(k => cartMap[k]);
+    this.setData({ allProducts });
+    this.recalc(products, cart);
+    if (this.data.detailProduct && this.data.detailProduct.id === id) {
+      this.setData({ 'detailProduct.inCartQty': next });
+    }
+    return true;
   },
 
   changeQty(e) {
     const { id, delta } = e.currentTarget.dataset;
-    const p = this.data.products.find(x => x.id === id);
-    if (!p) return;
-    if (!p.saleable) {
-      wx.showToast({ title: p.unavailableReason || '本病区暂不可配送', icon: 'none' });
-      return;
-    }
-    const next = p.qty + Number(delta);
-    if (next > p.stock) {
-      wx.showToast({ title: '库存仅剩 ' + p.stock + ' 件', icon: 'none' });
-      return;
-    }
-    const products = this.data.products.map(x => (x.id === id ? Object.assign({}, x, { qty: Math.max(0, next) }) : x));
-    const cart = products.filter(x => x.qty > 0).map(x => ({ productId: x.id, name: x.name, price: x.price, qty: x.qty }));
-    this.recalc(products, cart);
-    if (Number(delta) > 0)
+    const cur = (this.data.cart || []).find(c => c.productId === id);
+    const p = this.findProductById(id);
+    const curQty = cur ? cur.qty : (p ? p.qty : 0);
+    const next = curQty + Number(delta);
+    const ok = this.setProductQty(id, next, p);
+    if (ok && Number(delta) > 0) {
       this.track('add_to_cart', {
         productId: id,
         qty: Number(delta),
         departmentId: (this.data.departments[this.data.deptIdx] || {}).id || ''
       });
+    }
+  },
+
+  changeCartQty(e) {
+    const { id, delta } = e.currentTarget.dataset;
+    const cur = (this.data.cart || []).find(c => c.productId === id);
+    if (!cur) return;
+    const next = cur.qty + Number(delta);
+    if (next <= 0) {
+      wx.showModal({
+        title: '移除商品',
+        content: '确定从购物车删除「' + cur.name + '」吗？',
+        confirmColor: '#dc2626',
+        success: r => {
+          if (r.confirm) {
+            this.setProductQty(id, 0);
+            wx.showToast({ title: '已删除', icon: 'none' });
+          }
+        }
+      });
+      return;
+    }
+    this.setProductQty(id, next);
+  },
+
+  removeCartItem(e) {
+    const id = e.currentTarget.dataset.id;
+    const cur = (this.data.cart || []).find(c => c.productId === id);
+    if (!cur) return;
+    wx.showModal({
+      title: '删除商品',
+      content: '确定从购物车删除「' + cur.name + '」吗？',
+      confirmColor: '#dc2626',
+      success: r => {
+        if (r.confirm) {
+          this.setProductQty(id, 0);
+          wx.showToast({ title: '已删除', icon: 'none' });
+        }
+      }
+    });
+  },
+
+  clearCart() {
+    if (!this.data.cart || !this.data.cart.length) return;
+    wx.showModal({
+      title: '清空购物车',
+      content: '确定清空当前购物车内的全部商品吗？',
+      confirmColor: '#dc2626',
+      success: r => {
+        if (!r.confirm) return;
+        const allProducts = (this.data.allProducts || []).map(x => Object.assign({}, x, { qty: 0 }));
+        const products = (this.data.products || []).map(x => Object.assign({}, x, { qty: 0 }));
+        this.setData({ allProducts });
+        this.recalc(products, []);
+        wx.showToast({ title: '购物车已清空', icon: 'none' });
+      }
+    });
   },
 
   // 购物车中全部商品都支持的配送方式才可选，避免用户选了被后端拒绝
@@ -1462,84 +1766,585 @@ Page({
     });
   },
 
-  // ================= 管理端 =================
+  // ================= 管理端（与 Web 管理端核心能力对齐） =================
+  startStaffNotifPoll() {
+    this.stopStaffNotifPoll();
+    const poll = () => {
+      if (this.data.viewMode !== 'staff' || !this.data.staffNotifOn) return;
+      const afterId = this.data.staffNotifLatestId || 0;
+      app.api('/orders/notifications?afterId=' + afterId + '&limit=10', 'GET', {}, res => {
+        if (res.code !== 0 || !res.data) return;
+        const items = res.data.items || [];
+        const latestId = Number(res.data.latestId) || afterId;
+        if (afterId === 0) {
+          this.setData({ staffNotifLatestId: latestId });
+        } else if (items.length > 0) {
+          this.setData({ staffNotifLatestId: latestId, staffNotifBanner: items[0] });
+          wx.vibrateShort && wx.vibrateShort({ type: 'medium' });
+        }
+      });
+    };
+    poll();
+    this._staffNotifTimer = setInterval(poll, 8000);
+  },
+
+  stopStaffNotifPoll() {
+    if (this._staffNotifTimer) {
+      clearInterval(this._staffNotifTimer);
+      this._staffNotifTimer = null;
+    }
+  },
+
+  toggleStaffNotif() {
+    const next = !this.data.staffNotifOn;
+    wx.setStorageSync('mp_order_notif_enabled', next);
+    this.setData({ staffNotifOn: next, staffNotifBanner: next ? this.data.staffNotifBanner : null });
+    if (next) {
+      this.startStaffNotifPoll();
+      wx.showToast({ title: '已开启订单履约实时提醒', icon: 'none' });
+    } else {
+      this.stopStaffNotifPoll();
+      wx.showToast({ title: '已关闭订单履约实时提醒', icon: 'none' });
+    }
+  },
+
+  dismissStaffNotif() {
+    this.setData({ staffNotifBanner: null });
+  },
+
+  goNotifOrder() {
+    const nextTab = this.data.role === 'rider' ? 'tasks' : 'orders';
+    this.setData({ staffNotifBanner: null, tab: nextTab });
+    this.loadTab(nextTab);
+  },
+
+  loadAdminTenants() {
+    app.api('/tenants', 'GET', {}, res => {
+      if (res.code !== 0) return;
+      const list = [{ id: 'ALL', name: '全部医院租户' }].concat(
+        (res.data || []).map(t => ({ id: t.id, name: t.name }))
+      );
+      const curTid = app.globalData.tenantId || 'ALL';
+      const idx = Math.max(0, list.findIndex(t => t.id === curTid));
+      this.setData({ adminTenants: list, adminTenantIdx: idx });
+    });
+  },
+
+  onAdminTenantChange(e) {
+    const idx = Number(e.detail.value) || 0;
+    const item = this.data.adminTenants[idx];
+    if (!item) return;
+    app.globalData.tenantId = item.id;
+    this.setData({ adminTenantIdx: idx, dashCampusIdx: 0 });
+    this.loadTab(this.data.tab);
+  },
+
+  onDashCampusChange(e) {
+    const idx = Number(e.detail.value) || 0;
+    this.setData({ dashCampusIdx: idx });
+    this.loadDash();
+  },
+
   loadDash() {
-    app.api('/dashboard', 'GET', {}, res => {
-      if (res.code !== 0) {
-        wx.showToast({ title: res.message, icon: 'none' });
-        return;
-      }
+    const opts = this.data.dashCampusOptions || [{ id: '', name: '全部院区' }];
+    const picked = opts[this.data.dashCampusIdx] || { id: '' };
+    const cq = picked.id ? '?campusId=' + encodeURIComponent(picked.id) : '';
+    app.api('/dashboard' + cq, 'GET', {}, res => {
+      if (res.code !== 0) return;
       const d = res.data;
       this.setData({
         dash: Object.assign({}, d, {
-          netText: Number(d.netRevenue).toFixed(2),
-          todayText: Number(d.todayRevenue).toFixed(2),
-          refundText: Number(d.refundedTotal).toFixed(2)
+          netText: Number(d.netRevenue || 0).toFixed(2),
+          todayText: Number(d.todayRevenue || 0).toFixed(2),
+          refundText: Number(d.refundedTotal || 0).toFixed(2)
         })
       });
     });
+    app.api('/dashboard/kpi-metrics' + cq, 'GET', {}, res => {
+      if (res.code !== 0 || !res.data) return;
+      const k = res.data;
+      const defs = k.definitions || [];
+      const findDef = key => (defs.find(x => x.key === key) || {}).value || '-';
+      const trend = (k.trend || k.trend7d || []).map(x => {
+        const amt = Number(x.sales !== undefined ? x.sales : x.revenue || 0);
+        return {
+          date: String(x.date || '').slice(5),
+          revenue: amt.toFixed(2),
+          orders: Number(x.orders || 0),
+          rawRev: amt
+        };
+      });
+      const maxRev = Math.max(1, ...trend.map(x => x.rawRev));
+      trend.forEach(x => { x.pct = Math.max(4, Math.round((x.rawRev / maxRev) * 100)); });
+      const cats = (k.categories || k.categoryShare || []).slice(0, 6).map(c => ({
+        category: c.name || c.category || '其他',
+        revenue: Number(c.amount !== undefined ? c.amount : c.revenue || 0).toFixed(2),
+        ratio: Number(c.pct !== undefined ? c.pct : c.ratio || 0).toFixed(1)
+      }));
+      this.setData({
+        dashKpi: {
+          aov: String(findDef('aov')).replace(/^¥/, ''),
+          payRate: String(findDef('fulfillmentRate')).replace(/%$/, ''),
+          returnRate: String(findDef('refundRate')).replace(/%$/, '')
+        },
+        dashTrend7: trend,
+        dashCatShare: cats
+      });
+    });
+    const isTenantLevel = this.data.role === 'platform_admin' && (!app.globalData.tenantId || app.globalData.tenantId === 'ALL');
+    if (isTenantLevel) {
+      app.api('/tenants', 'GET', {}, res => {
+        if (res.code !== 0) return;
+        const rows = (res.data || []).map(t => Object.assign({}, t, {
+          netText: Number(t.netRevenue || t.revenue || 0).toFixed(2),
+          todayText: Number(t.todayRevenue || 0).toFixed(2),
+          orders: Number(t.orders || t.orderCount || 0)
+        }));
+        this.setData({ dashTenantSummary: rows, dashCampusesSummary: [] });
+      });
+    } else if (!picked.id) {
+      app.api('/dashboard/campuses-summary', 'GET', {}, res => {
+        if (res.code !== 0 || !res.data) return;
+        const d = res.data;
+        const rows = (Array.isArray(d) ? d : d.items || d.campuses || []).map(r => Object.assign({}, r, {
+          netText: Number(r.netRevenue || r.revenue || 0).toFixed(2),
+          todayText: Number(r.todayRevenue || 0).toFixed(2),
+          orders: Number(r.orderCount || r.orders || 0)
+        }));
+        this.setData({ dashTenantSummary: [], dashCampusesSummary: rows });
+      });
+    } else {
+      this.setData({ dashTenantSummary: [], dashCampusesSummary: [] });
+    }
+  },
+
+  filterAdminProducts(list, kw, st) {
+    const q = String(kw !== undefined ? kw : this.data.prodKeyword || '').trim().toLowerCase();
+    const f = st !== undefined ? st : this.data.prodStatusFilter || 'all';
+    return (list || this.data.adminProducts || []).filter(p => {
+      if (f === 'on_sale' && p.status !== 'on_sale') return false;
+      if (f === 'off_shelf' && p.status !== 'off_shelf') return false;
+      if (f === 'low_stock' && Number(p.stock) > 15) return false;
+      if (q && !(String(p.name || '').toLowerCase().includes(q) || String(p.sku || '').toLowerCase().includes(q) || String(p.category || '').toLowerCase().includes(q))) {
+        return false;
+      }
+      return true;
+    });
+  },
+
+  onProdKeyword(e) {
+    const kw = e.detail.value;
+    this.setData({ prodKeyword: kw, filteredAdminProducts: this.filterAdminProducts(this.data.adminProducts, kw, this.data.prodStatusFilter) });
+  },
+
+  setProdStatusFilter(e) {
+    const st = e.currentTarget.dataset.st || 'all';
+    this.setData({ prodStatusFilter: st, filteredAdminProducts: this.filterAdminProducts(this.data.adminProducts, this.data.prodKeyword, st) });
   },
 
   loadAdminProducts() {
     app.api('/products', 'GET', {}, res => {
-      if (res.code !== 0) {
-        wx.showToast({ title: res.message, icon: 'none' });
-        return;
-      }
+      if (res.code !== 0) return;
+      const list = (res.data || []).map(p =>
+        Object.assign({}, p, {
+          priceText: Number(p.price || 0).toFixed(2),
+          listingCount: (p.listings || []).length,
+          statusLabel: p.status === 'off_shelf' ? '已下架' : '在售'
+        })
+      );
       this.setData({
-        adminProducts: (res.data || []).map(p =>
-          Object.assign({}, p, {
-            priceText: Number(p.price).toFixed(2),
-            listingCount: (p.listings || []).length
-          })
-        )
+        adminProducts: list,
+        filteredAdminProducts: this.filterAdminProducts(list, this.data.prodKeyword, this.data.prodStatusFilter)
       });
     });
   },
 
-  loadAdminOrders() {
-    app.api('/orders', 'GET', {}, res => {
+  toggleProductStatus(e) {
+    const id = e.currentTarget.dataset.id;
+    const cur = this.data.adminProducts.find(x => x.id === id);
+    if (!cur) return;
+    const nextStatus = cur.status === 'off_shelf' ? 'on_sale' : 'off_shelf';
+    app.api('/products/' + id, 'PATCH', { status: nextStatus }, res => {
       if (res.code !== 0) {
-        wx.showToast({ title: res.message, icon: 'none' });
+        wx.showToast({ title: res.message || '操作失败', icon: 'none' });
         return;
       }
-      this.setData({ adminOrders: (res.data || []).map(decorateOrder) });
+      wx.showToast({ title: nextStatus === 'on_sale' ? '已上架' : '已下架', icon: 'success' });
+      this.loadAdminProducts();
+    });
+  },
+
+  deleteAdminProduct(e) {
+    const id = e.currentTarget.dataset.id;
+    const cur = this.data.adminProducts.find(x => x.id === id);
+    if (!cur) return;
+    wx.showModal({
+      title: '删除已下架商品',
+      content: '确定永久删除「' + cur.name + '」吗？此操作不可撤销。',
+      confirmColor: '#dc2626',
+      success: r => {
+        if (!r.confirm) return;
+        app.api('/products/' + id, 'DELETE', {}, res => {
+          if (res.code !== 0) {
+            wx.showToast({ title: res.message || '删除失败', icon: 'none' });
+            return;
+          }
+          wx.showToast({ title: '已删除商品', icon: 'success' });
+          this.loadAdminProducts();
+        });
+      }
+    });
+  },
+
+  openCreateProd() {
+    this.setData({ showCreateProd: true, cpName: '', cpSku: '', cpCategory: '日常护理', cpPrice: '', cpStock: '50', cpSpec: '' });
+  },
+  closeCreateProd() {
+    this.setData({ showCreateProd: false });
+  },
+  onCpName(e) { this.setData({ cpName: e.detail.value }); },
+  onCpSku(e) { this.setData({ cpSku: e.detail.value }); },
+  onCpCategory(e) { this.setData({ cpCategory: e.detail.value }); },
+  onCpPrice(e) { this.setData({ cpPrice: e.detail.value }); },
+  onCpStock(e) { this.setData({ cpStock: e.detail.value }); },
+  onCpSpec(e) { this.setData({ cpSpec: e.detail.value }); },
+  submitCreateProd() {
+    const { cpName, cpSku, cpCategory, cpPrice, cpStock, cpSpec } = this.data;
+    if (!cpName.trim() || !cpSku.trim()) {
+      wx.showToast({ title: '请填写商品名称与 SKU', icon: 'none' });
+      return;
+    }
+    const targetCampus = (this.data.dashCampuses || []).find(c => !this.data.dashCampusId || c.id === this.data.dashCampusId) || (this.data.dashCampuses || [])[0];
+    const autoListings = targetCampus && Array.isArray(targetCampus.departments)
+      ? targetCampus.departments.map(d => ({ campusId: targetCampus.id, departmentId: d.id }))
+      : [];
+    app.api('/products', 'POST', {
+      name: cpName.trim(),
+      sku: cpSku.trim(),
+      category: cpCategory.trim() || '日常护理',
+      spec: cpSpec.trim() || '标准规格',
+      price: Number(cpPrice) || 0,
+      stock: parseInt(cpStock, 10) || 0,
+      deliveryModes: ['bed', 'pickup'],
+      listings: autoListings
+    }, res => {
+      if (res.code !== 0) {
+        wx.showToast({ title: res.message || '新增失败', icon: 'none' });
+        return;
+      }
+      wx.showToast({ title: '商品已新增', icon: 'success' });
+      this.setData({ showCreateProd: false });
+      this.loadAdminProducts();
+    });
+  },
+
+  filterAdminOrders(list, kw, st) {
+    const q = String(kw !== undefined ? kw : this.data.orderKeyword || '').trim().toLowerCase();
+    const f = st !== undefined ? st : this.data.adminOrderFilter || 'all';
+    return (list || this.data.adminOrders || []).filter(o => {
+      if (f !== 'all' && o.status !== f) return false;
+      if (q && !(String(o.id || '').toLowerCase().includes(q) || String(o.patientName || '').toLowerCase().includes(q) || String(o.bedNo || '').toLowerCase().includes(q) || String(o.contactPhone || '').includes(q))) {
+        return false;
+      }
+      return true;
+    });
+  },
+
+  onOrderKeyword(e) {
+    const kw = e.detail.value;
+    this.setData({ orderKeyword: kw, filteredAdminOrders: this.filterAdminOrders(this.data.adminOrders, kw, this.data.adminOrderFilter) });
+  },
+
+  setAdminOrderFilter(e) {
+    const st = e.currentTarget.dataset.st || 'all';
+    this.setData({ adminOrderFilter: st, filteredAdminOrders: this.filterAdminOrders(this.data.adminOrders, this.data.orderKeyword, st) });
+  },
+
+  loadAdminOrders() {
+    app.api('/orders', 'GET', {}, res => {
+      if (res.code === 0) {
+        const list = (res.data || []).map(decorateOrder);
+        this.setData({
+          adminOrders: list,
+          filteredAdminOrders: this.filterAdminOrders(list, this.data.orderKeyword, this.data.adminOrderFilter)
+        });
+      }
     });
     app.api('/riders', 'GET', {}, res => {
       if (res.code === 0) this.setData({ riders: res.data || [] });
     });
   },
 
-  loadAdminReturns() {
-    app.api('/returns', 'GET', {}, res => {
+  autoAssignRider(e) {
+    const id = e.currentTarget.dataset.id;
+    app.api('/orders/' + id + '/auto-assign', 'POST', {}, res => {
       if (res.code !== 0) {
-        wx.showToast({ title: res.message, icon: 'none' });
+        wx.showToast({ title: res.message || '智能派单失败', icon: 'none' });
         return;
       }
-      this.setData({ adminReturns: (res.data || []).map(decorateReturn) });
+      wx.showToast({ title: '已智能派单：' + ((res.data && res.data.riderName) || '成功'), icon: 'success' });
+      this.loadAdminOrders();
     });
   },
 
-  setStatusFilter(e) {
-    this.setData({ statusFilter: e.currentTarget.dataset.s });
+  reportOrderException(e) {
+    const id = e.currentTarget.dataset.id;
+    const opts = [
+      { label: '配送超时 / 联系不上患者', type: 'overdue' },
+      { label: '商品缺货需协调', type: 'out_of_stock' },
+      { label: '商品错发需更换', type: 'wrong_item' },
+      { label: '包装或商品破损', type: 'damaged' },
+      { label: '商品丢件需核实', type: 'lost' }
+    ];
+    wx.showActionSheet({
+      itemList: opts.map(o => o.label),
+      success: r => {
+        const chosen = opts[r.tapIndex];
+        app.api('/order-exceptions', 'POST', { orderId: id, exceptionType: chosen.type, note: chosen.label }, res => {
+          if (res.code !== 0) {
+            wx.showToast({ title: res.message || '上报失败', icon: 'none' });
+            return;
+          }
+          wx.showToast({ title: '异常工单已上报', icon: 'success' });
+        });
+      }
+    });
+  },
+
+  switchAfterSalesTab(e) {
+    const sub = e.currentTarget.dataset.sub || 'returns';
+    this.setData({ afterSalesTab: sub });
+    this.loadAfterSalesTab(sub);
+  },
+
+  loadAfterSalesTab(sub) {
+    const cur = sub || this.data.afterSalesTab || 'returns';
+    if (cur === 'returns') this.loadAdminReturns();
+    else if (cur === 'invoices') this.loadAdminInvoices();
+    else if (cur === 'reviews') this.loadAdminReviews();
+  },
+
+  loadAdminReturns() {
+    app.api('/returns', 'GET', {}, res => {
+      if (res.code === 0) this.setData({ adminReturns: (res.data || []).map(decorateReturn) });
+    });
+  },
+
+  loadAdminInvoices() {
+    app.api('/after-sales/invoices', 'GET', {}, res => {
+      if (res.code !== 0) return;
+      const stMap = { pending: '待开具', issued: '已开具', rejected: '已驳回' };
+      const clsMap = { pending: 'amber', issued: 'emerald', rejected: 'rose' };
+      this.setData({
+        adminInvoices: (res.data || []).map(inv => Object.assign({}, inv, {
+          statusLabel: stMap[inv.status] || inv.status,
+          statusCls: clsMap[inv.status] || 'slate',
+          amountText: Number(inv.amount || 0).toFixed(2)
+        }))
+      });
+    });
+  },
+
+  openHandleInvoice(e) {
+    const id = e.currentTarget.dataset.id;
+    const inv = this.data.adminInvoices.find(x => x.id === id);
+    if (!inv) return;
+    this.setData({
+      handleInvTarget: inv,
+      handleInvNo: inv.invoiceNo || '',
+      handleInvUrl: inv.invoiceUrl || '',
+      handleInvNote: inv.handleNote || ''
+    });
+  },
+  closeHandleInvoice() { this.setData({ handleInvTarget: null }); },
+  onHandleInvNo(e) { this.setData({ handleInvNo: e.detail.value }); },
+  onHandleInvUrl(e) { this.setData({ handleInvUrl: e.detail.value }); },
+  onHandleInvNote(e) { this.setData({ handleInvNote: e.detail.value }); },
+  submitHandleInvoice(e) {
+    const action = e.currentTarget.dataset.act;
+    const inv = this.data.handleInvTarget;
+    if (!inv) return;
+    if (action === 'issue' && !this.data.handleInvNo.trim()) {
+      wx.showToast({ title: '请填写电子发票号码', icon: 'none' });
+      return;
+    }
+    if (action === 'reject' && !this.data.handleInvNote.trim()) {
+      wx.showToast({ title: '请填写驳回原因', icon: 'none' });
+      return;
+    }
+    app.api('/after-sales/invoices/' + inv.id + '/handle', 'POST', {
+      action,
+      invoiceNo: this.data.handleInvNo.trim(),
+      invoiceUrl: this.data.handleInvUrl.trim(),
+      handleNote: this.data.handleInvNote.trim()
+    }, res => {
+      if (res.code !== 0) {
+        wx.showToast({ title: res.message || '处理失败', icon: 'none' });
+        return;
+      }
+      wx.showToast({ title: action === 'issue' ? '发票已开具' : '已驳回申请', icon: 'success' });
+      this.setData({ handleInvTarget: null });
+      this.loadAdminInvoices();
+    });
+  },
+
+  loadAdminReviews() {
+    app.api('/after-sales/reviews', 'GET', {}, res => {
+      if (res.code === 0) this.setData({ adminReviews: res.data || [] });
+    });
+  },
+
+  openReplyReview(e) {
+    const id = e.currentTarget.dataset.id;
+    const rev = this.data.adminReviews.find(x => x.id === id);
+    if (!rev) return;
+    this.setData({ replyRevTarget: rev, replyRevText: rev.reply || '' });
+  },
+  closeReplyReview() { this.setData({ replyRevTarget: null }); },
+  onReplyRevText(e) { this.setData({ replyRevText: e.detail.value }); },
+  submitReplyReview() {
+    const rev = this.data.replyRevTarget;
+    if (!rev || !this.data.replyRevText.trim()) {
+      wx.showToast({ title: '请填写回复内容', icon: 'none' });
+      return;
+    }
+    app.api('/after-sales/reviews/' + rev.id + '/reply', 'POST', { reply: this.data.replyRevText.trim() }, res => {
+      if (res.code !== 0) {
+        wx.showToast({ title: res.message || '回复失败', icon: 'none' });
+        return;
+      }
+      wx.showToast({ title: '已提交商家回复', icon: 'success' });
+      this.setData({ replyRevTarget: null });
+      this.loadAdminReviews();
+    });
+  },
+
+  toggleReviewVisible(e) {
+    const id = e.currentTarget.dataset.id;
+    const rev = this.data.adminReviews.find(x => x.id === id);
+    if (!rev) return;
+    const nextStatus = rev.status === 'hidden' ? 'published' : 'hidden';
+    app.api('/after-sales/reviews/' + id + '/reply', 'POST', { status: nextStatus }, res => {
+      if (res.code !== 0) {
+        wx.showToast({ title: res.message || '操作失败', icon: 'none' });
+        return;
+      }
+      wx.showToast({ title: nextStatus === 'hidden' ? '已隐藏评价' : '已恢复展示', icon: 'success' });
+      this.loadAdminReviews();
+    });
+  },
+
+  openMorePanel(e) {
+    const panel = e.currentTarget.dataset.panel;
+    this.setData({ morePanel: panel });
+    this.loadMorePanelData(panel);
+  },
+
+  backMoreHub() {
+    this.setData({ morePanel: '' });
+  },
+
+  loadMorePanelData(panel) {
+    if (panel === 'riders') {
+      app.api('/riders/manage', 'GET', {}, res => {
+        if (res.code === 0) this.setData({ adminRidersManage: res.data || [] });
+      });
+      app.api('/order-exceptions', 'GET', {}, res => {
+        if (res.code === 0) this.setData({ adminExceptions: res.data || [] });
+      });
+    } else if (panel === 'announcements') {
+      app.api('/announcements', 'GET', {}, res => {
+        if (res.code === 0) this.setData({ adminAnnouncements: res.data || [] });
+      });
+    } else if (panel === 'coupons') {
+      app.api('/coupons', 'GET', {}, res => {
+        if (res.code === 0) this.setData({ adminCoupons: res.data || [] });
+      });
+    } else if (panel === 'service') {
+      app.api('/service/orders', 'GET', {}, res => {
+        if (res.code === 0) this.setData({ adminServiceOrders: (res.data || []).map(decorateOrder) });
+      });
+    } else if (panel === 'staff') {
+      app.api('/staff', 'GET', {}, res => {
+        if (res.code === 0) this.setData({ adminStaffList: res.data || [] });
+      });
+    } else if (panel === 'audit') {
+      app.api('/audit-logs', 'GET', {}, res => {
+        if (res.code === 0) this.setData({ adminAuditLogs: (res.data || []).slice(0, 60) });
+      });
+    }
+  },
+
+  openCreateAnn() { this.setData({ showCreateAnn: true, annTitle: '', annContent: '', annLevel: 'normal' }); },
+  closeCreateAnn() { this.setData({ showCreateAnn: false }); },
+  onAnnTitle(e) { this.setData({ annTitle: e.detail.value }); },
+  onAnnContent(e) { this.setData({ annContent: e.detail.value }); },
+  onAnnLevel(e) { this.setData({ annLevel: e.currentTarget.dataset.lv }); },
+  submitCreateAnn() {
+    if (!this.data.annTitle.trim() || !this.data.annContent.trim()) {
+      wx.showToast({ title: '请填写公告标题与内容', icon: 'none' });
+      return;
+    }
+    app.api('/announcements', 'POST', {
+      title: this.data.annTitle.trim(),
+      content: this.data.annContent.trim(),
+      level: this.data.annLevel,
+      status: 'active'
+    }, res => {
+      if (res.code !== 0) {
+        wx.showToast({ title: res.message || '发布失败', icon: 'none' });
+        return;
+      }
+      wx.showToast({ title: '公告已发布', icon: 'success' });
+      this.setData({ showCreateAnn: false });
+      this.loadMorePanelData('announcements');
+    });
+  },
+
+  deleteAnn(e) {
+    const id = e.currentTarget.dataset.id;
+    app.api('/announcements/' + id, 'DELETE', {}, res => {
+      if (res.code !== 0) {
+        wx.showToast({ title: res.message || '删除失败', icon: 'none' });
+        return;
+      }
+      wx.showToast({ title: '已删除公告', icon: 'success' });
+      this.loadMorePanelData('announcements');
+    });
+  },
+
+  toggleCouponStatus(e) {
+    const id = e.currentTarget.dataset.id;
+    const cur = this.data.adminCoupons.find(c => c.id === id);
+    if (!cur) return;
+    const next = cur.status === 'active' ? 'inactive' : 'active';
+    app.api('/coupons/' + id, 'PATCH', { status: next }, res => {
+      if (res.code !== 0) {
+        wx.showToast({ title: res.message || '操作失败', icon: 'none' });
+        return;
+      }
+      wx.showToast({ title: next === 'active' ? '优惠券已启用' : '优惠券已停用', icon: 'success' });
+      this.loadMorePanelData('coupons');
+    });
   },
 
   assignRider(e) {
     const id = e.currentTarget.dataset.id;
     const riders = this.data.riders;
     if (!riders.length) {
-      wx.showToast({ title: '本院暂无可用配送员', icon: 'none' });
+      wx.showToast({ title: '暂无可用配送员', icon: 'none' });
       return;
     }
     wx.showActionSheet({
       itemList: riders.map(r => r.name + '（' + r.phone + '）'),
       success: r => {
-        app.api('/orders/' + id + '/assign', 'POST', { riderId: riders[r.tapIndex].id }, res => {
+        const rider = riders[r.tapIndex];
+        app.api('/orders/' + id + '/assign', 'POST', { riderId: rider.id }, res => {
           if (res.code !== 0) {
             wx.showToast({ title: res.message, icon: 'none' });
             return;
           }
-          wx.showToast({ title: '已指派', icon: 'success' });
+          wx.showToast({ title: '已指派给 ' + rider.name, icon: 'success' });
           this.loadAdminOrders();
         });
       }
@@ -1553,21 +2358,38 @@ Page({
         wx.showToast({ title: res.message, icon: 'none' });
         return;
       }
-      wx.showToast({ title: '已打印并进入配货', icon: 'success' });
+      wx.showToast({ title: '配货单已发送打印', icon: 'success' });
       this.loadAdminOrders();
     });
   },
 
   returnAction(e) {
     const { id, act } = e.currentTarget.dataset;
-    app.api('/returns/' + id + '/' + act, 'POST', {}, res => {
-      if (res.code !== 0) {
-        wx.showToast({ title: res.message, icon: 'none' });
-        return;
-      }
-      wx.showToast({ title: '操作成功', icon: 'success' });
-      this.loadAdminReturns();
-    });
+    const submit = payload => {
+      app.api('/returns/' + id + '/' + act, 'POST', payload, res => {
+        if (res.code !== 0) {
+          wx.showToast({ title: res.message, icon: 'none' });
+          return;
+        }
+        wx.showToast({ title: '操作成功', icon: 'success' });
+        this.loadAdminReturns();
+      });
+    };
+    if (act === 'approve' || act === 'reject') {
+      const isApprove = act === 'approve';
+      wx.showModal({
+        title: isApprove ? '审批同意退货退款' : '驳回退货申请',
+        editable: true,
+        placeholderText: isApprove ? '请输入退款审核原因（必填）' : '请输入驳回原因',
+        success: r => {
+          if (!r.confirm) return;
+          const note = String(r.content || '').trim() || (isApprove ? '核实符合售后条件，同意退货退款' : '经核实不符合退货条件');
+          submit(isApprove ? { approveReason: note } : { rejectReason: note });
+        }
+      });
+      return;
+    }
+    submit({});
   },
 
   openRestock(e) {
@@ -1576,7 +2398,6 @@ Page({
     if (!p) return;
     this.setData({ restockTarget: p, restockQty: '20', restockNote: '' });
   },
-
   closeRestock() {
     this.setData({ restockTarget: null });
   },
@@ -1586,20 +2407,21 @@ Page({
   onRestockNote(e) {
     this.setData({ restockNote: e.detail.value });
   },
-
   submitRestock() {
-    const d = this.data;
-    const qty = parseInt(d.restockQty, 10);
+    const p = this.data.restockTarget;
+    if (!p) return;
+    const qty = parseInt(this.data.restockQty, 10);
     if (!Number.isInteger(qty) || qty <= 0) {
-      wx.showToast({ title: '补货数量必须为正整数', icon: 'none' });
+      wx.showToast({ title: '请输入正整数数量', icon: 'none' });
       return;
     }
-    app.api('/products/' + d.restockTarget.id + '/restock', 'POST', { qty, note: d.restockNote }, res => {
+    const fallbackCampusId = this.data.dashCampusId || (p.listings && p.listings[0] && p.listings[0].campusId) || ((this.data.dashCampuses || [])[0] && this.data.dashCampuses[0].id) || '';
+    app.api('/products/' + p.id + '/restock', 'POST', { qty, note: this.data.restockNote, campusId: fallbackCampusId }, res => {
       if (res.code !== 0) {
         wx.showToast({ title: res.message, icon: 'none' });
         return;
       }
-      wx.showToast({ title: '补货成功', icon: 'success' });
+      wx.showToast({ title: '入库成功', icon: 'success' });
       this.setData({ restockTarget: null });
       this.loadAdminProducts();
     });
@@ -1611,21 +2433,13 @@ Page({
   onFeeFree(e) {
     this.setData({ feeFree: e.detail.value });
   },
-
   saveFee() {
-    const b = Number(this.data.feeBase),
-      f = Number(this.data.feeFree);
-    if (!Number.isFinite(b) || b < 0 || !Number.isFinite(f) || f < 0) {
-      wx.showToast({ title: '配送费配置必须是非负数字', icon: 'none' });
-      return;
-    }
-    app.api('/tenant/delivery-fee', 'PATCH', { baseFee: b, freeThreshold: f }, res => {
+    app.api('/tenant/delivery-fee', 'PATCH', { baseFee: Number(this.data.feeBase), freeThreshold: Number(this.data.feeFree) }, res => {
       if (res.code !== 0) {
         wx.showToast({ title: res.message, icon: 'none' });
         return;
       }
       wx.showToast({ title: '配送费规则已保存', icon: 'success' });
-      this.init();
     });
   },
 
