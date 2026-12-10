@@ -3,6 +3,8 @@
  * 认证与登录领域路由。
  * 由 core 层注入依赖；业务行为与原单体入口保持一致。
  */
+const { DEMO_MODE } = require('../config');
+
 module.exports = function authRoutes(app, ctx) {
   const { db, fmt, verifyPassword, R, ok, fail, sign, auth } = ctx;
 
@@ -41,8 +43,15 @@ module.exports = function authRoutes(app, ctx) {
   function verifySmsCode(phone, smsCode) {
     if (!smsCode) return { ok: false, message: '请输入短信验证码' };
     const row = db.prepare('SELECT * FROM sms_codes WHERE phone=?').get(String(phone));
-    if (!row || row.code !== String(smsCode).trim()) return { ok: false, message: '短信验证码不正确' };
+    if (!row) return { ok: false, message: '短信验证码不正确' };
     if (Number(row.expires_at) < Date.now()) return { ok: false, message: '短信验证码已过期，请重新获取' };
+    if (row.code !== String(smsCode).trim()) {
+      // 生产环境：输错一次即作废，防止 6 位验证码被暴力枚举
+      if (!DEMO_MODE) db.prepare('DELETE FROM sms_codes WHERE phone=?').run(String(phone));
+      return { ok: false, message: '短信验证码不正确' };
+    }
+    // 生产环境：验证码一次性使用
+    if (!DEMO_MODE) db.prepare('DELETE FROM sms_codes WHERE phone=?').run(String(phone));
     return { ok: true };
   }
 
@@ -80,19 +89,69 @@ module.exports = function authRoutes(app, ctx) {
     if (isAccountLocked(String(phone).trim())) return fail(res, '连续登录失败已达 5 次，账号已临时锁定 15 分钟（FR-SEC-002）', 429);
     const pa = db.prepare('SELECT * FROM platform_accounts WHERE phone=?').get(String(phone).trim());
     if (pa) {
-      if (!verifyPassword(password, pa.password)) { recordLogin(req, { accountId: pa.id, phone: pa.phone, role: R.PLATFORM, success: 0, message: '密码错误' }); return fail(res, '账号或密码错误', 401); }
-      const token = sign({ type: 'platform', id: pa.id, role: R.PLATFORM, name: pa.name, phone: pa.phone, openid: 'ph_' + pa.phone, tenantId: '', isStaff: true });
+      if (!verifyPassword(password, pa.password)) {
+        recordLogin(req, { accountId: pa.id, phone: pa.phone, role: R.PLATFORM, success: 0, message: '密码错误' });
+        return fail(res, '账号或密码错误', 401);
+      }
+      const token = sign({
+        type: 'platform',
+        id: pa.id,
+        role: R.PLATFORM,
+        name: pa.name,
+        phone: pa.phone,
+        openid: 'ph_' + pa.phone,
+        tenantId: '',
+        isStaff: true
+      });
       recordLogin(req, { accountId: pa.id, phone: pa.phone, role: R.PLATFORM, success: 1, message: '登录成功' });
-      return ok(res, { token, user: { id: pa.id, name: pa.name, phone: pa.phone, role: R.PLATFORM, staffRole: R.PLATFORM, isStaff: true, openid: 'ph_' + pa.phone, tenantId: '', scopes: [] } });
+      return ok(res, {
+        token,
+        user: {
+          id: pa.id,
+          name: pa.name,
+          phone: pa.phone,
+          role: R.PLATFORM,
+          staffRole: R.PLATFORM,
+          isStaff: true,
+          openid: 'ph_' + pa.phone,
+          tenantId: '',
+          scopes: []
+        }
+      });
     }
     const s = db.prepare('SELECT * FROM staff WHERE phone=?').get(String(phone).trim());
     if (!s) return fail(res, '该手机号不在白名单，无法登录', 401);
     if (s.status !== 'active') return fail(res, '该账号已停用，请联系医院管理员', 401);
-    if (!verifyPassword(password, s.password)) { recordLogin(req, { tenantId: s.tenant_id, accountId: s.id, phone: s.phone, role: s.role, success: 0, message: '密码错误' }); return fail(res, '账号或密码错误', 401); }
+    if (!verifyPassword(password, s.password)) {
+      recordLogin(req, { tenantId: s.tenant_id, accountId: s.id, phone: s.phone, role: s.role, success: 0, message: '密码错误' });
+      return fail(res, '账号或密码错误', 401);
+    }
     const scopes = db.prepare('SELECT campus_id campusId, department_id departmentId FROM staff_scopes WHERE staff_id=?').all(s.id);
-    const token = sign({ type: 'staff', id: s.id, role: s.role, name: s.name, phone: s.phone, openid: 'ph_' + s.phone, tenantId: s.tenant_id, isStaff: true });
+    const token = sign({
+      type: 'staff',
+      id: s.id,
+      role: s.role,
+      name: s.name,
+      phone: s.phone,
+      openid: 'ph_' + s.phone,
+      tenantId: s.tenant_id,
+      isStaff: true
+    });
     recordLogin(req, { tenantId: s.tenant_id, accountId: s.id, phone: s.phone, role: s.role, success: 1, message: '登录成功' });
-    ok(res, { token, user: { id: s.id, name: s.name, phone: s.phone, role: s.role, staffRole: s.role, isStaff: true, openid: 'ph_' + s.phone, tenantId: s.tenant_id, scopes } });
+    ok(res, {
+      token,
+      user: {
+        id: s.id,
+        name: s.name,
+        phone: s.phone,
+        role: s.role,
+        staffRole: s.role,
+        isStaff: true,
+        openid: 'ph_' + s.phone,
+        tenantId: s.tenant_id,
+        scopes
+      }
+    });
   });
 
   // 微信小程序统一手机号认证：手机号作为唯一系统关联认证，自动识别普通用户与医院工作人员
@@ -153,7 +212,7 @@ module.exports = function authRoutes(app, ctx) {
     const s = db.prepare('SELECT * FROM staff WHERE phone=?').get(phone);
     const crossTenantStaff = !!(s && appid && s.tenant_id && s.tenant_id !== t.id);
     const crossHomeTenantName = crossTenantStaff
-      ? (db.prepare('SELECT name FROM tenants WHERE id=?').get(s.tenant_id)?.name || '所属医院')
+      ? db.prepare('SELECT name FROM tenants WHERE id=?').get(s.tenant_id)?.name || '所属医院'
       : '';
     if (s && !crossTenantStaff) {
       if (s.status !== 'active') return fail(res, '该工作人员账号已停用，请联系医院管理员', 401);
@@ -192,7 +251,7 @@ module.exports = function authRoutes(app, ctx) {
       }
     }
     const existing = db.prepare('SELECT * FROM patients WHERE openid=?').get(openid);
-    const displayName = String(name || '').trim() || (existing && (existing.patient_name || existing.nickname)) || ('用户' + phone.slice(-4));
+    const displayName = String(name || '').trim() || (existing && (existing.patient_name || existing.nickname)) || '用户' + phone.slice(-4);
     db.prepare(
       `INSERT INTO patients (openid,tenant_id,nickname,patient_name,phone,last_login_at)
        VALUES (?,?,?,?,?,?)

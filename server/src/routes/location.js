@@ -3,6 +3,8 @@
  * 定位与院区匹配领域路由。
  * 由 core 层注入依赖；业务行为与原单体入口保持一致。
  */
+const { DEMO_MODE } = require('../config');
+
 module.exports = function locationRoutes(app, ctx) {
   const {
     db,
@@ -65,9 +67,12 @@ module.exports = function locationRoutes(app, ctx) {
       } catch (e) {
         return fail(res, '微信接口调用失败', 500);
       }
-    } else {
+    } else if (DEMO_MODE) {
       // 演示模式：未配置 AppID/Secret 时使用固定 openid，便于本地联调
       openid = 'wx_demo_patient';
+    } else {
+      // 生产环境不允许所有患者共用同一个 openid（会互相看到订单与地址）
+      return fail(res, '微信登录未配置（WECHAT_APPID / WECHAT_SECRET）', 503);
     }
 
     const rawLat = latitude !== undefined && latitude !== null && String(latitude).trim() !== '';
@@ -97,27 +102,41 @@ module.exports = function locationRoutes(app, ctx) {
   app.post('/api/v1/auth/sms/send', (req, res) => {
     const { phone } = req.body || {};
     if (!phone || !/^1\d{10}$/.test(String(phone))) return fail(res, '手机号格式不正确');
-    // 演示环境未接入短信网关：所有白名单账号初始密码 123456，演练验证码固定 654321。
-    // 接入真实短信通道后改为网关下发，并移除响应中的 demoCode。
+    const TTL = 5 * 60 * 1000;
+    // 同一手机号 60 秒内只能发送一次（由上次过期时间反推发送时间）
+    const prev = db.prepare('SELECT expires_at FROM sms_codes WHERE phone=?').get(String(phone));
+    if (!DEMO_MODE && prev && Number(prev.expires_at) - TTL > Date.now() - 60 * 1000) {
+      return fail(res, '验证码发送过于频繁，请 60 秒后重试', 429);
+    }
+    if (!DEMO_MODE) {
+      // 生产环境必须经真实短信网关下发；网关接入前拒绝服务，绝不在响应中回传验证码。
+      // 接入网关时：生成 crypto.randomInt(100000, 1000000) 的随机码，写入 sms_codes 后调用网关发送。
+      return fail(res, '短信通道未接入，请使用微信手机号一键登录或账号密码登录', 503);
+    }
+    // 演示环境（DEMO_MODE / DEMO_PATIENT_LOGIN=true）：演练验证码固定 654321 并回传，便于联调
     const code = '654321';
     db.prepare(
       'INSERT INTO sms_codes (phone,code,expires_at) VALUES (?,?,?) ON CONFLICT(phone) DO UPDATE SET code=excluded.code, expires_at=excluded.expires_at'
-    ).run(String(phone), code, Date.now() + 5 * 60 * 1000);
-    // 演示环境直接回传验证码；生产接入真实短信网关后应移除 demoCode
+    ).run(String(phone), code, Date.now() + TTL);
     ok(res, { sent: true, expiresIn: 300, demoCode: code });
   });
 
   app.post('/api/v1/auth/password', auth, requireRole(...STAFF_ROLES), (req, res) => {
     const { oldPassword, newPassword, smsCode } = req.body || {};
     if (!oldPassword || !newPassword || !smsCode) return fail(res, '请完整填写原密码、新密码与验证码');
-    if (!/^(?=.*[A-Za-z])(?=.*\d).{8,32}$/.test(String(newPassword))) return fail(res, '新密码需为 8–32 位且同时包含字母与数字（FR-SEC-002）');
+    if (!/^(?=.*[A-Za-z])(?=.*\d).{8,32}$/.test(String(newPassword)))
+      return fail(res, '新密码需为 8–32 位且同时包含字母与数字（FR-SEC-002）');
     const table = req.user.type === 'platform' ? 'platform_accounts' : 'staff';
     const row = db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(req.user.id);
     if (!row) return fail(res, '账号不存在', 404);
     if (!verifyPassword(oldPassword, row.password)) return fail(res, '原密码不正确');
     const sms = db.prepare('SELECT * FROM sms_codes WHERE phone=?').get(req.user.phone);
-    if (!sms || sms.code !== String(smsCode)) return fail(res, '短信验证码不正确');
+    if (!sms) return fail(res, '短信验证码不正确');
     if (sms.expires_at < Date.now()) return fail(res, '短信验证码已过期');
+    if (sms.code !== String(smsCode).trim()) {
+      if (!DEMO_MODE) db.prepare('DELETE FROM sms_codes WHERE phone=?').run(req.user.phone);
+      return fail(res, '短信验证码不正确');
+    }
     db.prepare(`UPDATE ${table} SET password=? WHERE id=?`).run(hashPassword(newPassword), req.user.id);
     db.prepare('DELETE FROM sms_codes WHERE phone=?').run(req.user.phone);
     ok(res, { changed: true });

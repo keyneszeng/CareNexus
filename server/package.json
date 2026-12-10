@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "dev": "DEMO_PATIENT_LOGIN=true node index.js",
+    "dev": "node -e \"process.env.DEMO_PATIENT_LOGIN='true';require('./index.js')\"",
     "test": "node --test test/*.test.js"
   },
   "keywords": [],

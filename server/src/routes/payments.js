@@ -3,6 +3,8 @@
  * 支付领域路由。
  * 由 core 层注入依赖；业务行为与原单体入口保持一致。
  */
+const { DEMO_MODE } = require('../config');
+
 module.exports = function paymentRoutes(app, ctx) {
   const {
     db,
@@ -225,6 +227,10 @@ module.exports = function paymentRoutes(app, ctx) {
   // 微信支付异步回调：验签 + 解密 + 幂等更新
   app.post('/api/v1/payments/notify', (req, res) => {
     const raw = req.rawBody || '';
+    if (!WXPAY.platformPublicKey && !DEMO_MODE) {
+      // 生产环境缺少微信平台公钥时一律拒绝，绝不接受未验签的支付回调
+      return res.status(401).json({ code: 'FAIL', message: '未配置微信平台公钥，拒绝未验签回调' });
+    }
     if (WXPAY.platformPublicKey) {
       const ok2 = verifyNotifySignature(
         req.headers['wechatpay-timestamp'],
