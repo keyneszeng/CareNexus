@@ -3,6 +3,8 @@ export type Role = 'platform_admin' | 'hospital_admin' | 'ops_admin' | 'rider' |
 export interface Scope {
   campusId: string;
   departmentId: string;
+  campusName?: string;
+  departmentName?: string;
 }
 
 export interface User {
@@ -83,7 +85,15 @@ export interface GrantMatrix {
   targets: GrantTarget[];
   targetId: string;
   targetName: string;
-  modules: { key: string; label: string; readEnabled: boolean; writeEnabled: boolean; inherited: boolean; grantableRead?: boolean; grantableWrite?: boolean }[];
+  modules: {
+    key: string;
+    label: string;
+    readEnabled: boolean;
+    writeEnabled: boolean;
+    inherited: boolean;
+    grantableRead?: boolean;
+    grantableWrite?: boolean;
+  }[];
   canManage: boolean;
 }
 export interface CampusManageItem {
@@ -424,6 +434,8 @@ export interface DeptPerf {
   deptId: string;
   deptName: string;
   campusId: string;
+  campusName?: string;
+  tenantName?: string;
   orderCnt: number;
   gmv: number;
   refundAmt: number;
@@ -581,7 +593,16 @@ export interface PurchaseOrder {
   operator: string;
   note: string;
   createdAt: string;
-  items: { id: number; productId: string; productName: string; sku?: string; spec?: string; qty: number; unitCost: number; amount: number }[];
+  items: {
+    id: number;
+    productId: string;
+    productName: string;
+    sku?: string;
+    spec?: string;
+    qty: number;
+    unitCost: number;
+    amount: number;
+  }[];
 }
 export interface StockCheck {
   id: string;

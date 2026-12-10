@@ -43,7 +43,16 @@ module.exports = function productRoutes(app, ctx) {
       ...camel(p),
       price: Number(p.price),
       deliveryModes: normalizeDeliveryModes(p.delivery_modes),
-      listings: db.prepare('SELECT campus_id campusId, department_id departmentId FROM product_listings WHERE product_id=?').all(p.id)
+      listings: db
+        .prepare(
+          `SELECT pl.campus_id campusId, pl.department_id departmentId,
+                  COALESCE(c.name,'') campusName, COALESCE(d.name,'') departmentName
+           FROM product_listings pl
+           LEFT JOIN campuses c ON c.id=pl.campus_id
+           LEFT JOIN departments d ON d.id=pl.department_id
+           WHERE pl.product_id=?`
+        )
+        .all(p.id)
     }));
   }
 
@@ -102,7 +111,10 @@ module.exports = function productRoutes(app, ctx) {
     const name = String(b.name || '').trim(),
       sku = String(b.sku || '').trim();
     if (!name || !sku) return fail(res, '请填写商品名称与 SKU');
-    const fwHits = db.prepare('SELECT word FROM forbidden_words WHERE tenant_id=?').all(req.tid).filter(w => w.word && (`${name} ${b.spec || ''}`).includes(w.word));
+    const fwHits = db
+      .prepare('SELECT word FROM forbidden_words WHERE tenant_id=?')
+      .all(req.tid)
+      .filter(w => w.word && `${name} ${b.spec || ''}`.includes(w.word));
     if (fwHits.length) return fail(res, `商品标题或规格命中医疗禁用词：${fwHits.map(h => h.word).join('、')}`);
     if (db.prepare('SELECT 1 FROM products WHERE tenant_id=? AND sku=?').get(req.tid, sku)) return fail(res, '该租户下 SKU 已存在');
     const barcode = String(b.barcode || '').trim();
@@ -233,7 +245,10 @@ module.exports = function productRoutes(app, ctx) {
     }
     const nextName = b.name ? String(b.name).trim() : p.name;
     const nextSpec = b.spec !== undefined ? String(b.spec) : p.spec;
-    const patchFwHits = db.prepare('SELECT word FROM forbidden_words WHERE tenant_id=?').all(p.tenant_id).filter(w => w.word && (`${nextName} ${nextSpec}`).includes(w.word));
+    const patchFwHits = db
+      .prepare('SELECT word FROM forbidden_words WHERE tenant_id=?')
+      .all(p.tenant_id)
+      .filter(w => w.word && `${nextName} ${nextSpec}`.includes(w.word));
     if (patchFwHits.length) return fail(res, `商品标题或规格命中医疗禁用词：${patchFwHits.map(h => h.word).join('、')}`);
     db.prepare(
       'UPDATE products SET name=?,category=?,spec=?,price=?,cost_price=?,stock=?,status=?,category_id=?,qualification_no=?,cert_expire_at=?,barcode=?,off_shelf_reason=?,image_url=?,delivery_modes=? WHERE id=?'
@@ -247,9 +262,9 @@ module.exports = function productRoutes(app, ctx) {
       status,
       categoryId,
       qualificationNo,
-      b.certExpireAt !== undefined ? String(b.certExpireAt) : (p.cert_expire_at || ''),
-      b.barcode !== undefined ? String(b.barcode) : (p.barcode || ''),
-      b.offShelfReason !== undefined ? String(b.offShelfReason) : (p.off_shelf_reason || ''),
+      b.certExpireAt !== undefined ? String(b.certExpireAt) : p.cert_expire_at || '',
+      b.barcode !== undefined ? String(b.barcode) : p.barcode || '',
+      b.offShelfReason !== undefined ? String(b.offShelfReason) : p.off_shelf_reason || '',
       b.imageUrl !== undefined ? String(b.imageUrl) : p.image_url,
       JSON.stringify(deliveryModes),
       p.id
@@ -445,9 +460,7 @@ module.exports = function productRoutes(app, ctx) {
     const code = String(req.query.barcode || req.query.code || '').trim();
     if (!code) return fail(res, '请提供条码或 SKU');
     const tc = tenantClause(req.tid);
-    const p = db
-      .prepare(`SELECT * FROM products WHERE (barcode=? OR sku=?) ${tc.sql} LIMIT 1`)
-      .get(code, code, ...tc.args);
+    const p = db.prepare(`SELECT * FROM products WHERE (barcode=? OR sku=?) ${tc.sql} LIMIT 1`).get(code, code, ...tc.args);
     if (!p) return fail(res, `未找到条码/SKU「${code}」对应的商品`, 404);
     ok(res, withListings([p])[0]);
   });

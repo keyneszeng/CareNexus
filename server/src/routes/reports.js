@@ -23,13 +23,28 @@ module.exports = function reportRoutes(app, ctx) {
       : '';
     const scopeArgs = sc ? [...sc.departmentIds] : [];
 
-    // 科室名称以 departments.name 为准（历史 dept_snapshot 可能为空或存代号），报表与 CSV 统一显示全称
+    // 科室与院区名称均以主数据表 name 为准（历史快照或全平台视图下前端无单租户 config 时也能显示中文全称）
     const deptMetaRows = db
-      .prepare(
-        `SELECT id,name,code FROM departments WHERE 1=1${req.tid === 'ALL' ? '' : ' AND tenant_id=?'}`
-      )
+      .prepare(`SELECT id,name,code,campus_id FROM departments WHERE 1=1${req.tid === 'ALL' ? '' : ' AND tenant_id=?'}`)
       .all(...(req.tid === 'ALL' ? [] : [req.tid]));
     const deptMeta = new Map(deptMetaRows.map(d => [d.id, d]));
+
+    const campusMetaRows = db
+      .prepare(
+        `SELECT c.id, c.name, c.tenant_id tenantId, t.name tenantName
+         FROM campuses c LEFT JOIN tenants t ON t.id=c.tenant_id
+         WHERE 1=1${req.tid === 'ALL' ? '' : ' AND c.tenant_id=?'}
+         ORDER BY c.tenant_id, c.id`
+      )
+      .all(...(req.tid === 'ALL' ? [] : [req.tid]));
+    const campusMeta = new Map(campusMetaRows.map(c => [c.id, c]));
+    const visibleCampuses = (sc ? campusMetaRows.filter(c => sc.campusIds.includes(c.id)) : campusMetaRows).map(c => ({
+      id: c.id,
+      name: req.tid === 'ALL' && c.tenantName ? `${c.tenantName} · ${c.name}` : c.name,
+      rawName: c.name,
+      tenantId: c.tenantId,
+      tenantName: c.tenantName || ''
+    }));
 
     const gmvRows = db
       .prepare(
@@ -86,14 +101,16 @@ module.exports = function reportRoutes(app, ctx) {
         const sealed = db
           .prepare('SELECT sealed FROM dept_perf_month WHERE tenant_id=? AND dept_id=? AND stat_month=?')
           .get(req.tid === 'ALL' ? '' : req.tid, r.deptId, month);
+        const meta = deptMeta.get(r.deptId);
+        const resolvedCampusId = r.campusId || meta?.campus_id || '';
+        const cMeta = campusMeta.get(resolvedCampusId);
+        const snapshot = r.deptName && r.deptName !== r.deptId && r.deptName !== meta?.code ? r.deptName : '';
         return {
           deptId: r.deptId,
-          deptName: (() => {
-            const meta = deptMeta.get(r.deptId);
-            const snapshot = r.deptName && r.deptName !== r.deptId && r.deptName !== meta?.code ? r.deptName : '';
-            return meta?.name || snapshot || r.deptId;
-          })(),
-          campusId: r.campusId,
+          deptName: meta?.name || snapshot || r.deptId,
+          campusId: resolvedCampusId,
+          campusName: cMeta?.name || resolvedCampusId,
+          tenantName: cMeta?.tenantName || '',
           orderCnt: r.orderCnt,
           gmv,
           refundAmt: refund,
@@ -108,6 +125,7 @@ module.exports = function reportRoutes(app, ctx) {
     ok(res, {
       month,
       list,
+      campuses: visibleCampuses,
       pointsRate: 1,
       note: '归属按收货病区；金额为商品实付不含配送费；退款冲减发生月；返还对象为科室活动经费，不是个人'
     });

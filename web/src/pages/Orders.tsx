@@ -2,8 +2,20 @@ import { useEffect, useState } from 'react';
 import { api, money } from '../api';
 import { Order, PrintData, Rider, TenantConfig, deliveryModeText } from '../types';
 import { ORDER_STEPS, stepMeta } from '../theme';
-import { BTN, Empty, INPUT, LABEL, Modal, Tag, toast } from '../ui';
+import { BTN, CARD, Empty, INPUT, LABEL, Modal, Tag, toast } from '../ui';
 import { printInHiddenFrame } from '../print';
+
+const STATUS_STRIPE: Record<string, string> = {
+  pending_payment: 'border-l-amber-400',
+  pending_print: 'border-l-amber-500',
+  printed: 'border-l-sky-500',
+  prepared: 'border-l-indigo-500',
+  assigned: 'border-l-purple-500',
+  delivering: 'border-l-blue-600',
+  delivered: 'border-l-teal-500',
+  completed: 'border-l-emerald-500',
+  cancelled: 'border-l-slate-300'
+};
 
 export default function Orders({
   user,
@@ -37,7 +49,13 @@ export default function Orders({
   const [picked, setPicked] = useState<Record<string, string>>({});
   // 每笔订单售后：开具发票 / 订单评价
   const [invOrder, setInvOrder] = useState<Order | null>(null);
-  const [invForm, setInvForm] = useState({ invoiceType: 'personal' as 'personal' | 'enterprise', title: '', taxNo: '', email: '', remark: '' });
+  const [invForm, setInvForm] = useState({
+    invoiceType: 'personal' as 'personal' | 'enterprise',
+    title: '',
+    taxNo: '',
+    email: '',
+    remark: ''
+  });
   const [revOrder, setRevOrder] = useState<Order | null>(null);
   const [revForm, setRevForm] = useState({ rating: 5, content: '' });
 
@@ -122,7 +140,9 @@ export default function Orders({
   };
 
   const autoAssign = async (id: string) => {
-    const j = await api<{ riderName: string; activeLoad: number; maxLoad: number }>(`/orders/${id}/auto-assign`, { method: 'POST' });
+    const j = await api<{ riderName: string; activeLoad: number; maxLoad: number }>(`/orders/${id}/auto-assign`, {
+      method: 'POST'
+    });
     if (j.code !== 0) {
       toast(j.message, 'error');
       return;
@@ -144,7 +164,6 @@ export default function Orders({
   const confirmPrint = async () => {
     if (!printData) return;
     const copies = config?.printCopies || 1;
-    // 先真正打印配货单，打印对话框关闭后再推进到待配货
     printInHiddenFrame(printData, copies, async () => {
       const j = await api(`/orders/${printOrderId}/print-and-advance`, { method: 'POST', body: {} });
       if (j.code !== 0) {
@@ -173,90 +192,138 @@ export default function Orders({
 
   return (
     <div className="space-y-4 animate-fade-in">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-bold text-slate-900">{isManager ? '订单七步履约调度中心' : '我的配送任务'}</h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            {isManager
-              ? '严格顺序流转：打印配货单 → 配货完成 → 指派配送员 → 取货配送 → 送达 → 完成'
-              : '仅显示指派给你的订单，可推进取货、送达与完成'}
-          </p>
+      {/* L1 顶部调度指挥卡 + L2 内嵌流水线状态槽 */}
+      <div className={`${CARD} !p-4 sm:!px-5 space-y-3.5`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shrink-0">
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.9}>
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M8.25 18.75a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 01-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 00-3.213-9.193 2.056 2.056 0 00-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 00-10.026 0 1.106 1.106 0 00-.987 1.106v7.635m12-6.677v6.677m0 4.5v-4.5m0 0h-12"
+                />
+              </svg>
+            </div>
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900 tracking-tight">
+                {isManager ? '订单七步履约调度中心' : '我的配送任务'}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {isManager
+                  ? '严格顺序流转：打印配货单 → 配货完成 → 指派配送员 → 取货配送 → 送达 → 完成'
+                  : '仅显示指派给你的订单，可推进取货、送达与完成'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {onToggleNotify && (
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl cn-inset text-xs">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={notifyEnabled}
+                  onClick={() => {
+                    const next = !notifyEnabled;
+                    onToggleNotify(next);
+                    toast(next ? '已开启订单履约实时弹窗通知' : '已关闭订单履约实时弹窗通知', next ? 'success' : 'info');
+                  }}
+                  className="inline-flex items-center gap-2 text-slate-700 font-medium"
+                >
+                  <span className={`w-2 h-2 rounded-full ${notifyEnabled ? 'bg-emerald-500' : 'bg-slate-300'}`} />
+                  <span>实时弹窗通知</span>
+                  <span
+                    className={`w-8 h-4 rounded-full p-0.5 transition flex items-center ${
+                      notifyEnabled ? 'bg-sky-600 justify-end' : 'bg-slate-300 justify-start'
+                    }`}
+                  >
+                    <span className="w-3 h-3 rounded-full bg-white shadow" />
+                  </span>
+                  <span className={`text-[11px] ${notifyEnabled ? 'text-sky-700 font-semibold' : 'text-slate-400'}`}>
+                    {notifyEnabled ? '已开启' : '已关闭'}
+                  </span>
+                </button>
+                {notifyEnabled && onToggleSound && (
+                  <label className="flex items-center gap-1 pl-2 border-l border-slate-200 text-slate-600 cursor-pointer text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={soundEnabled}
+                      onChange={e => onToggleSound(e.target.checked)}
+                      className="rounded border-slate-300"
+                    />
+                    提示音
+                  </label>
+                )}
+              </div>
+            )}
+            <input
+              value={q}
+              onChange={e => setQ(e.target.value)}
+              placeholder="搜索订单号、床号、姓名或手机号…"
+              className={`${INPUT} w-64`}
+            />
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {onToggleNotify && (
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs">
+
+        {/* 内嵌分段流水线筛选槽 */}
+        <div className="p-1.5 rounded-xl cn-inset flex flex-wrap gap-1.5">
+          {[{ key: 'all', label: '全部订单' }, ...ORDER_STEPS.map(s => ({ key: s.key, label: s.label }))].map(t => {
+            const cnt = countOf(t.key);
+            const active = status === t.key;
+            return (
               <button
-                type="button"
-                role="switch"
-                aria-checked={notifyEnabled}
-                onClick={() => {
-                  const next = !notifyEnabled;
-                  onToggleNotify(next);
-                  toast(next ? '已开启订单履约实时弹窗通知' : '已关闭订单履约实时弹窗通知', next ? 'success' : 'info');
-                }}
-                className="inline-flex items-center gap-2 text-slate-700 font-medium"
+                key={t.key}
+                onClick={() => setStatus(t.key)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-all duration-150 ${
+                  active
+                    ? 'bg-sky-600 text-white font-semibold shadow-[0_2px_6px_rgba(11,79,158,0.28)]'
+                    : 'bg-white/80 text-slate-600 border border-slate-200/80 hover:bg-white hover:text-slate-900 font-medium'
+                }`}
               >
-                <span className={`w-2 h-2 rounded-full ${notifyEnabled ? 'bg-emerald-500' : 'bg-slate-300'}`} />
-                <span>实时弹窗通知</span>
+                <span>{t.label}</span>
                 <span
-                  className={`w-8 h-4 rounded-full p-0.5 transition flex items-center ${
-                    notifyEnabled ? 'bg-sky-600 justify-end' : 'bg-slate-300 justify-start'
+                  className={`px-1.5 py-0.2 rounded-md text-[10px] font-bold tabular-nums ${
+                    active ? 'bg-white/20 text-white' : cnt > 0 ? 'bg-sky-50 text-sky-700' : 'bg-slate-100 text-slate-400'
                   }`}
                 >
-                  <span className="w-3 h-3 rounded-full bg-white shadow" />
-                </span>
-                <span className={`text-[11px] ${notifyEnabled ? 'text-sky-700 font-semibold' : 'text-slate-400'}`}>
-                  {notifyEnabled ? '已开启' : '已关闭'}
+                  {cnt}
                 </span>
               </button>
-              {notifyEnabled && onToggleSound && (
-                <label className="flex items-center gap-1 pl-2 border-l border-slate-200 text-slate-600 cursor-pointer text-[11px]">
-                  <input
-                    type="checkbox"
-                    checked={soundEnabled}
-                    onChange={e => onToggleSound(e.target.checked)}
-                    className="rounded border-slate-300"
-                  />
-                  提示音
-                </label>
-              )}
-            </div>
-          )}
-          <input value={q} onChange={e => setQ(e.target.value)} placeholder="搜索订单号、床号、姓名或手机号…" className={`${INPUT} w-64`} />
+            );
+          })}
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-1.5">
-        {[
-          { key: 'all', label: `全部 (${countOf('all')})` },
-          ...ORDER_STEPS.map(s => ({ key: s.key, label: `${s.label} (${countOf(s.key)})` }))
-        ].map(t => (
-          <button
-            key={t.key}
-            onClick={() => setStatus(t.key)}
-            className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition ${
-              status === t.key ? 'bg-sky-600 text-white border-sky-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="space-y-3">
+      {/* 订单卡片列表（左侧状态色带 + 三区信息分层） */}
+      <div className="space-y-3.5">
         {filtered.map(o => {
           const meta = stepMeta(o.status);
+          const stripe = STATUS_STRIPE[o.status] || 'border-l-sky-500';
           const tenantRiders = riders.filter(r => r.departmentIds.includes(o.departmentId));
           const otherRiders = riders.filter(r => !r.departmentIds.includes(o.departmentId));
           return (
-            <div key={o.id} className="p-4 rounded-xl border border-slate-200 bg-white space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              key={o.id}
+              className={`p-4 sm:px-5 rounded-2xl border border-slate-200/90 border-l-4 ${stripe} bg-white hover:border-slate-300 transition space-y-3`}
+            >
+              {/* Zone 1: 订单身份与主操作栏 */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-mono font-bold text-slate-900">{o.id}</span>
+                  <span className="font-mono font-extrabold text-sm text-slate-900 tracking-tight">{o.id}</span>
                   <Tag cls={meta.badge}>{meta.label}</Tag>
-                  <span className="text-slate-400">{o.createdAt}</span>
+                  <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200/80 text-[11px] font-medium text-slate-600">
+                    {deliveryModeText(o.deliveryMode)}
+                  </span>
+                  <span className="text-slate-400 tabular-nums">{o.createdAt}</span>
                 </div>
+
                 <div className="flex flex-wrap items-center gap-2">
+                  <div className="mr-1 text-right">
+                    <span className="text-[11px] text-slate-400 mr-1">实付</span>
+                    <span className="text-sm font-extrabold text-slate-900 tabular-nums">{money(o.totalAmount)}</span>
+                  </div>
+
                   {o.status === 'pending_print' && isManager && (
                     <button onClick={() => openPrint(o.id)} className={BTN.amber}>
                       ① 打印配货单
@@ -294,7 +361,11 @@ export default function Orders({
                       <button onClick={() => assign(o.id)} className={BTN.indigo}>
                         ③ 指派配送员
                       </button>
-                      <button onClick={() => autoAssign(o.id)} className={BTN.primary} title="按在线状态与最低在途负载自动派单（PRD FR-DLV-002）">
+                      <button
+                        onClick={() => autoAssign(o.id)}
+                        className={BTN.primary}
+                        title="按在线状态与最低在途负载自动派单（PRD FR-DLV-002）"
+                      >
                         智能按负载派单
                       </button>
                     </>
@@ -314,7 +385,11 @@ export default function Orders({
                       ⑥ 确认订单完成
                     </button>
                   )}
-                  {o.status === 'pending_payment' && <span className="text-xs text-amber-600 font-medium">等待用户支付</span>}
+                  {o.status === 'pending_payment' && (
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-700 font-semibold">
+                      等待用户支付
+                    </span>
+                  )}
                   {o.status === 'cancelled' && <span className="text-xs text-slate-400">订单已取消</span>}
                   {o.status === 'completed' && isManager && (
                     <button onClick={() => openPrint(o.id)} className={BTN.ghost}>
@@ -324,31 +399,52 @@ export default function Orders({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs bg-slate-50/80 p-3 rounded-lg border border-slate-100">
+              {/* Zone 2: 内嵌三栏履约详情槽 */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs cn-inset p-3.5 rounded-xl">
                 <div>
-                  <span className="text-slate-400">送达病区床号：</span>
-                  <span className="font-semibold text-slate-800">
-                    {o.location} · {o.bedNo}
-                  </span>
+                  <div className="text-[10.5px] font-medium text-slate-400">送达病区与床号</div>
+                  <div className="font-bold text-slate-900 mt-0.5">
+                    {o.location} · <span className="text-sky-700 font-mono">{o.bedNo}</span>
+                  </div>
                 </div>
                 <div>
-                  <span className="text-slate-400">收货人及联系方式：</span>
-                  <span className="font-semibold text-slate-800">
+                  <div className="text-[10.5px] font-medium text-slate-400">收货人及联系方式</div>
+                  <div className="font-semibold text-slate-800 mt-0.5">
                     {o.patientName} · <span className="font-mono text-sky-700">{o.contactPhone}</span>
-                  </span>
+                  </div>
                 </div>
-                <div className="md:col-span-2 text-slate-600">
-                  <span className="text-slate-400">商品清单：</span>
-                  {o.items.map(it => `${it.name} × ${it.qty}`).join('；')}
-                  <span className="ml-2 text-slate-400">
-                    （商品 {money(o.goodsAmount)} + 配送费 {money(o.deliveryFee)} =
-                    <strong className="text-slate-900"> 实付 {money(o.totalAmount)}</strong>）
-                  </span>
+                <div>
+                  <div className="text-[10.5px] font-medium text-slate-400">配送负责人与费用构成</div>
+                  <div className="text-slate-700 mt-0.5 tabular-nums">
+                    {o.riderName ? (
+                      <span className="font-semibold text-slate-800 mr-2">骑手：{o.riderName}</span>
+                    ) : (
+                      <span className="text-slate-400 mr-2">暂未指派骑手</span>
+                    )}
+                    <span className="text-[11px] text-slate-500">
+                      （货款 {money(o.goodsAmount)} + 运费 {money(o.deliveryFee)}）
+                    </span>
+                  </div>
                 </div>
+
+                {/* Zone 3: 商品清单胶囊组 */}
+                <div className="md:col-span-3 pt-2.5 border-t border-slate-200/75 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-slate-500 mr-1">商品清单：</span>
+                  {o.items.map((it, idx) => (
+                    <span
+                      key={idx}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-white border border-slate-200/90 text-slate-700 font-medium shadow-[0_1px_1px_rgba(15,23,42,0.03)]"
+                    >
+                      <span>{it.name}</span>
+                      <span className="font-mono font-bold text-sky-700">×{it.qty}</span>
+                    </span>
+                  ))}
+                </div>
+
                 {o.status !== 'pending_payment' && o.status !== 'cancelled' && (
-                  <div className="md:col-span-2 pt-2 mt-1 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2">
+                  <div className="md:col-span-3 pt-2.5 border-t border-slate-200/75 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                      <span className="font-semibold text-slate-700">订单售后：</span>
+                      <span className="font-semibold text-slate-600">订单售后：</span>
                       {o.invoice ? (
                         <Tag
                           cls={
@@ -359,7 +455,13 @@ export default function Orders({
                                 : 'bg-amber-50 text-amber-700 border-amber-200'
                           }
                         >
-                          发票：{o.invoice.status === 'issued' ? `已开具 (${o.invoice.invoiceNo})` : o.invoice.status === 'rejected' ? '已驳回' : '待开具'} · {o.invoice.email}
+                          发票：
+                          {o.invoice.status === 'issued'
+                            ? `已开具 (${o.invoice.invoiceNo})`
+                            : o.invoice.status === 'rejected'
+                              ? '已驳回'
+                              : '待开具'}{' '}
+                          · {o.invoice.email}
                         </Tag>
                       ) : (
                         <span className="text-slate-400">未申请发票</span>
@@ -377,7 +479,7 @@ export default function Orders({
                         <button
                           type="button"
                           onClick={() => openInvoiceModal(o)}
-                          className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 transition"
+                          className="px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-sky-200 bg-white text-sky-700 hover:bg-sky-50 shadow-xs transition"
                         >
                           {o.invoice?.status === 'rejected' ? '重新申请开票' : '申请开具发票'}
                         </button>
@@ -386,7 +488,7 @@ export default function Orders({
                         <button
                           type="button"
                           onClick={() => openReviewModal(o)}
-                          className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 transition"
+                          className="px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-amber-200 bg-white text-amber-700 hover:bg-amber-50 shadow-xs transition"
                         >
                           评价订单
                         </button>
@@ -394,14 +496,6 @@ export default function Orders({
                     </div>
                   </div>
                 )}
-                <div className="md:col-span-2 text-slate-500">
-                  履约方式：{deliveryModeText(o.deliveryMode)}
-                  {o.riderName && (
-                    <span className="ml-3">
-                      配送员：<span className="text-slate-700 font-medium">{o.riderName}</span>
-                    </span>
-                  )}
-                </div>
               </div>
             </div>
           );
@@ -425,19 +519,26 @@ export default function Orders({
           }
         >
           <div className="space-y-3 text-xs">
-            <div className="p-2.5 rounded-lg bg-sky-50/70 border border-sky-200 text-sky-900">
+            <div className="p-2.5 rounded-xl bg-sky-50/80 border border-sky-200 text-sky-900">
               可开票金额：<span className="font-bold">{money(invOrder.totalAmount)}</span>（电子发票将发送至所填邮箱）
             </div>
             <div>
               <label className={LABEL}>发票类型</label>
               <div className="flex gap-2">
-                {([['personal', '个人电子发票'], ['enterprise', '企业增值税普通发票']] as const).map(([k, lbl]) => (
+                {(
+                  [
+                    ['personal', '个人电子发票'],
+                    ['enterprise', '企业增值税普通发票']
+                  ] as const
+                ).map(([k, lbl]) => (
                   <button
                     key={k}
                     type="button"
                     onClick={() => setInvForm(f => ({ ...f, invoiceType: k }))}
-                    className={`px-3 py-1.5 rounded-lg border text-xs font-medium ${
-                      invForm.invoiceType === k ? 'bg-sky-600 text-white border-sky-600' : 'bg-white text-slate-600 border-slate-200'
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition ${
+                      invForm.invoiceType === k
+                        ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                     }`}
                   >
                     {lbl}
@@ -555,7 +656,7 @@ export default function Orders({
             )
           }
         >
-          <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 font-mono text-[11px] text-slate-600 space-y-0.5">
+          <div className="p-3 rounded-xl cn-inset font-mono text-[11px] text-slate-600 space-y-0.5">
             <div>{printData.brand} · 院内配货单</div>
             <div>订单号：{printData.orderNo}</div>
             <div>打印时间：{printData.printTime}</div>
@@ -578,20 +679,20 @@ export default function Orders({
               <span>{deliveryModeText(printData.deliveryMode)}</span>
             </div>
           </div>
-          <table className="w-full text-left text-xs border border-slate-200 rounded-lg overflow-hidden">
+          <table className="w-full text-left text-xs border border-slate-200 rounded-xl overflow-hidden">
             <thead className="bg-slate-50 text-slate-600">
               <tr>
-                <th className="py-1.5 px-2">商品</th>
-                <th className="py-1.5 px-2 text-center">数量</th>
-                <th className="py-1.5 px-2 text-right">小计</th>
+                <th className="py-1.5 px-2.5">商品</th>
+                <th className="py-1.5 px-2.5 text-center">数量</th>
+                <th className="py-1.5 px-2.5 text-right">小计</th>
               </tr>
             </thead>
             <tbody>
               {printData.items.map((it, i) => (
                 <tr key={i}>
-                  <td className="py-1.5 px-2 border-b border-slate-100">{it.name}</td>
-                  <td className="py-1.5 px-2 border-b border-slate-100 text-center tabular-nums">{it.qty}</td>
-                  <td className="py-1.5 px-2 border-b border-slate-100 text-right tabular-nums">{money(it.price * it.qty)}</td>
+                  <td className="py-1.5 px-2.5 border-b border-slate-100">{it.name}</td>
+                  <td className="py-1.5 px-2.5 border-b border-slate-100 text-center tabular-nums">{it.qty}</td>
+                  <td className="py-1.5 px-2.5 border-b border-slate-100 text-right tabular-nums">{money(it.price * it.qty)}</td>
                 </tr>
               ))}
             </tbody>

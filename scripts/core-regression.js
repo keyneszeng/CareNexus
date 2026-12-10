@@ -113,10 +113,7 @@ async function api(path, opt = {}) {
   check('只读不能写', (await api('/products/p_01', { method: 'PATCH', token: H, tenant: 't_01', body: { spec: 'x' } })).code === 403);
   check('患者不能访问管理接口', (await api('/products', { token: P })).code === 403);
   const riderOrders = await api('/orders', { token: R, tenant: 't_01' });
-  check(
-    '骑手订单仅本人',
-    riderOrders.code === 0 && Array.isArray(riderOrders.data) && riderOrders.data.every(o => o.riderId === 'sw_03')
-  );
+  check('骑手订单仅本人', riderOrders.code === 0 && Array.isArray(riderOrders.data) && riderOrders.data.every(o => o.riderId === 'sw_03'));
 
   // ---- 商品与库存 ----
   const prods = await api('/products', { token: A, tenant: 't_01' });
@@ -147,8 +144,15 @@ async function api(path, opt = {}) {
   );
   if (listingProdId) {
     const listingWrite = await api(`/products/${listingProdId}/listings`, {
-      method: 'PUT', token: A, tenant: 't_01',
-      body: { listings: [{ campusId: 'c_01', departmentId: 'd_01' }, { campusId: 'c_01', departmentId: 'd_02' }] }
+      method: 'PUT',
+      token: A,
+      tenant: 't_01',
+      body: {
+        listings: [
+          { campusId: 'c_01', departmentId: 'd_01' },
+          { campusId: 'c_01', departmentId: 'd_02' }
+        ]
+      }
     });
     const listingAfter = await api(`/products/${listingProdId}/listings`, { token: A, tenant: 't_01' });
     check(
@@ -169,7 +173,9 @@ async function api(path, opt = {}) {
 
   // ---- 各院区经营概况与院区筛选 ----
   await api('/permissions/grants', {
-    method: 'PATCH', token: A, tenant: 't_01',
+    method: 'PATCH',
+    token: A,
+    tenant: 't_01',
     body: { targetId: 'sw_01', items: [{ key: 'dashboard', read: true, write: true }] }
   });
   const campusSummary = await api('/dashboard/campuses-summary', { token: H, tenant: 't_01' });
@@ -224,7 +230,10 @@ async function api(path, opt = {}) {
   const oid = o1.data?.id;
   check('下单成功', o1.code === 0 && !!oid, oid);
   const autoUnpaid = await api(`/orders/${oid}/auto-assign`, {
-    method: 'POST', token: A, tenant: 't_01', body: {}
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: {}
   });
   check('未支付订单不可自动派单', autoUnpaid.code !== 0 && /未支付/.test(autoUnpaid.message || ''), autoUnpaid.message || '');
   const dup = await api('/orders', { method: 'POST', token: P, body: orderBody });
@@ -264,12 +273,15 @@ async function api(path, opt = {}) {
 
   // ---- 配送异常上报：骑手仅可上报本人名下订单 ----
   const ownException = await api('/order-exceptions', {
-    method: 'POST', token: R, tenant: 't_01',
+    method: 'POST',
+    token: R,
+    tenant: 't_01',
     body: { orderId: oid, exceptionType: 'damaged', note: '回归骑手本人异常上报' }
   });
   check('骑手可上报本人订单异常', ownException.code === 0, 'code=' + ownException.code);
   const otherOrder = await api('/orders', {
-    method: 'POST', token: P,
+    method: 'POST',
+    token: P,
     body: { ...orderBody, idempotencyKey: idem + '_exc' }
   });
   const otherOid = otherOrder.data?.id;
@@ -280,7 +292,9 @@ async function api(path, opt = {}) {
     await api(`/orders/${otherOid}/assign`, { method: 'POST', token: A, tenant: 't_01', body: { riderId: 'sw_04' } });
   }
   const crossException = await api('/order-exceptions', {
-    method: 'POST', token: R, tenant: 't_01',
+    method: 'POST',
+    token: R,
+    tenant: 't_01',
     body: { orderId: otherOid || 'ORD_NOT_EXIST', exceptionType: 'damaged' }
   });
   check('骑手不可上报他人订单异常', crossException.code === 403, 'code=' + crossException.code);
@@ -469,6 +483,11 @@ async function api(path, opt = {}) {
     !!d01 && d01.deptName !== 'd_01' && d01.deptName.includes('心血管内科'),
     'deptName=' + String(d01?.deptName)
   );
+  check(
+    '科室业绩报表显示院区名称而非代码',
+    !!d01 && !!d01.campusName && d01.campusName !== d01.campusId,
+    'campusName=' + String(d01?.campusName)
+  );
 
   // ---- 带水印导出：标签勾选 / 记录勾选 / 预览快照一致性 ----
   const expOpt = await api('/import-export/export-options', { token: A, tenant: 't_01' });
@@ -485,7 +504,10 @@ async function api(path, opt = {}) {
   );
 
   const expRecords = await api('/import-export/export-records', {
-    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders' }
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: { target: 'orders' }
   });
   const otherOrderId = (expRecords.data?.records || []).map(r => r.id).find(id => id && id !== oid);
   check(
@@ -496,7 +518,10 @@ async function api(path, opt = {}) {
 
   const tagKeys = ['id', 'status', 'patientName'];
   const expPreview = await api('/import-export/export-preview', {
-    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders', tagKeys, recordIds: [oid] }
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: { target: 'orders', tagKeys, recordIds: [oid] }
   });
   check(
     '按标签与记录生成预览',
@@ -518,21 +543,27 @@ async function api(path, opt = {}) {
       (!otherOrderId || !expPreview.data.csv.includes(otherOrderId)),
     'oid=' + oid + ' other=' + String(otherOrderId)
   );
-  check(
-    '预览 CSV 首行显示水印位置',
-    expPreview.data.csv.split('\n')[0] === `# 水印标签：${expPreview.data.watermark}`
-  );
+  check('预览 CSV 首行显示水印位置', expPreview.data.csv.split('\n')[0] === `# 水印标签：${expPreview.data.watermark}`);
   const noTag = await api('/import-export/export-preview', {
-    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders', tagKeys: [], recordIds: [oid] }
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: { target: 'orders', tagKeys: [], recordIds: [oid] }
   });
   check('未勾选数据标签时拒绝预览', noTag.code !== 0);
   const noRecord = await api('/import-export/export-preview', {
-    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders', tagKeys, recordIds: [] }
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: { target: 'orders', tagKeys, recordIds: [] }
   });
   check('未勾选数据记录时拒绝预览', noRecord.code !== 0);
 
   const expDownload = await api('/import-export/export', {
-    method: 'POST', token: A, tenant: 't_01', body: { snapshotId: expPreview.data.snapshotId }
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: { snapshotId: expPreview.data.snapshotId }
   });
   check(
     '下载内容与预览完全一致',
@@ -544,16 +575,19 @@ async function api(path, opt = {}) {
     'checksum=' + String(expDownload.data?.checksum).slice(0, 12)
   );
   const crossTenantDownload = await api('/import-export/export', {
-    method: 'POST', token: A, tenant: 't_02', body: { snapshotId: expPreview.data.snapshotId }
+    method: 'POST',
+    token: A,
+    tenant: 't_02',
+    body: { snapshotId: expPreview.data.snapshotId }
   });
   check('预览快照不可跨租户下载', crossTenantDownload.code === 410, 'code=' + crossTenantDownload.code);
   const legacyExport = await api('/import-export/export', {
-    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders' }
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: { target: 'orders' }
   });
-  check(
-    '旧版全量导出保持兼容',
-    legacyExport.code === 0 && String(legacyExport.data.csv.split('\n')[0]).startsWith('# 水印标签：')
-  );
+  check('旧版全量导出保持兼容', legacyExport.code === 0 && String(legacyExport.data.csv.split('\n')[0]).startsWith('# 水印标签：'));
   const expLogs = await api('/import-export/logs', { token: A, tenant: 't_01' });
   check(
     '导出审计记录水印标签',
@@ -565,25 +599,34 @@ async function api(path, opt = {}) {
   const oldRange = { startDate: '2020-01-01', endDate: '2020-01-02' };
   const todayRange = { startDate: bjToday, endDate: bjToday };
   const ordersToday = await api('/import-export/export-records', {
-    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders', filters: todayRange }
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: { target: 'orders', filters: todayRange }
   });
   const ordersOld = await api('/import-export/export-records', {
-    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders', filters: oldRange }
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: { target: 'orders', filters: oldRange }
   });
-  check(
-    '订单时间段筛选命中当日记录',
-    ordersToday.code === 0 && (ordersToday.data.records || []).some(r => r.id === oid)
-  );
+  check('订单时间段筛选命中当日记录', ordersToday.code === 0 && (ordersToday.data.records || []).some(r => r.id === oid));
   check(
     '订单时间段筛选排除范围外记录',
     ordersOld.code === 0 && !(ordersOld.data.records || []).some(r => r.id === oid) && (ordersOld.data.records || []).length === 0
   );
 
   const returnsToday = await api('/import-export/export-records', {
-    method: 'POST', token: A, tenant: 't_01', body: { target: 'returns', filters: todayRange }
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: { target: 'returns', filters: todayRange }
   });
   const returnsOld = await api('/import-export/export-records', {
-    method: 'POST', token: A, tenant: 't_01', body: { target: 'returns', filters: oldRange }
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: { target: 'returns', filters: oldRange }
   });
   check('退货时间段筛选命中当日记录', returnsToday.code === 0 && (returnsToday.data.records || []).length > 0);
   check('退货时间段筛选排除范围外记录', returnsOld.code === 0 && (returnsOld.data.records || []).length === 0);
@@ -593,7 +636,10 @@ async function api(path, opt = {}) {
   const catId = String(catOption?.value || '').slice(9);
   const catName = String(catOption?.label || '').split('类目：')[1] || '';
   const scopedProductsByCat = await api('/import-export/export-records', {
-    method: 'POST', token: A, tenant: 't_01', body: { target: 'products', filters: { productScopes: [catOption.value] } }
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: { target: 'products', filters: { productScopes: [catOption.value] } }
   });
   check(
     '商品按类目筛选结果一致',
@@ -606,7 +652,10 @@ async function api(path, opt = {}) {
   const inventoryTarget = expOpt.data.targets.find(t => t.key === 'inventory');
   const campusOption = (inventoryTarget.filter.options || []).find(o => o.value);
   const scopedInventory = await api('/import-export/export-records', {
-    method: 'POST', token: A, tenant: 't_01', body: { target: 'inventory', filters: { campusIds: [campusOption.value] } }
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: { target: 'inventory', filters: { campusIds: [campusOption.value] } }
   });
   check(
     '库存按院区标签筛选结果一致',
@@ -617,10 +666,16 @@ async function api(path, opt = {}) {
   );
 
   const productsIgnoreDate = await api('/import-export/export-records', {
-    method: 'POST', token: A, tenant: 't_01', body: { target: 'products', filters: oldRange }
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: { target: 'products', filters: oldRange }
   });
   const ordersIgnoreCampus = await api('/import-export/export-records', {
-    method: 'POST', token: A, tenant: 't_01', body: { target: 'orders', filters: { campusIds: [campusOption.value] } }
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: { target: 'orders', filters: { campusIds: [campusOption.value] } }
   });
   check(
     '各导出类目筛选条件相互独立',
@@ -631,7 +686,9 @@ async function api(path, opt = {}) {
   );
 
   const scopedPreview = await api('/import-export/export-preview', {
-    method: 'POST', token: A, tenant: 't_01',
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
     body: { target: 'orders', tagKeys: ['id', 'createdAt'], recordIds: [oid], filters: todayRange }
   });
   check(
@@ -641,7 +698,10 @@ async function api(path, opt = {}) {
       scopedPreview.data.csv.split('\n')[0] === `# 水印标签：${scopedPreview.data.watermark}`
   );
   const scopedDownload = await api('/import-export/export', {
-    method: 'POST', token: A, tenant: 't_01', body: { snapshotId: scopedPreview.data.snapshotId }
+    method: 'POST',
+    token: A,
+    tenant: 't_01',
+    body: { snapshotId: scopedPreview.data.snapshotId }
   });
   check(
     '下载严格复用带筛选条件的预览快照',
@@ -672,7 +732,9 @@ async function api(path, opt = {}) {
 
   const rp1 = await makeReviewProduct('A');
   const noPermSubmit = await api(`/compliance/products/${rp1.data?.id}/submit-review`, {
-    method: 'POST', token: O, tenant: 't_01'
+    method: 'POST',
+    token: O,
+    tenant: 't_01'
   });
   check('未获合规写权限不可提审', noPermSubmit.code === 403, 'code=' + noPermSubmit.code);
 
@@ -696,15 +758,23 @@ async function api(path, opt = {}) {
   check('同院互审权限已下发', grantPerm.code === 0 && grantOps.code === 0);
 
   const hSubmit = await api(`/compliance/products/${rp1.data?.id}/submit-review`, {
-    method: 'POST', token: H, tenant: 't_01'
+    method: 'POST',
+    token: H,
+    tenant: 't_01'
   });
   check('医院管理员可提审', hSubmit.code === 0, JSON.stringify(hSubmit));
   const selfReview = await api(`/compliance/products/${rp1.data?.id}/review`, {
-    method: 'POST', token: H, tenant: 't_01', body: { action: 'approve' }
+    method: 'POST',
+    token: H,
+    tenant: 't_01',
+    body: { action: 'approve' }
   });
   check('不能审核本人提审的商品', selfReview.code === 403, 'code=' + selfReview.code);
   const oApprove = await api(`/compliance/products/${rp1.data?.id}/review`, {
-    method: 'POST', token: O, tenant: 't_01', body: { action: 'approve' }
+    method: 'POST',
+    token: O,
+    tenant: 't_01',
+    body: { action: 'approve' }
   });
   check(
     '运营管理员可审批医院管理员提审',
@@ -714,10 +784,15 @@ async function api(path, opt = {}) {
 
   const rp2 = await makeReviewProduct('B');
   const oSubmit = await api(`/compliance/products/${rp2.data?.id}/submit-review`, {
-    method: 'POST', token: O, tenant: 't_01'
+    method: 'POST',
+    token: O,
+    tenant: 't_01'
   });
   const hApprove = await api(`/compliance/products/${rp2.data?.id}/review`, {
-    method: 'POST', token: H, tenant: 't_01', body: { action: 'approve' }
+    method: 'POST',
+    token: H,
+    tenant: 't_01',
+    body: { action: 'approve' }
   });
   check(
     '医院管理员可审批运营管理员提审',
@@ -729,20 +804,28 @@ async function api(path, opt = {}) {
   await api(`/compliance/products/${rp3.data?.id}/submit-review`, { method: 'POST', token: H, tenant: 't_01' });
   const H2 = await login('13920001001');
   const crossTenantReview = await api(`/compliance/products/${rp3.data?.id}/review`, {
-    method: 'POST', token: H2, tenant: 't_02', body: { action: 'approve' }
+    method: 'POST',
+    token: H2,
+    tenant: 't_02',
+    body: { action: 'approve' }
   });
   check('跨医院租户不可审批', crossTenantReview.code !== 0, 'code=' + crossTenantReview.code);
 
   const rp4 = await makeReviewProduct('D');
   const platformSubmit = await api(`/compliance/products/${rp4.data?.id}/submit-review`, {
-    method: 'POST', token: A, tenant: 't_01'
+    method: 'POST',
+    token: A,
+    tenant: 't_01'
   });
   check('平台账号不参与同院互审提审', platformSubmit.code === 403, 'code=' + platformSubmit.code);
 
   const rp5 = await makeReviewProduct('E');
   await api(`/compliance/products/${rp5.data?.id}/submit-review`, { method: 'POST', token: H, tenant: 't_01' });
   const riderReview = await api(`/compliance/products/${rp5.data?.id}/review`, {
-    method: 'POST', token: R, tenant: 't_01', body: { action: 'approve' }
+    method: 'POST',
+    token: R,
+    tenant: 't_01',
+    body: { action: 'approve' }
   });
   check('配送员不可审批上架合规', riderReview.code === 403, 'code=' + riderReview.code);
 
@@ -769,10 +852,7 @@ async function api(path, opt = {}) {
   const ordersRead = await api('/orders', { token: O, tenant: 't_01' });
   check(
     '骑手管理按 riderManage 单独授权',
-    grantRiderToH.code === 0 &&
-      grantRiderToO.code === 0 &&
-      riderManageRead.code === 0 &&
-      ordersRead.code === 403,
+    grantRiderToH.code === 0 && grantRiderToO.code === 0 && riderManageRead.code === 0 && ordersRead.code === 403,
     JSON.stringify({ grantH: grantRiderToH.code, grantO: grantRiderToO.code, riders: riderManageRead.code, orders: ordersRead.code })
   );
 
@@ -790,21 +870,27 @@ async function api(path, opt = {}) {
     'code=' + createdTenant.code
   );
   const invalidAppid = await api('/tenants', {
-    method: 'POST', token: A,
+    method: 'POST',
+    token: A,
     body: { name: '非法 AppID 医院', code: 'BADAPPID' + appidSuffix.toUpperCase(), appid: 'not_a_wx_appid' }
   });
   check('非法 AppID 被拒绝', invalidAppid.code !== 0 && /AppID/.test(invalidAppid.message || ''), invalidAppid.message || '');
   const duplicateAppid = await api('/tenants', {
-    method: 'POST', token: A,
+    method: 'POST',
+    token: A,
     body: { name: '重复 AppID 医院', code: 'DUPAPPID' + appidSuffix.toUpperCase(), appid: 'wx_reg_' + appidSuffix }
   });
   check('重复 AppID 被拒绝', duplicateAppid.code !== 0 && /已被其他医院/.test(duplicateAppid.message || ''), duplicateAppid.message || '');
   if (createdTenantId) {
     const changedAppid = await api(`/tenants/${createdTenantId}/appid`, {
-      method: 'PATCH', token: A, body: { appid: 'wx_reg2_' + appidSuffix }
+      method: 'PATCH',
+      token: A,
+      body: { appid: 'wx_reg2_' + appidSuffix }
     });
     const occupiedAppid = await api(`/tenants/${createdTenantId}/appid`, {
-      method: 'PATCH', token: A, body: { appid: 'wx_yixian_demo' }
+      method: 'PATCH',
+      token: A,
+      body: { appid: 'wx_yixian_demo' }
     });
     check(
       '平台可更新且不可占用已绑定 AppID',
@@ -846,7 +932,11 @@ async function api(path, opt = {}) {
   try {
     db.transaction(() => {
       db.prepare('INSERT INTO platform_accounts (id,name,phone,password,role) VALUES (?,?,?,?,?)').run(
-        'pa_reg_dup', '回归重复系统管理员', '13800009999', 'x', 'platform_admin'
+        'pa_reg_dup',
+        '回归重复系统管理员',
+        '13800009999',
+        'x',
+        'platform_admin'
       );
       throw new Error('__REGRESSION_ROLLBACK__');
     })();

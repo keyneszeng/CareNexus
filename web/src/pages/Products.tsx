@@ -212,9 +212,10 @@ export default function Products({
   );
 
   const deptName = (s: Scope) => {
+    if (s.campusName && s.departmentName) return `${s.campusName} · ${s.departmentName}`;
     const c = config?.campuses.find(x => x.id === s.campusId);
     const d = c?.departments.find(x => x.id === s.departmentId);
-    return d ? `${c?.name || ''} · ${d.name}` : s.departmentId;
+    return d ? `${c?.name || ''} · ${d.name}` : s.departmentName || s.departmentId;
   };
 
   return (

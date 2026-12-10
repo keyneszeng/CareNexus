@@ -2,12 +2,49 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ===== 商业级医疗 SaaS 多层表面与色彩令牌 ===== */
+:root {
+  --brand-primary: #0B4F9E;
+  --brand-secondary: #1768BD;
+  --brand-soft: #EBF3FC;
+  --brand-border: #C2DAF2;
+  --brand-deep: #083B78;
+  --brand-rgb: 11, 79, 158;
+
+  --color-success: #0F766E;
+  --color-warning: #B45309;
+  --color-danger: #BE123C;
+
+  /* 四层空间表面（L0 画布 -> L1 主卡片 -> L2 内嵌槽 -> L3 浮层） */
+  --page-bg: #EEF2F7;
+  --surface-card: #FFFFFF;
+  --surface-subtle: #F8FAFC;
+  --surface-inset: #F1F5F9;
+  --border-subtle: rgba(226, 232, 240, 0.88);
+  --border-strong: rgba(203, 213, 225, 0.95);
+
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03), 0 8px 24px -6px rgba(15, 23, 42, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-card-hover: 0 4px 10px -2px rgba(15, 23, 42, 0.05), 0 16px 32px -8px rgba(var(--brand-rgb), 0.12);
+  --shadow-float: 0 12px 36px -6px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.06);
+
+  --radius-card: 14px;
+  --radius-control: 9px;
+  --radius-tag: 6px;
+}
+
 @layer base {
-  html { font-size: calc(16px * var(--app-font-scale, 1)); }
+  html {
+    font-size: calc(16px * var(--app-font-scale, 1));
+  }
   body {
     font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto, sans-serif;
     margin: 0;
-    background: var(--page-bg);
+    background-color: var(--page-bg);
+    background-image:
+      radial-gradient(ellipse 90% 420px at 50% -140px, rgba(var(--brand-rgb), 0.075), transparent 70%),
+      linear-gradient(180deg, #F4F7FB 0%, var(--page-bg) 320px);
+    background-attachment: fixed;
     color: #0f172a;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -16,49 +53,60 @@
 
 .tabular-nums { font-variant-numeric: tabular-nums; }
 
+/* 定制滚动条 */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
 ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
 
 .sidebar-scroll::-webkit-scrollbar { width: 4px; }
-.sidebar-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 9999px; }
-.sidebar-scroll::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.45); }
+.sidebar-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.22); border-radius: 9999px; }
+.sidebar-scroll::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.42); }
 
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateY(4px); }
+  from { opacity: 0; transform: translateY(5px); }
   to { opacity: 1; transform: translateY(0); }
 }
-.animate-fade-in { animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.animate-fade-in { animation: fadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 
-/* ===== 商业级电商 SaaS 设计令牌 ===== */
-:root {
-  --brand-primary: #0B4F9E;
-  --brand-secondary: #1768BD;
-  --brand-soft: #EBF3FC;
-  --brand-border: #C2DAF2;
-  --brand-deep: #093E7D;
-  --color-success: #0F766E;
-  --color-warning: #B45309;
-  --color-danger: #BE123C;
-  --page-bg: #F4F6FA;
-  --radius-card: 12px;
-  --radius-control: 8px;
-  --radius-tag: 6px;
+/* 分层表面工具类 */
+.cn-canvas-grid {
+  background-image: radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.cn-card {
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+.cn-card-interactive {
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease, border-color 0.18s ease;
+}
+.cn-card-interactive:hover {
+  transform: translateY(-1.5px);
+  box-shadow: var(--shadow-card-hover);
+  border-color: var(--brand-border);
+}
+.cn-inset {
+  background: linear-gradient(180deg, #F8FAFC 0%, #F3F6FA 100%);
+  border: 1px solid rgba(226, 232, 240, 0.85);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.025);
 }
 
-/* 品牌主色映射 */
+/* 品牌主色映射（支持租户换肤动态联动） */
 .bg-sky-50 { background-color: var(--brand-soft) !important; }
-.bg-sky-100 { background-color: #D7E8FA !important; }
+.bg-sky-100 { background-color: color-mix(in srgb, var(--brand-soft) 72%, var(--brand-border)) !important; }
 .bg-sky-500 { background-color: var(--brand-secondary) !important; }
 .bg-sky-600 { background-color: var(--brand-primary) !important; }
 .hover\:bg-sky-700:hover { background-color: var(--brand-deep) !important; }
 .text-sky-600 { color: var(--brand-secondary) !important; }
 .text-sky-700 { color: var(--brand-primary) !important; }
 .border-sky-200 { border-color: var(--brand-border) !important; }
-.border-sky-300 { border-color: #84B2E0 !important; }
+.border-sky-300 { border-color: color-mix(in srgb, var(--brand-border) 60%, var(--brand-secondary)) !important; }
 .border-sky-400 { border-color: var(--brand-secondary) !important; }
-.ring-sky-100 { --tw-ring-color: rgba(11, 79, 158, 0.14) !important; }
+.border-sky-600 { border-color: var(--brand-primary) !important; }
+.ring-sky-100 { --tw-ring-color: rgba(var(--brand-rgb), 0.14) !important; }
 
 /* 语义色映射 */
 .text-emerald-600, .text-emerald-700, .text-emerald-800 { color: #0F766E !important; }
@@ -72,7 +120,22 @@
 .bg-rose-50 { background-color: #FFF1F2 !important; }
 .border-rose-200 { border-color: #FECDD3 !important; }
 
-/* 全局商业表格与交互精致度提升（覆盖全部 24 个业务页） */
+/* ===== 全局业务页面层次感提升（自动覆盖全部 28 个业务页） ===== */
+
+/* 业务区内白底卡片统一赋予精致双层阴影与顶边微高光 */
+main .bg-white.rounded-xl,
+main .bg-white.rounded-2xl {
+  box-shadow: var(--shadow-card);
+  border-color: var(--border-subtle);
+}
+
+/* 页面主标题增强字重与视觉锚点 */
+main h2 {
+  letter-spacing: -0.015em;
+  color: #0f172a;
+}
+
+/* 数据表格：分层表头、细腻分隔线与悬停高亮行 */
 main table {
   border-collapse: separate;
   border-spacing: 0;
@@ -81,26 +144,40 @@ main table thead th {
   font-weight: 600;
   font-size: calc(11.5px * var(--app-font-scale, 1));
   color: #475569;
-  letter-spacing: 0.01em;
-  background-color: #F8FAFC;
+  letter-spacing: 0.02em;
+  background: linear-gradient(180deg, #F8FAFC 0%, #F1F5F9 100%);
+  border-bottom: 1px solid #E2E8F0;
   white-space: nowrap;
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
 }
 main table tbody tr {
-  transition: background-color 0.12s ease;
+  transition: background-color 0.14s ease;
 }
 main table tbody tr:hover {
-  background-color: #F8FAFC;
+  background-color: rgba(241, 245, 249, 0.72);
 }
+main table tbody td {
+  vertical-align: middle;
+}
+
+/* 表单输入控件：微内阴影 + 悬浮态 + 柔和品牌聚焦光晕 */
 main select,
-main input:not([type='checkbox']):not([type='radio']):not([type='color']):not([type='file']),
+main input:not([type='checkbox']):not([type='radio']):not([type='color']):not([type='file']):not([type='range']),
 main textarea {
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+main select:hover,
+main input:not([type='checkbox']):not([type='radio']):not([type='color']):not([type='file']):not([type='range']):hover,
+main textarea:hover {
+  border-color: #CBD5E1;
 }
 main select:focus,
-main input:not([type='checkbox']):not([type='radio']):not([type='color']):not([type='file']):focus,
+main input:not([type='checkbox']):not([type='radio']):not([type='color']):not([type='file']):not([type='range']):focus,
 main textarea:focus {
   border-color: var(--brand-secondary);
-  box-shadow: 0 0 0 3px rgba(23, 104, 189, 0.12);
+  box-shadow: 0 0 0 3px rgba(var(--brand-rgb), 0.13), 0 1px 2px rgba(15, 23, 42, 0.04);
   outline: none;
 }
 
