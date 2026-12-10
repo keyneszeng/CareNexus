@@ -5,10 +5,10 @@
     "pages/workbench/workbench"
   ],
   "window": {
-    "navigationBarBackgroundColor": "#1e5b96",
+    "navigationBarBackgroundColor": "#0d4f8b",
     "navigationBarTextStyle": "white",
     "navigationBarTitleText": "院内商城",
-    "backgroundColor": "#ffffff"
+    "backgroundColor": "#eef3f9"
   },
   "permission": {
     "scope.userLocation": {

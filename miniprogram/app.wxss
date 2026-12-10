@@ -1,88 +1,130 @@
 page {
-  background-color: #ffffff;
+  background-color: #eef3f9;
   color: #1e293b;
-  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   font-size: calc(26rpx * var(--font-scale, 1));
+  -webkit-font-smoothing: antialiased;
 }
 
-/* 院内商城参照版式：深蓝顶栏 / 亮蓝操作 / 浅蓝区块 / 橙色强调 */
+/* 院内商城多层设计令牌：L0 画布 → L1 浮起主卡 → L2 内嵌槽 → L3 浮层交互 */
 /* FR-OPS-004：四套主题只替换主色 / 浅底 / 描边，语义色与中性色保持不变 */
 .page {
-  --brand-primary: #1e5b96;
-  --brand-secondary: #2e7ac4;
-  --brand-deep: #144a7c;
+  --brand-primary: #0d4f8b;
+  --brand-secondary: #2271b8;
+  --brand-deep: #083968;
   --brand-soft: #eaf3fc;
-  --brand-border: #c9dff3;
+  --brand-border: #c5dcf3;
   --brand-accent: #f59e0b;
-  --brand-hero: linear-gradient(180deg, #1e5b96 0%, #2f6fa9 55%, #4a86bd 100%);
+  --brand-hero: linear-gradient(160deg, #093b6b 0%, #125898 56%, #287bc2 100%);
+
+  --mp-bg: #eef3f9;
+  --mp-surface: #ffffff;
+  --mp-inset: linear-gradient(180deg, #f6f9fd 0%, #edf3fa 100%);
+  --mp-border: rgba(214, 228, 242, 0.9);
+  --mp-shadow-sm: 0 2rpx 8rpx rgba(15, 23, 42, 0.045);
+  --mp-shadow-card: 0 2rpx 6rpx rgba(15, 23, 42, 0.04), 0 12rpx 28rpx -6rpx rgba(14, 65, 118, 0.075);
+  --mp-shadow-float: 0 16rpx 40rpx -8rpx rgba(8, 44, 82, 0.24), 0 4rpx 14rpx rgba(15, 23, 42, 0.08);
 }
 .theme_emerald_care {
   --brand-primary: #0f6e56;
-  --brand-secondary: #12805c;
-  --brand-deep: #0a5140;
-  --brand-soft: #e4f2ec;
+  --brand-secondary: #158769;
+  --brand-deep: #094f3d;
+  --brand-soft: #e4f3ec;
   --brand-border: #a9d8c5;
   --brand-accent: #f59e0b;
-  --brand-hero: linear-gradient(180deg, #0f6e56 0%, #17866a 100%);
+  --brand-hero: linear-gradient(160deg, #094f3d 0%, #0f6e56 58%, #1a9373 100%);
 }
 .theme_warm_amber {
   --brand-primary: #b45309;
-  --brand-secondary: #92400e;
+  --brand-secondary: #d97706;
   --brand-deep: #7c3408;
   --brand-soft: #fbf0e2;
   --brand-border: #f0dcc2;
   --brand-accent: #ea8a1e;
-  --brand-hero: linear-gradient(180deg, #b45309 0%, #d97706 100%);
+  --brand-hero: linear-gradient(160deg, #7c3408 0%, #b45309 58%, #d97706 100%);
 }
 .theme_chaoyuan_cloud {
   --brand-primary: #7c2d12;
-  --brand-secondary: #5c2410;
+  --brand-secondary: #9a3d1a;
   --brand-deep: #4a1c0c;
   --brand-soft: #f4ebe3;
   --brand-border: #e4d5c4;
   --brand-accent: #d97706;
-  --brand-hero: linear-gradient(180deg, #7c2d12 0%, #9a3d1a 100%);
+  --brand-hero: linear-gradient(160deg, #4a1c0c 0%, #7c2d12 58%, #9e4320 100%);
 }
 
+/* L1 浮起主卡片 */
 .card {
-  background: #fff;
-  border: 2rpx solid #e6eff8;
-  border-radius: 24rpx;
-  padding: 24rpx;
-  box-shadow: 0 6rpx 20rpx rgba(30, 91, 150, 0.05);
+  background: var(--mp-surface);
+  border: 1rpx solid var(--mp-border);
+  border-radius: 26rpx;
+  padding: 26rpx;
+  box-shadow: var(--mp-shadow-card), inset 0 1rpx 0 rgba(255, 255, 255, 0.95);
 }
 
+/* L3 立体按钮与按压反馈 */
 .btn {
   background: linear-gradient(180deg, var(--brand-secondary) 0%, var(--brand-primary) 100%);
   color: #fff;
   border-radius: 999rpx;
   font-size: calc(26rpx * var(--font-scale, 1));
   font-weight: 600;
-  padding: 18rpx 28rpx;
+  padding: 18rpx 30rpx;
   text-align: center;
-  box-shadow: 0 8rpx 18rpx rgba(30, 91, 150, 0.18);
+  box-shadow:
+    inset 0 1rpx 0 rgba(255, 255, 255, 0.28),
+    0 8rpx 20rpx -4rpx rgba(13, 79, 139, 0.28);
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+.btn:active {
+  transform: scale(0.985);
+  opacity: 0.92;
 }
 .btn.ghost {
   background: var(--brand-soft);
   color: var(--brand-primary);
-  border: 2rpx solid var(--brand-border);
+  border: 1.5rpx solid var(--brand-border);
+  box-shadow: inset 0 1rpx 0 rgba(255, 255, 255, 0.8), 0 2rpx 6rpx rgba(15, 23, 42, 0.03);
+}
+.btn.warn {
+  background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%);
+  color: #fff;
+  box-shadow: inset 0 1rpx 0 rgba(255, 255, 255, 0.3), 0 8rpx 18rpx -4rpx rgba(217, 119, 6, 0.3);
+}
+.btn.danger {
+  background: linear-gradient(180deg, #f43f5e 0%, #be123c 100%);
+  color: #fff;
+  box-shadow: inset 0 1rpx 0 rgba(255, 255, 255, 0.24), 0 8rpx 18rpx -4rpx rgba(190, 18, 60, 0.26);
+}
+.btn.success {
+  background: linear-gradient(180deg, #10b981 0%, #0f766e 100%);
+  color: #fff;
+  box-shadow: inset 0 1rpx 0 rgba(255, 255, 255, 0.26), 0 8rpx 18rpx -4rpx rgba(15, 118, 110, 0.26);
+}
+.btn.disabled {
+  background: #cbd5e1;
+  color: #fff;
   box-shadow: none;
 }
-.btn.warn { background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%); }
-.btn.danger { background: #e11d48; }
-.btn.success { background: linear-gradient(180deg, #16a34a 0%, #15803d 100%); }
-.btn.disabled { background: #cbd5e1; color: #fff; box-shadow: none; }
-
-.tag {
-  display: inline-block;
-  padding: 4rpx 14rpx;
-  border-radius: 999rpx;
+.btn.mini {
+  padding: 10rpx 22rpx;
   font-size: calc(22rpx * var(--font-scale, 1));
+  border-radius: 999rpx;
+}
+
+/* 精细内高光状态标签 */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 5rpx 16rpx;
+  border-radius: 999rpx;
+  font-size: calc(21rpx * var(--font-scale, 1));
   font-weight: 600;
-  border: 2rpx solid;
+  border: 1.5rpx solid;
+  box-shadow: inset 0 1rpx 0 rgba(255, 255, 255, 0.7);
 }
 .tag.amber { background: #fffbeb; color: #b45309; border-color: #fde68a; }
-.tag.sky { background: #eaf3fc; color: #2e7ac4; border-color: #c9dff3; }
+.tag.sky { background: #eaf3fc; color: #1d6ab5; border-color: #c5dcf3; }
 .tag.indigo { background: #eef2ff; color: #4338ca; border-color: #c7d2fe; }
 .tag.purple { background: #faf5ff; color: #7e22ce; border-color: #e9d5ff; }
 .tag.blue { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
@@ -91,36 +133,65 @@ page {
 .tag.rose { background: #fff1f2; color: #be123c; border-color: #fecdd3; }
 .tag.slate { background: #f1f5f9; color: #475569; border-color: #e2e8f0; }
 
-.muted { color: #94a3b8; font-size: calc(22rpx * var(--font-scale, 1)); }
-.bold { font-weight: 700; }
+.muted { color: #64748b; font-size: calc(22rpx * var(--font-scale, 1)); }
+.bold { font-weight: 700; color: #0f172a; }
 .mono { font-family: Menlo, Consolas, monospace; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
 .price { color: var(--brand-accent); font-weight: 700; }
 
+/* L3 浮层遮罩与底部抽屉（带顶部抓手指示条与安全区） */
 .mask {
   position: fixed;
-  left: 0; right: 0; top: 0; bottom: 0;
-  background: rgba(12, 48, 86, 0.42);
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(9, 30, 56, 0.5);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   z-index: 100;
   display: flex;
   align-items: flex-end;
 }
 
 .sheet {
+  position: relative;
   width: 100%;
   background: #fff;
-  border-radius: 32rpx 32rpx 0 0;
-  padding: 32rpx;
-  max-height: 84vh;
+  border-radius: 36rpx 36rpx 0 0;
+  padding: 40rpx 32rpx calc(env(safe-area-inset-bottom) + 32rpx);
+  max-height: 86vh;
   overflow-y: auto;
+  box-sizing: border-box;
+  box-shadow: 0 -16rpx 48rpx rgba(9, 30, 56, 0.24);
+}
+.sheet::before {
+  content: '';
+  position: absolute;
+  top: 16rpx;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 72rpx;
+  height: 8rpx;
+  border-radius: 999rpx;
+  background: #cbd5e1;
 }
 
 .input {
-  border: 2rpx solid #d6e6f5;
+  border: 1.5rpx solid #d4e2f0;
   border-radius: 16rpx;
-  padding: 16rpx 20rpx;
+  padding: 16rpx 22rpx;
   font-size: calc(26rpx * var(--font-scale, 1));
-  background: #fff;
+  background: #f8fafd;
+  color: #0f172a;
+  box-shadow: inset 0 2rpx 4rpx rgba(15, 23, 42, 0.025);
+  box-sizing: border-box;
 }
 
-.label { font-size: calc(24rpx * var(--font-scale, 1)); color: #475569; margin-bottom: 8rpx; display: block; }
+.label {
+  font-size: calc(24rpx * var(--font-scale, 1));
+  color: #334155;
+  font-weight: 600;
+  margin-bottom: 10rpx;
+  display: block;
+}

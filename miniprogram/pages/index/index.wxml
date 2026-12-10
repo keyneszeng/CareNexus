@@ -1,3 +1,7 @@
 <view class="wrap" style="--font-scale:{{fontScale}};">
-  <view class="muted">正在进入院内商城…</view>
+  <view class="splash-card">
+    <view class="splash-badge">✚</view>
+    <view class="splash-title">CareNexus 院内商城</view>
+    <view class="splash-sub">正在进入院内商城…</view>
+  </view>
 </view>

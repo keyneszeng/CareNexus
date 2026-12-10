@@ -2,9 +2,12 @@
   <!-- 工作人员工作台顶部栏（对齐 Web 端：实时履约通知开关 + 租户切换 + 商城切换） -->
   <view wx:if="{{viewMode === 'staff'}}" class="staff-head-wrap">
     <view class="topbar staff-topbar">
-      <view class="topbar-main">
-        <view class="title">{{config.name || '院内商城'}} · 工作台</view>
-        <view class="muted">{{roleName}} · {{user.name}}{{phoneMask ? ' · ' + phoneMask : ''}}</view>
+      <view class="staff-topbar-head">
+        <view class="topbar-main">
+          <view class="title">{{config.name || '院内商城'}} · 工作台</view>
+          <view class="muted">{{roleName}} · {{user.name}}{{phoneMask ? ' · ' + phoneMask : ''}}</view>
+        </view>
+        <view class="staff-capsule-reserve"></view>
       </view>
       <view class="topbar-actions">
         <view class="notif-pill {{staffNotifOn ? 'on' : ''}}" bindtap="toggleStaffNotif">{{staffNotifOn ? '🔔 提醒开' : '🔕 提醒关'}}</view>
@@ -30,9 +33,9 @@
   <view wx:if="{{loading}}" class="loading">加载中…</view>
 
   <!-- ============ 患者：首页（参照院内商城版式：深蓝头部 → 搜索 → Banner → 分类宫格 → 推荐 → 科室 → 两列商品） ============ -->
-  <view wx:elif="{{tab === 'mall'}}" class="home">
+  <view wx:elif="{{tab === 'mall'}}" class="home {{cartCount > 0 ? 'has-cart' : ''}}">
     <!-- 深蓝头部：本院定位 + 品牌标识 + 搜索条 -->
-    <view wx:if="{{activeComponents.hero}}" class="brand-hero" style="background:linear-gradient(180deg,{{themeVars.secondary}} 0%,{{themeVars.primary}} 100%);">
+    <view wx:if="{{activeComponents.hero}}" class="brand-hero">
       <view class="hero-top">
         <picker mode="selector" range="{{campuses}}" range-key="name" value="{{campusIdx}}" bindchange="onCampus">
           <view class="hero-location"><text class="loc-pin">◆</text>{{campuses[campusIdx].name || '本院'}}<text class="loc-arrow">▾</text></view>
@@ -88,7 +91,7 @@
       <view wx:if="{{activeComponents.banner}}" class="promo-banner" bindtap="goPromo">
         <image wx:if="{{storefront.bannerImage}}" class="promo-img" src="{{storefront.bannerImage}}" mode="aspectFill" />
         <view wx:else class="promo-glow"></view>
-        <view class="promo-badge">爆款<br/>上新</view>
+        <view class="promo-badge"><view>爆款</view><view>上新</view></view>
         <view class="promo-copy">
           <view class="promo-kicker">—— 院内优选商城 ——</view>
           <view class="promo-title">{{storefront.bannerTitle || '新品推荐'}}</view>
@@ -206,7 +209,7 @@
 
   <!-- ============ 患者：分类页（左分类栏 + 右三列商品网格） ============ -->
   <view wx:elif="{{tab === 'category'}}" class="category-page">
-    <view class="category-header" style="background:{{themeVars.primary}};">商品分类</view>
+    <view class="category-header">商品分类</view>
     <view class="category-body">
       <view class="category-side">
         <view wx:for="{{categoryTabs}}" wx:key="*this" class="category-side-item {{categoryTab === item ? 'on' : ''}}" data-tab="{{item}}" bindtap="setCategoryTab">{{item}}</view>
@@ -292,7 +295,7 @@
       <view class="of-item {{orderFilter === 'after_sales' ? 'on' : ''}}" data-filter="after_sales" bindtap="setOrderFilter">退款/售后</view>
     </scroll-view>
     <view class="body subpage-body">
-    <view wx:for="{{filteredMyOrders}}" wx:key="id" class="card order">
+    <view wx:for="{{filteredMyOrders}}" wx:key="id" class="card order order-stripe {{item.stepCls}}">
       <view class="row">
         <text class="mono bold">{{item.id}}</text>
         <text class="tag {{item.stepCls}}">{{item.stepLabel}}</text>
@@ -348,7 +351,7 @@
       <view class="section-title">我的服务包</view>
       <view class="muted">支付后由服务专员开通，开通后可选择日期与时段预约</view>
     </view>
-    <view wx:for="{{serviceOrders}}" wx:key="id" class="card order">
+    <view wx:for="{{serviceOrders}}" wx:key="id" class="card order order-stripe teal">
       <view class="row">
         <text class="mono bold">{{item.id}}</text>
         <text class="tag service">{{item.serviceLabel}}</text>
@@ -383,7 +386,7 @@
       <view class="bold">接单大厅</view>
       <view class="muted">仅显示您管辖病区、已配货待取货的订单</view>
     </view>
-    <view wx:for="{{grabOrders}}" wx:key="id" class="card order">
+    <view wx:for="{{grabOrders}}" wx:key="id" class="card order order-stripe amber">
       <view class="row">
         <text class="mono bold">{{item.id}}</text>
         <text class="tag amber">待取货</text>
@@ -405,7 +408,7 @@
       <view class="bold">{{user.name}} · 配送任务台</view>
       <view class="muted">仅显示指派给你的订单</view>
     </view>
-    <view wx:for="{{tasks}}" wx:key="id" class="card order">
+    <view wx:for="{{tasks}}" wx:key="id" class="card order order-stripe {{item.stepCls}}">
       <view class="row">
         <text class="mono bold">{{item.id}}</text>
         <text class="tag {{item.stepCls}}">{{item.stepLabel}}</text>
@@ -437,7 +440,7 @@
       <view class="stat"><view class="muted">已送达/待送</view><view class="stat-v">{{sumDone}}/{{sumPending}}</view></view>
       <view class="stat"><view class="muted">货品件数</view><view class="stat-v">{{sumItems}}</view></view>
     </view>
-    <view wx:for="{{sumOrders}}" wx:key="id" class="card order">
+    <view wx:for="{{sumOrders}}" wx:key="id" class="card order order-stripe {{item.stepCls}}">
       <view class="row">
         <text class="mono bold">{{item.id}}</text>
         <text class="tag {{item.stepCls}}">{{item.stepLabel}}</text>
@@ -483,25 +486,25 @@
 
     <!-- 核心经营指标 KPI -->
     <view wx:if="{{dash}}" class="stats-grid">
-      <view class="card stat-card">
-        <view class="muted">净营业额</view>
+      <view class="card stat-card kpi-sky">
+        <view class="kpi-head"><view class="muted">净营业额</view><view class="kpi-dot sky"></view></view>
         <view class="stat-v">¥{{dash.netText}}</view>
-        <view class="muted">今日 ¥{{dash.todayText}} · 退款 ¥{{dash.refundText}}</view>
+        <view class="kpi-sub">今日 ¥{{dash.todayText}} · 退款 ¥{{dash.refundText}}</view>
       </view>
-      <view class="card stat-card">
-        <view class="muted">总订单</view>
+      <view class="card stat-card kpi-emerald">
+        <view class="kpi-head"><view class="muted">总订单</view><view class="kpi-dot emerald"></view></view>
         <view class="stat-v">{{dash.orders}}</view>
-        <view class="muted">待履约 {{dash.pendingOrders}} 单</view>
+        <view class="kpi-sub">待履约 {{dash.pendingOrders}} 单</view>
       </view>
-      <view class="card stat-card">
-        <view class="muted">在售商品</view>
+      <view class="card stat-card kpi-amber">
+        <view class="kpi-head"><view class="muted">在售商品</view><view class="kpi-dot amber"></view></view>
         <view class="stat-v">{{dash.products}}</view>
-        <view class="muted">低库存 {{dash.lowStock}} 款</view>
+        <view class="kpi-sub">低库存 {{dash.lowStock}} 款</view>
       </view>
-      <view class="card stat-card">
-        <view class="muted">待审售后</view>
+      <view class="card stat-card kpi-rose">
+        <view class="kpi-head"><view class="muted">待审售后</view><view class="kpi-dot rose"></view></view>
         <view class="stat-v">{{dash.pendingReturns}}</view>
-        <view class="muted">退货/异常笔数</view>
+        <view class="kpi-sub">退货/异常笔数</view>
       </view>
     </view>
 
@@ -585,7 +588,7 @@
         <view class="of-item {{adminOrderFilter === 'completed' ? 'on' : ''}}" data-st="completed" bindtap="setAdminOrderFilter">已完成</view>
       </scroll-view>
     </view>
-    <view wx:for="{{filteredAdminOrders}}" wx:key="id" class="card order">
+    <view wx:for="{{filteredAdminOrders}}" wx:key="id" class="card order order-stripe {{item.stepCls}}">
       <view class="row">
         <text class="mono bold">{{item.id}}</text>
         <text class="tag {{item.stepCls}}">{{item.stepLabel}}</text>
@@ -622,7 +625,7 @@
 
     <!-- 子页 1：退货退款 -->
     <block wx:if="{{afterSalesTab === 'returns'}}">
-      <view wx:for="{{adminReturns}}" wx:key="id" class="card order">
+      <view wx:for="{{adminReturns}}" wx:key="id" class="card order order-stripe {{item.statusCls}}">
         <view class="row">
           <text class="mono bold">{{item.id}}</text>
           <text class="tag {{item.statusCls}}">{{item.statusLabel}}</text>
@@ -645,7 +648,7 @@
 
     <!-- 子页 2：发票开具处理 -->
     <block wx:elif="{{afterSalesTab === 'invoices'}}">
-      <view wx:for="{{adminInvoices}}" wx:key="id" class="card order">
+      <view wx:for="{{adminInvoices}}" wx:key="id" class="card order order-stripe {{item.statusCls}}">
         <view class="row">
           <text class="mono bold">{{item.orderId}}</text>
           <text class="tag {{item.statusCls}}">{{item.statusLabel}}</text>
@@ -665,7 +668,7 @@
 
     <!-- 子页 3：订单评价管理 -->
     <block wx:elif="{{afterSalesTab === 'reviews'}}">
-      <view wx:for="{{adminReviews}}" wx:key="id" class="card order">
+      <view wx:for="{{adminReviews}}" wx:key="id" class="card order order-stripe {{item.status === 'hidden' ? 'slate' : 'emerald'}}">
         <view class="row">
           <text class="mono bold">{{item.orderId}} · {{item.rating}}星</text>
           <text class="tag {{item.status === 'hidden' ? 'slate' : 'emerald'}}">{{item.status === 'hidden' ? '已隐藏' : '展示中'}}</text>
@@ -688,13 +691,13 @@
   <view wx:elif="{{tab === 'more'}}" class="body staff-body">
     <block wx:if="{{!morePanel}}">
       <view class="more-grid">
-        <view class="more-tile" data-panel="config" bindtap="openMorePanel"><text class="more-ico">⚙</text><text class="more-t">配送费与院区</text><text class="more-s">运费门槛与病区</text></view>
-        <view class="more-tile" data-panel="riders" bindtap="openMorePanel"><text class="more-ico">🚚</text><text class="more-t">配送员与异常</text><text class="more-s">骑手负荷/工单</text></view>
-        <view class="more-tile" data-panel="announcements" bindtap="openMorePanel"><text class="more-ico">📢</text><text class="more-t">事务性公告</text><text class="more-s">发布院内通知</text></view>
-        <view class="more-tile" data-panel="coupons" bindtap="openMorePanel"><text class="more-ico">🎫</text><text class="more-t">优惠券营销</text><text class="more-s">满减/折扣启停</text></view>
-        <view class="more-tile" data-panel="service" bindtap="openMorePanel"><text class="more-ico">🩺</text><text class="more-t">服务包履约</text><text class="more-s">预约与随访单</text></view>
-        <view wx:if="{{role === 'platform_admin' || role === 'hospital_admin'}}" class="more-tile" data-panel="staff" bindtap="openMorePanel"><text class="more-ico">👥</text><text class="more-t">白名单与角色</text><text class="more-s">工作人员账号</text></view>
-        <view wx:if="{{role === 'platform_admin' || role === 'hospital_admin'}}" class="more-tile" data-panel="audit" bindtap="openMorePanel"><text class="more-ico">🛡</text><text class="more-t">操作审计日志</text><text class="more-s">按权限隔离查阅</text></view>
+        <view class="more-tile" data-panel="config" bindtap="openMorePanel"><view class="more-ico-wrap sky"><text class="more-ico">⚙</text></view><text class="more-t">配送费与院区</text><text class="more-s">运费门槛与病区</text></view>
+        <view class="more-tile" data-panel="riders" bindtap="openMorePanel"><view class="more-ico-wrap emerald"><text class="more-ico">🚚</text></view><text class="more-t">配送员与异常</text><text class="more-s">骑手负荷/工单</text></view>
+        <view class="more-tile" data-panel="announcements" bindtap="openMorePanel"><view class="more-ico-wrap amber"><text class="more-ico">📢</text></view><text class="more-t">事务性公告</text><text class="more-s">发布院内通知</text></view>
+        <view class="more-tile" data-panel="coupons" bindtap="openMorePanel"><view class="more-ico-wrap rose"><text class="more-ico">🎫</text></view><text class="more-t">优惠券营销</text><text class="more-s">满减/折扣启停</text></view>
+        <view class="more-tile" data-panel="service" bindtap="openMorePanel"><view class="more-ico-wrap teal"><text class="more-ico">🩺</text></view><text class="more-t">服务包履约</text><text class="more-s">预约与随访单</text></view>
+        <view wx:if="{{role === 'platform_admin' || role === 'hospital_admin'}}" class="more-tile" data-panel="staff" bindtap="openMorePanel"><view class="more-ico-wrap indigo"><text class="more-ico">👥</text></view><text class="more-t">白名单与角色</text><text class="more-s">工作人员账号</text></view>
+        <view wx:if="{{role === 'platform_admin' || role === 'hospital_admin'}}" class="more-tile" data-panel="audit" bindtap="openMorePanel"><view class="more-ico-wrap slate"><text class="more-ico">🛡</text></view><text class="more-t">操作审计日志</text><text class="more-s">按权限隔离查阅</text></view>
       </view>
     </block>
 
@@ -886,6 +889,7 @@
   <view wx:elif="{{tab === 'me'}}" class="me-page">
     <!-- 顶部深蓝渐变个人区 -->
     <view class="me-hero">
+      <view class="me-hero-orb"></view>
       <view class="me-user-row" bindtap="{{isGuest ? 'goLogin' : ''}}">
         <view class="me-avatar">
           <image wx:if="{{patientProfile && patientProfile.avatar}}" class="me-avatar-img" src="{{patientProfile.avatar}}" mode="aspectFill" />
@@ -1024,7 +1028,7 @@
   <!-- 可自由拖动悬浮：配送说明（对齐参考图2/3样式） -->
   <view
     wx:if="{{viewMode === 'mall' && (tab === 'mall' || tab === 'category') && activeComponents.notice}}"
-    class="float-notice {{floatReady ? 'draggable' : ''}}"
+    class="float-notice {{cartCount > 0 && tab === 'mall' ? 'with-cart' : ''}} {{floatReady ? 'draggable' : ''}}"
     style="{{floatReady ? 'left:' + floatX + 'px;top:' + floatY + 'px;' : ''}}"
     bindtouchstart="onNoticeTouchStart"
     catchtouchmove="onNoticeTouchMove"
@@ -1036,7 +1040,7 @@
   </view>
 
   <!-- 底部导航：深蓝底 + 图标，与参照版式一致 -->
-  <view class="tabbar" style="background:{{themeVars.primary}};">
+  <view class="tabbar">
     <view wx:for="{{tabs}}" wx:key="k" id="tab-{{item.k}}" class="tabitem {{tab === item.k ? 'on' : ''}}" data-k="{{item.k}}" bindtap="switchTab">
       <view class="tab-icon">{{tabIcons[item.k]}}<text wx:if="{{item.k === 'cart' && cartCount > 0}}" class="tab-badge">{{cartCount}}</text></view>
       <view class="tab-label">{{item.n}}</view>

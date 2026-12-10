@@ -1,11 +1,22 @@
 <view class="page" style="--font-scale:{{fontScale}};">
   <view class="hero">
-    <view class="hero-badge">✚</view>
-    <view class="brand">{{brand || '医院线上商城'}}</view>
-    <view class="sub">手机号作为唯一系统关联认证 · 兼容普通用户与工作人员</view>
+    <view class="hero-orb one"></view>
+    <view class="hero-orb two"></view>
+    <view class="hero-inner">
+      <view class="hero-badge-ring">
+        <view class="hero-badge">✚</view>
+      </view>
+      <view class="brand">{{brand || '医院线上商城'}}</view>
+      <view class="hero-pill">
+        <text class="hero-dot"></text>
+        <text class="sub">手机号唯一系统关联认证 · 兼容用户与工作人员</text>
+      </view>
+    </view>
   </view>
 
   <view class="card form">
+    <view class="form-accent"></view>
+
     <!-- 主入口：微信手机号一键登录 -->
     <button class="btn wx-phone {{busy ? 'disabled' : ''}}" open-type="getPhoneNumber" bindgetphonenumber="onWechatPhone">
       {{busy ? '认证中…' : '微信手机号一键登录'}}
@@ -50,10 +61,21 @@
     <view class="guest-link" bindtap="enterGuest">暂不登录，以游客身份先逛逛 ›</view>
 
     <view class="demo">
-      <view class="muted">快速体验账号（点击自动填入并发送验证码）</view>
+      <view class="demo-head">
+        <text class="demo-title">快速体验账号</text>
+        <text class="demo-sub">点击自动填入并获取验证码</text>
+      </view>
       <view class="demo-btns">
-        <view wx:for="{{demoAccounts}}" wx:key="phone" class="demo-btn" data-phone="{{item.phone}}" data-staff="{{item.isStaff ? '1' : '0'}}" bindtap="fillDemo">
-          {{item.role}}
+        <view
+          wx:for="{{demoAccounts}}"
+          wx:key="phone"
+          class="demo-btn {{phone === item.phone ? 'on' : ''}}"
+          data-phone="{{item.phone}}"
+          data-staff="{{item.isStaff ? '1' : '0'}}"
+          bindtap="fillDemo"
+        >
+          <text class="demo-dot {{item.isStaff ? 'staff' : 'user'}}"></text>
+          <text class="demo-role">{{item.role}}</text>
         </view>
       </view>
     </view>

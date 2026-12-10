@@ -3,4 +3,45 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 40rpx;
+  background: radial-gradient(ellipse 100% 60% at 50% 0%, rgba(13, 79, 139, 0.1) 0%, #eef3f9 68%);
+  box-sizing: border-box;
+}
+.splash-card {
+  width: 100%;
+  max-width: 520rpx;
+  background: #fff;
+  border-radius: 32rpx;
+  border: 1.5rpx solid rgba(203, 219, 236, 0.9);
+  padding: 56rpx 40rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  box-shadow: 0 20rpx 48rpx -12rpx rgba(13, 79, 139, 0.14), inset 0 1rpx 0 rgba(255, 255, 255, 0.95);
+}
+.splash-badge {
+  width: 104rpx;
+  height: 104rpx;
+  border-radius: 28rpx;
+  background: linear-gradient(155deg, #2271b8 0%, #0d4f8b 100%);
+  color: #fff;
+  font-size: 52rpx;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 12rpx 26rpx -6rpx rgba(13, 79, 139, 0.38), inset 0 1rpx 0 rgba(255, 255, 255, 0.35);
+}
+.splash-title {
+  margin-top: 24rpx;
+  font-size: calc(34rpx * var(--font-scale, 1));
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: 1rpx;
+}
+.splash-sub {
+  margin-top: 10rpx;
+  font-size: calc(24rpx * var(--font-scale, 1));
+  color: #64748b;
 }
