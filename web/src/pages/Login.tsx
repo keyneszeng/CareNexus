@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api, setToken } from '../api';
+import loginSceneImg from '../assets/login-hero-scene.jpg';
 import { User } from '../types';
 import { BTN, INPUT, toast } from '../ui';
 
@@ -14,20 +15,20 @@ const DEMO = [
 const HIGHLIGHTS = [
   {
     step: '01',
-    title: '多医院租户与五级权限隔离',
-    desc: '平台 → 医院 → 运营逐级模块授权，服务端强制病区数据边界',
+    title: '五级权限与租户隔离',
+    desc: '平台→医院→运营逐级授权，强制病区数据边界',
     icon: 'M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z'
   },
   {
     step: '02',
-    title: '八态履约与无人值守打印',
-    desc: '下单预占库存、静默配货单打印、院内骑手与第三方外部配送联动',
+    title: '八态履约与静默打印',
+    desc: '病床直达、到店自取与出院快递到家联动调度',
     icon: 'M8.25 18.75a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 01-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 00-3.213-9.193 2.056 2.056 0 00-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 00-10.026 0 1.106 1.106 0 00-.987 1.106v7.635m12-6.677v6.677m0 4.5v-4.5m0 0h-12'
   },
   {
     step: '03',
-    title: '全链路对账与多商户结算',
-    desc: '微信/支付宝日对账、原路退款回补库存、科室业绩积分与月结账单',
+    title: '全链路对账与多商户',
+    desc: '微信/支付宝对账、原路退款与科室业绩积分',
     icon: 'M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z'
   }
 ];
@@ -60,10 +61,10 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
   return (
     <div className="min-h-screen flex cn-canvas-grid">
       {/* Left Brand Showcase (Desktop) */}
-      <div className="hidden lg:flex lg:w-[47%] xl:w-[49%] bg-gradient-to-br from-[#071120] via-[#0A2E63] to-[#0B4F9E] text-white p-12 xl:p-14 flex-col justify-between relative overflow-hidden shadow-[12px_0_40px_-12px_rgba(7,17,32,0.35)]">
+      <div className="hidden lg:flex lg:w-[50%] xl:w-[52%] bg-gradient-to-br from-[#071120] via-[#0A2E63] to-[#0B4F9E] text-white px-10 py-9 xl:px-14 xl:py-10 flex-col justify-between relative overflow-hidden shadow-[12px_0_40px_-12px_rgba(7,17,32,0.35)]">
         {/* 多层景深光晕与几何网格 */}
         <div
-          className="absolute inset-0 opacity-[0.14] pointer-events-none"
+          className="absolute inset-0 opacity-[0.12] pointer-events-none"
           style={{
             backgroundImage:
               'linear-gradient(to right, rgba(255,255,255,0.18) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.18) 1px, transparent 1px)',
@@ -73,57 +74,82 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
         <div className="absolute -right-24 -top-24 w-[420px] h-[420px] rounded-full bg-sky-400/15 blur-3xl pointer-events-none" />
         <div className="absolute -left-24 -bottom-24 w-[380px] h-[380px] rounded-full bg-blue-500/20 blur-3xl pointer-events-none" />
 
-        <div className="relative z-10 flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-white/15 backdrop-blur-md border border-white/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_8px_20px_rgba(0,0,0,0.2)] flex items-center justify-center font-extrabold text-sm tracking-tight">
-            CN
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-base font-bold tracking-tight">CareNexus</span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/12 border border-white/20 text-sky-100">
-                Enterprise SaaS
-              </span>
+        {/* 顶部品牌标识 */}
+        <div className="relative z-10 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-2xl bg-white/15 backdrop-blur-md border border-white/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_8px_20px_rgba(0,0,0,0.2)] flex items-center justify-center font-extrabold text-sm tracking-tight">
+              CN
             </div>
-            <div className="text-[11px] text-sky-200/80 mt-0.5">统一院内商城与医疗物资履约平台</div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-base font-bold tracking-tight">CareNexus</span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/12 border border-white/20 text-sky-100">
+                  Enterprise SaaS
+                </span>
+              </div>
+              <div className="text-[11px] text-sky-200/80 mt-0.5">统一院内商城与医疗物资履约平台</div>
+            </div>
+          </div>
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/15 backdrop-blur-sm text-[11px] text-sky-100">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 ring-4 ring-emerald-400/20" />
+            院内零售与履约中台
           </div>
         </div>
 
-        <div className="relative z-10 space-y-6 max-w-lg">
+        {/* 中部核心视觉：文案 + 病房床旁配送实景概念图 + 三栏能力卡 */}
+        <div className="relative z-10 space-y-5 my-auto py-5 max-w-[580px]">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 backdrop-blur-sm text-[11px] text-sky-100 mb-3.5 shadow-sm">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 ring-4 ring-emerald-400/20" />
-              企业级医疗院内零售与履约中台
-            </div>
-            <h1 className="text-2xl xl:text-[32px] font-extrabold leading-[1.28] tracking-tight">让每一笔院内物资与服务履约清晰可控</h1>
-            <p className="text-xs text-sky-100/80 mt-3 leading-relaxed">
-              面向多院区医院场景打造的一体化电商运营后台，全面打通商品合规、病区配送、原路退款、供应链与财务结算。
+            <h1 className="text-2xl xl:text-[30px] font-extrabold leading-[1.25] tracking-tight">
+              让每一笔院内物资与服务履约清晰可控
+            </h1>
+            <p className="text-xs text-sky-100/80 mt-2 leading-relaxed">
+              面向多院区医院场景打造的一体化电商运营后台，全面打通商品合规、病区床旁配送、原路退款与多商户结算。
             </p>
           </div>
 
-          <div className="space-y-3 pt-1">
+          {/* 实景概念图展示框（玻璃边框 + 底部柔和暗角说明条） */}
+          <div className="relative rounded-2xl overflow-hidden border border-white/20 ring-1 ring-white/10 shadow-[0_22px_48px_-14px_rgba(4,12,28,0.6)] bg-[#081a34]">
+            <img
+              src={loginSceneImg}
+              alt="医院线上商城病房床旁配送场景"
+              className="w-full aspect-[16/9] object-cover object-center block"
+            />
+            <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#07152a]/90 via-[#07152a]/45 to-transparent pointer-events-none" />
+            <div className="absolute inset-x-3.5 bottom-3 flex items-center justify-between gap-2 text-[11px]">
+              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[#07152a]/65 backdrop-blur-md border border-white/15 text-white/95 font-medium">
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                病区床旁 1 小时直达 · 线上点单 · 温情履约
+              </div>
+              <span className="hidden xl:inline-block px-2 py-0.5 rounded-full bg-white/12 backdrop-blur-md border border-white/15 text-[10px] text-sky-100">
+                一系统后台 · 多医院小程序
+              </span>
+            </div>
+          </div>
+
+          {/* 三栏精简能力条 */}
+          <div className="grid grid-cols-3 gap-2.5">
             {HIGHLIGHTS.map(h => (
               <div
                 key={h.title}
-                className="group p-4 rounded-2xl bg-white/[0.07] hover:bg-white/[0.11] border border-white/12 hover:border-white/25 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_8px_24px_-8px_rgba(0,0,0,0.25)] transition-all duration-200 flex items-start gap-3.5"
+                className="p-3 rounded-xl bg-white/[0.07] hover:bg-white/[0.11] border border-white/12 hover:border-white/25 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] transition-all duration-200"
               >
-                <div className="w-9 h-9 rounded-xl bg-sky-400/15 border border-sky-300/25 text-sky-200 flex items-center justify-center shrink-0 mt-0.5">
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d={h.icon} />
-                  </svg>
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-white tracking-tight">{h.title}</span>
-                    <span className="text-[10px] font-mono text-sky-300/60">{h.step}</span>
+                <div className="flex items-center justify-between mb-1.5">
+                  <div className="w-7 h-7 rounded-lg bg-sky-400/15 border border-sky-300/25 text-sky-200 flex items-center justify-center shrink-0">
+                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d={h.icon} />
+                    </svg>
                   </div>
-                  <div className="text-[11px] text-sky-100/75 mt-1 leading-relaxed">{h.desc}</div>
+                  <span className="text-[10px] font-mono text-sky-300/55">{h.step}</span>
                 </div>
+                <div className="text-[11.5px] font-bold text-white tracking-tight leading-snug">{h.title}</div>
+                <div className="text-[10.5px] text-sky-100/75 mt-1 leading-relaxed">{h.desc}</div>
               </div>
             ))}
           </div>
         </div>
 
-        <div className="relative z-10 pt-4 border-t border-white/10 text-[11px] text-sky-200/70 flex flex-wrap items-center justify-between gap-2">
+        {/* 底部状态条 */}
+        <div className="relative z-10 pt-3.5 border-t border-white/10 text-[11px] text-sky-200/70 flex flex-wrap items-center justify-between gap-2">
           <span>CareNexus SaaS Merchant Console</span>
           <div className="flex items-center gap-3 text-[10.5px]">
             <span>· 租户强隔离</span>
@@ -136,7 +162,7 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
       {/* Right Login Panel */}
       <div className="flex-1 flex items-center justify-center p-6 sm:p-10 relative">
         <div className="w-full max-w-[436px]">
-          <div className="lg:hidden flex items-center gap-2.5 mb-6 justify-center">
+          <div className="lg:hidden flex items-center gap-2.5 mb-5 justify-center">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-500 to-sky-700 text-white flex items-center justify-center font-extrabold text-xs shadow-md">
               CN
             </div>
@@ -148,7 +174,19 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
 
           {/* 多层浮起登录卡片 */}
           <div className="relative bg-white rounded-3xl border border-slate-200/90 ring-4 ring-slate-900/[0.025] shadow-[0_20px_50px_-12px_rgba(15,23,42,0.12),0_4px_12px_-2px_rgba(15,23,42,0.04)] overflow-hidden">
-            <div className="h-1.5 w-full bg-gradient-to-r from-sky-600 via-sky-500 to-teal-500" />
+            {/* 移动端与平板端顶部实景头图 */}
+            <div className="lg:hidden relative h-36 sm:h-40 overflow-hidden bg-slate-900">
+              <img
+                src={loginSceneImg}
+                alt="医院线上商城病房床旁配送场景"
+                className="w-full h-full object-cover object-center"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#07152a]/80 via-[#07152a]/20 to-transparent" />
+              <div className="absolute left-4 bottom-3 text-[11px] font-medium text-white/95">
+                病区床旁 1 小时直达 · 统一院内商城与履约平台
+              </div>
+            </div>
+            <div className="hidden lg:block h-1.5 w-full bg-gradient-to-r from-sky-600 via-sky-500 to-teal-500" />
 
             <div className="p-7 sm:p-8">
               <div className="mb-6">
