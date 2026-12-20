@@ -60,7 +60,7 @@
 
     <view class="guest-link" bindtap="enterGuest">暂不登录，以游客身份先逛逛 ›</view>
 
-    <view class="demo">
+    <view wx:if="{{demoAccounts.length > 0}}" class="demo">
       <view class="demo-head">
         <text class="demo-title">快速体验账号</text>
         <text class="demo-sub">点击自动填入并获取验证码</text>

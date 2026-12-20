@@ -4,6 +4,10 @@ import loginSceneImg from '../assets/login-hero-scene.jpg';
 import { User } from '../types';
 import { BTN, INPUT, toast } from '../ui';
 
+// 演示账号快捷入口：默认关闭，生产环境不展示任何测试账号。
+// 仅本地演示/回归时可临时改为 true（构建后生效）。
+const SHOW_DEMO_ACCOUNTS = false;
+
 const DEMO = [
   { role: '系统总管理员', tag: '全平台视角', phone: '13800000001', dot: 'bg-sky-500' },
   { role: '医院管理员', tag: '协和全院', phone: '13910001001', dot: 'bg-indigo-500' },
@@ -34,7 +38,7 @@ const HIGHLIGHTS = [
 ];
 
 export default function Login({ onSuccess }: { onSuccess: () => void }) {
-  const [phone, setPhone] = useState('13910001001');
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('123456');
   const [showPwd, setShowPwd] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -266,7 +270,8 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
                 </button>
               </div>
 
-              {/* 内嵌式演示账号选择槽 */}
+              {/* 内嵌式演示账号选择槽（仅演示环境展示） */}
+              {SHOW_DEMO_ACCOUNTS && (
               <div className="mt-6 pt-5 border-t border-slate-100">
                 <div className="flex items-center justify-between mb-2.5">
                   <span className="text-[11px] font-semibold text-slate-600">快捷切换演示角色</span>
@@ -306,6 +311,7 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
                   })}
                 </div>
               </div>
+              )}
             </div>
           </div>
         </div>

@@ -1,5 +1,9 @@
 const app = getApp();
 
+// 演示账号快捷入口：默认关闭，正式版本不展示任何测试账号。
+// 仅本地演示时可临时改为 true。
+const SHOW_DEMO_ACCOUNTS = false;
+
 const DEMO_ACCOUNTS = [
   { role: '普通用户', phone: '13888886666', isStaff: false },
   { role: '配送员', phone: '13910002001', isStaff: true },
@@ -18,7 +22,7 @@ Page({
     countdown: 0,
     err: '',
     busy: false,
-    demoAccounts: DEMO_ACCOUNTS,
+    demoAccounts: SHOW_DEMO_ACCOUNTS ? DEMO_ACCOUNTS : [],
     brand: '',
     fontScale: 1
   },
