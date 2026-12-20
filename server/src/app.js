@@ -6,14 +6,48 @@
 const express = require('express');
 const cors = require('cors');
 const fs = require('fs');
-const { UPLOAD_DIR, PORT } = require('./config');
+const { UPLOAD_DIR, PORT, PRODUCTION, ALLOWED_ORIGINS, TRUST_PROXY } = require('./config');
 const ctx = require('./core');
 const { fail, closeExpiredOrders } = ctx;
 
 const app = express();
 if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
-app.use(cors());
+if (TRUST_PROXY) app.set('trust proxy', 1);
+
+// CORS：同源部署默认不发跨域头；需要跨站访问时通过 ALLOWED_ORIGINS 白名单显式授权。
+app.use(cors(ALLOWED_ORIGINS.length ? { origin: ALLOWED_ORIGINS } : { origin: false }));
+
+// 生产安全响应头
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+  if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
+// 认证接口轻量限流：每 IP 每分钟 60 次，防暴力枚举；演示环境不启用以免干扰回归。
+if (PRODUCTION) {
+  const buckets = new Map();
+  app.use((req, res, next) => {
+    if (!req.path.startsWith('/api/v1/auth/')) return next();
+    const key = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const b = buckets.get(key) || { count: 0, reset: now + 60000 };
+    if (now >= b.reset) {
+      b.count = 0;
+      b.reset = now + 60000;
+    }
+    b.count += 1;
+    buckets.set(key, b);
+    if (buckets.size > 5000) buckets.clear();
+    if (b.count > 60) return res.status(429).json({ code: 429, message: '请求过于频繁，请稍后重试', data: null });
+    next();
+  });
+}
+
 app.use('/uploads', express.static(UPLOAD_DIR));
 // 保留原始报文供微信支付回调验签；放宽到 4mb 以支持 base64 商品图上传
 app.use(

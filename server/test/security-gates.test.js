@@ -119,6 +119,45 @@ test('生产运行门禁：封堵固定验证码越权、共享演示 openid、�
     }
     assert.ok(ready, '生产模式服务应正常启动');
 
+    // 0. 初始密码强制改造：改造前不能登录，改造后旧密码失效、新密码可用且不可重复改造
+    const boot = await fetch(`${baseUrl}/api/v1/auth/password/bootstrap`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '13800000001', oldPassword: '123456', newPassword: 'ProdPass123' })
+    });
+    assert.equal((await boot.json()).code, 0);
+
+    const oldLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '13800000001', password: '123456' })
+    });
+    assert.notEqual((await oldLogin.json()).code, 0);
+
+    const newLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '13800000001', password: 'ProdPass123' })
+    });
+    const newLoginBody = await newLogin.json();
+    assert.equal(newLoginBody.code, 0);
+    const prodToken = newLoginBody.data.token;
+
+    const bootAgain = await fetch(`${baseUrl}/api/v1/auth/password/bootstrap`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '13800000001', oldPassword: '123456', newPassword: 'ProdPass456' })
+    });
+    assert.equal((await bootAgain.json()).code, 403);
+
+    // 0b. 生产模式永久禁用模拟支付
+    const demoPay = await fetch(`${baseUrl}/api/v1/orders/NO_SUCH_ORDER/pay-confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + prodToken },
+      body: JSON.stringify({})
+    });
+    assert.equal((await demoPay.json()).code, 403);
+
     // 1. 短信发送在未接网关的生产模式下拒绝服务且绝不泄露 demoCode
     const smsRes = await fetch(`${baseUrl}/api/v1/auth/sms/send`, {
       method: 'POST',

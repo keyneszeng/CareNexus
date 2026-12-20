@@ -3,7 +3,8 @@
  * 定位与院区匹配领域路由。
  * 由 core 层注入依赖；业务行为与原单体入口保持一致。
  */
-const { DEMO_MODE } = require('../config');
+const crypto = require('crypto');
+const { DEMO_MODE, SMS, SMS_ENABLED } = require('../config');
 
 module.exports = function locationRoutes(app, ctx) {
   const {
@@ -99,7 +100,7 @@ module.exports = function locationRoutes(app, ctx) {
     });
   });
 
-  app.post('/api/v1/auth/sms/send', (req, res) => {
+  app.post('/api/v1/auth/sms/send', async (req, res) => {
     const { phone } = req.body || {};
     if (!phone || !/^1\d{10}$/.test(String(phone))) return fail(res, '手机号格式不正确');
     const TTL = 5 * 60 * 1000;
@@ -108,34 +109,63 @@ module.exports = function locationRoutes(app, ctx) {
     if (!DEMO_MODE && prev && Number(prev.expires_at) - TTL > Date.now() - 60 * 1000) {
       return fail(res, '验证码发送过于频繁，请 60 秒后重试', 429);
     }
-    if (!DEMO_MODE) {
+    if (!DEMO_MODE && !SMS_ENABLED) {
       // 生产环境必须经真实短信网关下发；网关接入前拒绝服务，绝不在响应中回传验证码。
-      // 接入网关时：生成 crypto.randomInt(100000, 1000000) 的随机码，写入 sms_codes 后调用网关发送。
       return fail(res, '短信通道未接入，请使用微信手机号一键登录或账号密码登录', 503);
     }
-    // 演示环境（DEMO_MODE / DEMO_PATIENT_LOGIN=true）：演练验证码固定 654321 并回传，便于联调
-    const code = '654321';
+
+    // 演示环境使用固定演练码；生产环境由密码学安全随机数生成，且响应中绝不回传。
+    const code = DEMO_MODE ? '654321' : String(crypto.randomInt(100000, 1000000));
+    if (!DEMO_MODE) {
+      try {
+        const r = await fetch(SMS.GATEWAY_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + SMS.GATEWAY_TOKEN
+          },
+          body: JSON.stringify({
+            phone: String(phone),
+            code,
+            signName: SMS.SIGN_NAME,
+            templateId: SMS.TEMPLATE_ID,
+            expiresIn: 300
+          })
+        });
+        if (!r.ok) return fail(res, '短信发送失败，请稍后重试', 502);
+      } catch (e) {
+        return fail(res, '短信网关不可用，请稍后重试', 502);
+      }
+    }
     db.prepare(
       'INSERT INTO sms_codes (phone,code,expires_at) VALUES (?,?,?) ON CONFLICT(phone) DO UPDATE SET code=excluded.code, expires_at=excluded.expires_at'
     ).run(String(phone), code, Date.now() + TTL);
-    ok(res, { sent: true, expiresIn: 300, demoCode: code });
+    const payload = { sent: true, expiresIn: 300 };
+    // 仅演示环境回显演练码；生产环境绝不回传验证码本身。
+    if (DEMO_MODE) payload.demoCode = code;
+    ok(res, payload);
   });
 
   app.post('/api/v1/auth/password', auth, requireRole(...STAFF_ROLES), (req, res) => {
     const { oldPassword, newPassword, smsCode } = req.body || {};
-    if (!oldPassword || !newPassword || !smsCode) return fail(res, '请完整填写原密码、新密码与验证码');
+    // 演示环境或已接入短信网关时必须提供验证码；生产未接网关时凭原密码修改即可。
+    const needSms = DEMO_MODE || SMS_ENABLED;
+    if (!oldPassword || !newPassword || (needSms && !smsCode))
+      return fail(res, needSms ? '请完整填写原密码、新密码与验证码' : '请填写原密码与新密码');
     if (!/^(?=.*[A-Za-z])(?=.*\d).{8,32}$/.test(String(newPassword)))
       return fail(res, '新密码需为 8–32 位且同时包含字母与数字（FR-SEC-002）');
     const table = req.user.type === 'platform' ? 'platform_accounts' : 'staff';
     const row = db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(req.user.id);
     if (!row) return fail(res, '账号不存在', 404);
     if (!verifyPassword(oldPassword, row.password)) return fail(res, '原密码不正确');
-    const sms = db.prepare('SELECT * FROM sms_codes WHERE phone=?').get(req.user.phone);
-    if (!sms) return fail(res, '短信验证码不正确');
-    if (sms.expires_at < Date.now()) return fail(res, '短信验证码已过期');
-    if (sms.code !== String(smsCode).trim()) {
-      if (!DEMO_MODE) db.prepare('DELETE FROM sms_codes WHERE phone=?').run(req.user.phone);
-      return fail(res, '短信验证码不正确');
+    if (needSms) {
+      const sms = db.prepare('SELECT * FROM sms_codes WHERE phone=?').get(req.user.phone);
+      if (!sms) return fail(res, '短信验证码不正确');
+      if (sms.expires_at < Date.now()) return fail(res, '短信验证码已过期');
+      if (sms.code !== String(smsCode).trim()) {
+        if (!DEMO_MODE) db.prepare('DELETE FROM sms_codes WHERE phone=?').run(req.user.phone);
+        return fail(res, '短信验证码不正确');
+      }
     }
     db.prepare(`UPDATE ${table} SET password=? WHERE id=?`).run(hashPassword(newPassword), req.user.id);
     db.prepare('DELETE FROM sms_codes WHERE phone=?').run(req.user.phone);

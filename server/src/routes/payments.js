@@ -3,7 +3,7 @@
  * 支付领域路由。
  * 由 core 层注入依赖；业务行为与原单体入口保持一致。
  */
-const { DEMO_MODE } = require('../config');
+const { DEMO_MODE, PRODUCTION } = require('../config');
 
 module.exports = function paymentRoutes(app, ctx) {
   const {
@@ -78,6 +78,7 @@ module.exports = function paymentRoutes(app, ctx) {
     if (totalFen <= 0) return fail(res, '订单金额无效');
 
     if (!WXPAY_ENABLED) {
+      if (PRODUCTION) return fail(res, '支付商户凭据未配置，支付功能暂不可用', 503);
       return ok(res, {
         mode: 'demo',
         channel,
@@ -135,9 +136,9 @@ module.exports = function paymentRoutes(app, ctx) {
     }
   });
 
-  // 演示模式确认支付（仅在未配置真实商户凭据时可用，防止生产绕过支付）
+  // 演示模式确认支付（仅在 DEMO_MODE 下可用；生产环境永久禁用，防止绕过支付）
   app.post('/api/v1/orders/:id/pay-confirm', auth, tenant, (req, res) => {
-    if (WXPAY_ENABLED) return fail(res, '已启用真实微信支付，禁止模拟支付', 403);
+    if (PRODUCTION || WXPAY_ENABLED) return fail(res, '已启用真实微信支付或生产模式，禁止模拟支付', 403);
     const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
     if (!o) return fail(res, '订单不存在', 404);
     if (!canPayOrder(req, o)) return fail(res, '无权限支付该订单', 403);

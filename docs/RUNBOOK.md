@@ -98,7 +98,24 @@ npm run test:all
 
 ## 生产部署提示
 
+### 上线前必做清单
+
+1. `server/.env` 中 `DEMO_MODE=false`、`DEMO_PATIENT_LOGIN=false`（未设置也按生产处理）。切换后固定验证码 `654321`、共享演示 openid、免验证患者登录、模拟支付全部失效。
+2. `JWT_SECRET` 必须是 ≥32 位随机字符串，且不能是仓库默认值；否则服务拒绝启动。
+3. 所有仍使用种子密码 `123456` 的账号必须一次性改造：调用 `POST /api/v1/auth/password/bootstrap`，传 `{ phone, oldPassword: "123456", newPassword }`（新密码 8–32 位且含字母和数字）。未改造前这些账号不能登录。
+4. 患者端登录二选一：配置 `WECHAT_APPID` + `WECHAT_SECRET` 走微信手机号一键登录；或配置 `SMS_GATEWAY_URL` + `SMS_GATEWAY_TOKEN` 走短信验证码。两者都没有时患者端无法登录，短信接口返回 503。
+5. 支付如需启用，必须配齐 `WECHAT_*` 商户凭据和 `WECHAT_PLATFORM_PUBLIC_KEY`；未配置时支付接口返回 503，模拟支付被永久禁用。
+6. 跨站访问才需要设置 `ALLOWED_ORIGINS`；同源部署留空。反向代理后方设 `TRUST_PROXY=true`，让认证限流按真实客户端 IP 统计。
+
+### 生产安全机制
+
+- 启动门禁：弱密钥、微信配置不全、短信网关配置不全时拒绝启动。
+- 短信验证码：生产随机生成、一次性使用、输错即作废，响应不回传验证码；认证接口每 IP 每分钟限流 60 次。
+- 安全响应头：`X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、`Permissions-Policy`，API 响应 `Cache-Control: no-store`。
+- 支付回调：无平台公钥直接拒绝并验签失败返回 401；重复回调幂等，不重复转库存。
+
+### 运维
+
 - 使用 HTTPS，并把上传域名、图片域名配置进小程序 `downloadFile` 白名单。
-- 修改 `JWT_SECRET`，关闭 `DEMO_PATIENT_LOGIN`，不要使用仓库内的演示数据库。
 - 定期备份 `server/saas-mall.db` 与 `server/uploads/`；SQLite 文件需在服务停止或 WAL 检查点后备份。
 - Web 用 `npm run build:web` 产出静态文件，由 Nginx/对象存储托管；API 单独部署。
