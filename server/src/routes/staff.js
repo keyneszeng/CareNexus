@@ -4,7 +4,12 @@
  * 由 core 层注入依赖；业务行为与原单体入口保持一致。
  */
 module.exports = function staffRoutes(app, ctx) {
+  const { PRODUCTION } = require('../config');
   const { db, hashPassword, R, ok, fail, auth, requireRole, tenant, genId } = ctx;
+
+  // 种子账号仅用于代码测试；生产管理界面不展示，但保留在库中供回归使用。
+  const SEED_IDS = ['sw_01', 'sw_02', 'sw_03', 'sw_04', 'sw_05', 'sw_06', 'sw_07'];
+  const visibleStaff = rows => (PRODUCTION ? rows.filter(s => !SEED_IDS.includes(s.id)) : rows);
 
   // ================= 白名单授权 =================
   function staffPayload(s) {
@@ -20,8 +25,9 @@ module.exports = function staffRoutes(app, ctx) {
   }
 
   app.get('/api/v1/staff', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {
-    if (req.tid === 'ALL') return ok(res, db.prepare('SELECT * FROM staff ORDER BY created_at').all().map(staffPayload));
-    ok(res, db.prepare('SELECT * FROM staff WHERE tenant_id=? ORDER BY created_at').all(req.tid).map(staffPayload));
+    if (req.tid === 'ALL')
+      return ok(res, visibleStaff(db.prepare('SELECT * FROM staff ORDER BY created_at').all()).map(staffPayload));
+    ok(res, visibleStaff(db.prepare('SELECT * FROM staff WHERE tenant_id=? ORDER BY created_at').all(req.tid)).map(staffPayload));
   });
 
   app.post('/api/v1/staff', auth, tenant, requireRole(R.PLATFORM, R.HOSPITAL), (req, res) => {

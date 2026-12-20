@@ -95,6 +95,7 @@ test('生产运行门禁：封堵固定验证码越权、共享演示 openid、�
       CARENA_DB_PATH: dbPath,
       DEMO_MODE: 'false',
       DEMO_PATIENT_LOGIN: 'false',
+      ALLOW_BOOTSTRAP_AUTH: 'false',
       JWT_SECRET: STRONG_SECRET,
       WECHAT_APPID: '',
       WECHAT_SECRET: '',

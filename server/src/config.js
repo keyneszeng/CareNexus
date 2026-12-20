@@ -42,6 +42,12 @@ const SMS = {
 };
 const SMS_ENABLED = !!(SMS.GATEWAY_URL && SMS.GATEWAY_TOKEN);
 
+// 初始引导阶段：未接入短信网关时，允许白名单账号使用初始密码 123456 与演练验证码 654321。
+// 一旦配置短信网关即自动关闭；也可用 ALLOW_BOOTSTRAP_AUTH=false 显式关闭。
+const ALLOW_BOOTSTRAP_AUTH =
+  process.env.ALLOW_BOOTSTRAP_AUTH === 'true' ||
+  (PRODUCTION && !SMS_ENABLED && process.env.ALLOW_BOOTSTRAP_AUTH !== 'false');
+
 // 生产环境安全门禁：缺少关键配置时拒绝启动，避免带着默认密钥或不验签的支付回调上线。
 if (PRODUCTION) {
   const problems = [];
@@ -87,6 +93,7 @@ module.exports = {
   WXPAY_ENABLED: !!(WXPAY.appid && WXPAY.mchid && WXPAY.serialNo && WXPAY.privateKey && WXPAY.apiV3Key && WXPAY.notifyUrl),
   SMS,
   SMS_ENABLED,
+  ALLOW_BOOTSTRAP_AUTH,
   ALLOWED_ORIGINS,
   TRUST_PROXY: process.env.TRUST_PROXY === 'true'
 };

@@ -3,7 +3,7 @@
  * 认证与登录领域路由。
  * 由 core 层注入依赖；业务行为与原单体入口保持一致。
  */
-const { DEMO_MODE, PRODUCTION } = require('../config');
+const { DEMO_MODE, PRODUCTION, ALLOW_BOOTSTRAP_AUTH } = require('../config');
 
 module.exports = function authRoutes(app, ctx) {
   const { db, fmt, hashPassword, verifyPassword, R, ok, fail, sign, auth } = ctx;
@@ -101,7 +101,7 @@ module.exports = function authRoutes(app, ctx) {
         recordLogin(req, { accountId: pa.id, phone: pa.phone, role: R.PLATFORM, success: 0, message: '密码错误' });
         return fail(res, '账号或密码错误', 401);
       }
-      if (PRODUCTION && isDefaultPassword(pa))
+      if (PRODUCTION && !ALLOW_BOOTSTRAP_AUTH && isDefaultPassword(pa))
         return fail(res, '当前仍在使用初始密码，请先通过 /auth/password/bootstrap 修改为强密码后再登录', 403);
       const token = sign({
         type: 'platform',
@@ -136,7 +136,7 @@ module.exports = function authRoutes(app, ctx) {
       recordLogin(req, { tenantId: s.tenant_id, accountId: s.id, phone: s.phone, role: s.role, success: 0, message: '密码错误' });
       return fail(res, '账号或密码错误', 401);
     }
-    if (PRODUCTION && isDefaultPassword(s))
+    if (PRODUCTION && !ALLOW_BOOTSTRAP_AUTH && isDefaultPassword(s))
       return fail(res, '当前仍在使用初始密码，请先通过 /auth/password/bootstrap 修改为强密码后再登录', 403);
     const scopes = db.prepare('SELECT campus_id campusId, department_id departmentId FROM staff_scopes WHERE staff_id=?').all(s.id);
     const token = sign({
@@ -208,7 +208,7 @@ module.exports = function authRoutes(app, ctx) {
             recordLogin(req, { accountId: pa.id, phone, role: R.PLATFORM, success: 0, message: '密码错误' });
             return fail(res, '账号或密码错误', 401);
           }
-          if (PRODUCTION && isDefaultPassword(pa))
+          if (PRODUCTION && !ALLOW_BOOTSTRAP_AUTH && isDefaultPassword(pa))
             return fail(res, '当前仍在使用初始密码，请先完成初始密码修改', 403);
         } else {
           return fail(res, '工作人员手机号请通过短信验证码或登录密码完成认证', 401);
@@ -242,7 +242,7 @@ module.exports = function authRoutes(app, ctx) {
             recordLogin(req, { tenantId: s.tenant_id, accountId: s.id, phone, role: s.role, success: 0, message: '密码错误' });
             return fail(res, '账号或密码错误', 401);
           }
-          if (PRODUCTION && isDefaultPassword(s))
+          if (PRODUCTION && !ALLOW_BOOTSTRAP_AUTH && isDefaultPassword(s))
             return fail(res, '当前仍在使用初始密码，请先完成初始密码修改', 403);
         } else {
           return fail(res, '工作人员手机号请通过短信验证码或登录密码完成认证', 401);
@@ -310,6 +310,7 @@ module.exports = function authRoutes(app, ctx) {
   // 生产环境初始密码强制更换：仅允许仍在使用种子密码 123456 的账号，一次性生效。
   app.post('/api/v1/auth/password/bootstrap', (req, res) => {
     if (!PRODUCTION) return fail(res, '演示环境无需该接口', 403);
+    if (ALLOW_BOOTSTRAP_AUTH) return fail(res, '初始引导阶段请使用初始密码直接登录，网关接入后再强制改密', 403);
     const { phone, oldPassword, newPassword } = req.body || {};
     if (!phone || !oldPassword || !newPassword) return fail(res, '请完整填写手机号、原密码与新密码');
     if (!isStrongPassword(newPassword)) return fail(res, '新密码需为 8–32 位且同时包含字母与数字');

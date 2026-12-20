@@ -4,9 +4,16 @@
  * 由 core 层注入依赖；业务行为与原单体入口保持一致。
  */
 const crypto = require('crypto');
-const { DEMO_MODE, SMS, SMS_ENABLED } = require('../config');
+const { DEMO_MODE, SMS, SMS_ENABLED, ALLOW_BOOTSTRAP_AUTH } = require('../config');
 
 module.exports = function locationRoutes(app, ctx) {
+  // 初始引导阶段仅白名单账号可用演练验证码，普通手机号不开放。
+  const isWhitelistedPhone = phone =>
+    !!(
+      db.prepare('SELECT 1 FROM staff WHERE phone=?').get(String(phone)) ||
+      db.prepare('SELECT 1 FROM platform_accounts WHERE phone=?').get(String(phone))
+    );
+
   const {
     db,
     hashPassword,
@@ -109,14 +116,17 @@ module.exports = function locationRoutes(app, ctx) {
     if (!DEMO_MODE && prev && Number(prev.expires_at) - TTL > Date.now() - 60 * 1000) {
       return fail(res, '验证码发送过于频繁，请 60 秒后重试', 429);
     }
-    if (!DEMO_MODE && !SMS_ENABLED) {
+    if (!DEMO_MODE && !SMS_ENABLED && !ALLOW_BOOTSTRAP_AUTH) {
       // 生产环境必须经真实短信网关下发；网关接入前拒绝服务，绝不在响应中回传验证码。
       return fail(res, '短信通道未接入，请使用微信手机号一键登录或账号密码登录', 503);
     }
+    if (!DEMO_MODE && ALLOW_BOOTSTRAP_AUTH && !isWhitelistedPhone(phone)) {
+      return fail(res, '短信通道未接入，演练验证码仅面向白名单账号', 503);
+    }
 
-    // 演示环境使用固定演练码；生产环境由密码学安全随机数生成，且响应中绝不回传。
-    const code = DEMO_MODE ? '654321' : String(crypto.randomInt(100000, 1000000));
-    if (!DEMO_MODE) {
+    // 演示/初始引导阶段使用固定演练码；接入网关后由密码学安全随机数生成，且响应中绝不回传。
+    const code = DEMO_MODE || ALLOW_BOOTSTRAP_AUTH ? '654321' : String(crypto.randomInt(100000, 1000000));
+    if (!DEMO_MODE && !ALLOW_BOOTSTRAP_AUTH) {
       try {
         const r = await fetch(SMS.GATEWAY_URL, {
           method: 'POST',
@@ -141,8 +151,8 @@ module.exports = function locationRoutes(app, ctx) {
       'INSERT INTO sms_codes (phone,code,expires_at) VALUES (?,?,?) ON CONFLICT(phone) DO UPDATE SET code=excluded.code, expires_at=excluded.expires_at'
     ).run(String(phone), code, Date.now() + TTL);
     const payload = { sent: true, expiresIn: 300 };
-    // 仅演示环境回显演练码；生产环境绝不回传验证码本身。
-    if (DEMO_MODE) payload.demoCode = code;
+    // 仅演示/初始引导阶段回显演练码；接入网关后绝不回传验证码本身。
+    if (DEMO_MODE || ALLOW_BOOTSTRAP_AUTH) payload.demoCode = code;
     ok(res, payload);
   });
 
