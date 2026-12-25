@@ -25,14 +25,19 @@ export default function StaffPage({
   const [role, setRole] = useState('ops_admin');
   const [tenantId, setTenantId] = useState('');
   const [scopes, setScopes] = useState<Scope[]>([]);
+  const [doctorTitle, setDoctorTitle] = useState('');
+  const [doctorDepartment, setDoctorDepartment] = useState('');
+  const [commissionRate, setCommissionRate] = useState('0');
   const [scopeTarget, setScopeTarget] = useState<Staff | null>(null);
   const [scopeValue, setScopeValue] = useState<Scope[]>([]);
+  const [rateTarget, setRateTarget] = useState<Staff | null>(null);
+  const [rateValue, setRateValue] = useState('0');
   const [removeTarget, setRemoveTarget] = useState<Staff | null>(null);
   const [inviteCampuses, setInviteCampuses] = useState<Campus[]>([]);
   const [scopeCampuses, setScopeCampuses] = useState<Campus[]>([]);
 
   const isPlatform = user.role === 'platform_admin';
-  const roles = isPlatform ? ['hospital_admin', 'ops_admin', 'rider'] : ['ops_admin', 'rider'];
+  const roles = isPlatform ? ['hospital_admin', 'ops_admin', 'rider', 'doctor'] : ['ops_admin', 'rider', 'doctor'];
 
   useEffect(() => {
     (async () => {
@@ -72,19 +77,48 @@ export default function StaffPage({
       toast('手机号格式不正确', 'error');
       return;
     }
+    let parsedRate = 0;
+    if (role === 'doctor') {
+      parsedRate = Number(commissionRate === '' ? 0 : commissionRate);
+      if (!Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 100) {
+        toast('用户订单金额分成比例须在 0~100% 之间', 'error');
+        return;
+      }
+    }
     const j = await api('/staff', {
       method: 'POST',
-      body: { name: name.trim(), phone: phone.trim(), role, tenantId: isPlatform ? tenantId : undefined, scopes }
+      body: {
+        name: name.trim(),
+        phone: phone.trim(),
+        role,
+        tenantId: isPlatform ? tenantId : undefined,
+        scopes,
+        ...(role === 'doctor'
+          ? {
+              doctorTitle: doctorTitle.trim(),
+              doctorDepartment: doctorDepartment.trim(),
+              commissionRate: parsedRate
+            }
+          : {})
+      }
     });
     if (j.code !== 0) {
       toast(j.message, 'error');
       return;
     }
-    toast(`已将 ${phone} 加入白名单并授予${ROLE_NAME[role]}权限（初始密码 123456）`, 'success');
+    toast(
+      role === 'doctor'
+        ? `已将 ${phone} 加入白名单并开通医生账号（分成比例 ${parsedRate}%，初始密码 123456）`
+        : `已将 ${phone} 加入白名单并授予${ROLE_NAME[role]}权限（初始密码 123456）`,
+      'success'
+    );
     setInvite(false);
     setName('');
     setPhone('');
     setScopes([]);
+    setDoctorTitle('');
+    setDoctorDepartment('');
+    setCommissionRate('0');
     refresh();
   };
 
@@ -97,6 +131,26 @@ export default function StaffPage({
     }
     toast(`已更新 ${scopeTarget.name} 的管辖范围（${j.data.count} 个病区）`, 'success');
     setScopeTarget(null);
+    refresh();
+  };
+
+  const saveCommissionRate = async () => {
+    if (!rateTarget) return;
+    const parsed = Number(rateValue === '' ? 0 : rateValue);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+      toast('用户订单金额分成比例须在 0~100% 之间', 'error');
+      return;
+    }
+    const j = await api<{ commissionRate: number }>(`/staff/${rateTarget.id}/commission`, {
+      method: 'PATCH',
+      body: { commissionRate: parsed }
+    });
+    if (j.code !== 0) {
+      toast(j.message, 'error');
+      return;
+    }
+    toast(`已更新 ${rateTarget.name} 的订单金额分成比例为 ${j.data.commissionRate}%`, 'success');
+    setRateTarget(null);
     refresh();
   };
 
@@ -130,7 +184,8 @@ export default function StaffPage({
   const roleBadge: Record<string, string> = {
     hospital_admin: 'bg-sky-50 text-sky-700 border-sky-200',
     ops_admin: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-    rider: 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    rider: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    doctor: 'bg-teal-50 text-teal-700 border-teal-200'
   };
 
   return (
@@ -140,8 +195,8 @@ export default function StaffPage({
           <h2 className="text-base font-bold text-slate-900">白名单手机号与分级角色授权</h2>
           <p className="text-xs text-slate-500 mt-0.5">
             {isPlatform
-              ? '系统总管理员可邀请手机号并分配医院管理员 / 运营管理员 / 配送员，同时配置管辖院区与病区'
-              : '医院管理员可在本院内邀请手机号并分配运营管理员 / 配送员，配置其负责的院区与病区'}
+              ? '系统总管理员可邀请手机号并分配医院管理员 / 运营管理员 / 配送员 / 医生，配置管辖范围与医生订单分成比例'
+              : '医院管理员可在本院内邀请手机号并分配运营管理员 / 配送员 / 医生，配置管辖范围与医生订单分成比例'}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -150,6 +205,9 @@ export default function StaffPage({
             onClick={() => {
               setInvite(true);
               setScopes([]);
+              setCommissionRate('0');
+              setDoctorTitle('');
+              setDoctorDepartment('');
             }}
             className={BTN.primary}
           >
@@ -165,7 +223,7 @@ export default function StaffPage({
               <th className="py-3 px-3.5">人员姓名</th>
               <th className="py-3 px-3">白名单手机号</th>
               <th className="py-3 px-3">所属医院租户</th>
-              <th className="py-3 px-3">分配角色</th>
+              <th className="py-3 px-3">分配角色 / 医生配置</th>
               <th className="py-3 px-3">管辖院区 / 病区</th>
               <th className="py-3 px-3">状态</th>
               <th className="py-3 px-3.5 text-right">操作</th>
@@ -180,7 +238,19 @@ export default function StaffPage({
                   <td className="py-3 px-3 font-mono text-slate-700">{s.phone}</td>
                   <td className="py-3 px-3 text-slate-600">{tenantName(s.tenantId)}</td>
                   <td className="py-3 px-3">
-                    <Tag cls={roleBadge[s.role] || ''}>{ROLE_NAME[s.role] || s.role}</Tag>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Tag cls={roleBadge[s.role] || ''}>{ROLE_NAME[s.role] || s.role}</Tag>
+                      {s.referralCode && (
+                        <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 font-mono text-[10px] text-sky-700">
+                          {s.referralCode}
+                        </span>
+                      )}
+                      {s.role === 'doctor' && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 font-mono text-[10px] font-semibold text-amber-700">
+                          分成 {Number(s.commissionRate || 0)}%
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="py-3 px-3 max-w-[220px]">
                     <div className="text-[11px] text-slate-600">{s.scopes.length} 个病区</div>
@@ -195,6 +265,17 @@ export default function StaffPage({
                   <td className="py-3 px-3.5 text-right space-x-1.5 whitespace-nowrap">
                     {canEdit ? (
                       <>
+                        {s.role === 'doctor' && (
+                          <button
+                            onClick={() => {
+                              setRateTarget(s);
+                              setRateValue(String(s.commissionRate ?? 0));
+                            }}
+                            className="px-2.5 py-1 text-[11px] font-medium bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded"
+                          >
+                            分成比例
+                          </button>
+                        )}
                         {s.role !== 'hospital_admin' && (
                           <button
                             onClick={async () => {
@@ -274,7 +355,7 @@ export default function StaffPage({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
               <label className={LABEL}>姓名</label>
-              <input value={name} onChange={e => setName(e.target.value)} placeholder="如：王护士长" className={INPUT} />
+              <input value={name} onChange={e => setName(e.target.value)} placeholder="如：王护士长 / 张医生" className={INPUT} />
             </div>
             <div>
               <label className={LABEL}>白名单手机号</label>
@@ -297,11 +378,90 @@ export default function StaffPage({
               ))}
             </select>
           </div>
+          {role === 'doctor' && (
+            <div className="p-3 rounded-xl bg-teal-50/60 border border-teal-200/80 space-y-2.5">
+              <div className="text-xs font-bold text-teal-800">医生账号专属配置（后续可在医生用户管理页随时调整）</div>
+              <div>
+                <label className={LABEL}>用户订单金额分成比例（%）</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={0.5}
+                    value={commissionRate}
+                    onChange={e => setCommissionRate(e.target.value)}
+                    placeholder="如：10 表示 10%"
+                    className={`${INPUT} font-mono`}
+                  />
+                  <span className="text-xs font-bold text-slate-600 shrink-0">%</span>
+                </div>
+                <div className="text-[11px] text-slate-500 mt-1">
+                  医生收入 = 归属专属用户已付款订单实付金额 × 分成比例（0~100%）
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={LABEL}>医生职称（选填）</label>
+                  <input value={doctorTitle} onChange={e => setDoctorTitle(e.target.value)} placeholder="如：主任医师" className={INPUT} />
+                </div>
+                <div>
+                  <label className={LABEL}>所属科室（选填）</label>
+                  <input value={doctorDepartment} onChange={e => setDoctorDepartment(e.target.value)} placeholder="如：心内科" className={INPUT} />
+                </div>
+              </div>
+            </div>
+          )}
           <div>
             <label className={LABEL}>管辖院区 / 病区范围（可多选）</label>
             <ScopePicker campuses={inviteCampuses} value={scopes} onChange={setScopes} />
           </div>
           <div className="text-[11px] text-slate-400">初始密码统一为 123456，员工首次登录后可通过短信验证码修改。</div>
+        </Modal>
+      )}
+
+      {rateTarget && (
+        <Modal
+          title={`设置用户订单金额分成比例 · ${rateTarget.name}`}
+          onClose={() => setRateTarget(null)}
+          footer={
+            <>
+              <button onClick={() => setRateTarget(null)} className={BTN.ghost}>
+                取消
+              </button>
+              <button onClick={saveCommissionRate} className={BTN.primary}>
+                保存比例
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+              <div className="font-semibold text-slate-800">
+                {rateTarget.name}（{rateTarget.phone}）
+              </div>
+              <div className="text-slate-500 mt-0.5">
+                专属推荐码：<span className="font-mono font-bold text-sky-700">{rateTarget.referralCode || '-'}</span> · 当前分成比例：
+                <span className="font-mono font-bold text-amber-700">{Number(rateTarget.commissionRate || 0)}%</span>
+              </div>
+            </div>
+            <div>
+              <label className={LABEL}>新分成比例（0 ~ 100%）</label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={0.5}
+                  value={rateValue}
+                  onChange={e => setRateValue(e.target.value)}
+                  className={`${INPUT} font-mono`}
+                />
+                <span className="text-xs font-bold text-slate-600 shrink-0">%</span>
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">修改后将实时生效于医生收入看板（总收入 / 月度收入 / 日收入及自定义时段收入详情）。</div>
+            </div>
+          </div>
         </Modal>
       )}
 

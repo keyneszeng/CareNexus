@@ -82,6 +82,7 @@ export const ROLE_NAME: Record<string, string> = {
   hospital_admin: '医院管理员',
   ops_admin: '运营管理员',
   rider: '配送员',
+  doctor: '医生',
   user: '患者/家属'
 };
 

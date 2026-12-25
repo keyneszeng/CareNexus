@@ -6,7 +6,7 @@
 const { DEMO_MODE, PRODUCTION, ALLOW_BOOTSTRAP_AUTH } = require('../config');
 
 module.exports = function authRoutes(app, ctx) {
-  const { db, fmt, hashPassword, verifyPassword, R, ok, fail, sign, auth } = ctx;
+  const { db, fmt, hashPassword, verifyPassword, R, ok, fail, sign, auth, bindPatientToDoctorFirstWins } = ctx;
 
   // 生产环境禁止使用仓库种子里的初始密码 123456 登录。
   function isDefaultPassword(row) {
@@ -276,6 +276,10 @@ module.exports = function authRoutes(app, ctx) {
          patient_name=COALESCE(NULLIF(excluded.patient_name,''), patients.patient_name),
          last_login_at=excluded.last_login_at`
     ).run(openid, t.id, displayName, String(name || '').trim() || (existing && existing.patient_name) || '', phone, fmt(new Date()));
+    const referralCode = String(req.body?.referralCode || '').trim();
+    if (referralCode) {
+      bindPatientToDoctorFirstWins({ openid, phone, tenantId: t.id, referralCode });
+    }
 
     const token = sign({
       type: 'patient',
@@ -339,11 +343,19 @@ module.exports = function authRoutes(app, ctx) {
     if (process.env.DEMO_PATIENT_LOGIN !== 'true') {
       return fail(res, '生产环境已禁用免验证手机号登录，请使用手机号验证码或微信手机号认证登录', 403);
     }
-    const { phone, name, appid } = req.body || {};
+    const { phone, name, appid, referralCode } = req.body || {};
     if (!phone || !/^1\d{10}$/.test(String(phone))) return fail(res, '请输入正确的 11 位手机号');
     if (!name || String(name).trim().length < 1) return fail(res, '请输入姓名');
     const t = db.prepare('SELECT * FROM tenants WHERE appid=? AND status=1').get(appid);
     if (!t) return fail(res, '未知租户', 404);
+    if (referralCode && bindPatientToDoctorFirstWins) {
+      bindPatientToDoctorFirstWins({
+        openid: 'ph_' + String(phone),
+        phone: String(phone),
+        tenantId: t.id,
+        referralCode: String(referralCode)
+      });
+    }
     const token = sign({
       type: 'patient',
       id: 'pt_' + phone,

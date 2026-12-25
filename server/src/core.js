@@ -61,7 +61,7 @@ function verifyNotifySignature(timestamp, nonce, body, signature) {
   }
 }
 
-const R = { PLATFORM: 'platform_admin', HOSPITAL: 'hospital_admin', OPS: 'ops_admin', RIDER: 'rider', USER: 'user' };
+const R = { PLATFORM: 'platform_admin', HOSPITAL: 'hospital_admin', OPS: 'ops_admin', RIDER: 'rider', DOCTOR: 'doctor', USER: 'user' };
 const MANAGERS = [R.PLATFORM, R.HOSPITAL, R.OPS];
 const STAFF_ROLES = [...MANAGERS, R.RIDER];
 const ORDER_FLOW = ['pending_payment', 'pending_print', 'printed', 'prepared', 'assigned', 'delivering', 'delivered', 'completed'];
@@ -131,7 +131,8 @@ const CONFIG_MODULES = [
   { key: 'pricing', label: '价格管理与批量调价' },
   { key: 'media', label: '媒体素材库' },
   { key: 'announcements', label: '事务性公告管理' },
-  { key: 'riderManage', label: '配送员管理与异常工单' }
+  { key: 'riderManage', label: '配送员管理与异常工单' },
+  { key: 'doctorService', label: '医生服务' }
 ];
 const PERM_PATHS = [
   [/^\/api\/v1\/tenant\/(campuses|departments)/, 'campusManage'],
@@ -167,6 +168,7 @@ const PERM_PATHS = [
   [/^\/api\/v1\/order-exceptions/, 'riderManage'],
   [/^\/api\/v1\/login-logs/, 'audit'],
   [/^\/api\/v1\/inbound-orders/, 'supply'],
+  [/^\/api\/v1\/doctors/, 'doctorService'],
   [/^\/api\/v1\/patient\//, 'config']
 ];
 function permOfPath(p) {
@@ -179,6 +181,7 @@ function hasPerm(user, permKey, mode) {
   if (user.role === R.PLATFORM) return true;
   // 审计日志仅限系统管理员与医院管理员访问，运营管理员及其他角色一律禁止
   if (permKey === 'audit' && user.role !== R.HOSPITAL) return false;
+  if (user.role === R.DOCTOR) return permKey === 'doctorService';
   if (user.role !== R.HOSPITAL && user.role !== R.OPS) return false;
   // 指定到人的授权优先；未为该员工配置过的模块回退到角色级默认配置
   const personal = db
@@ -923,6 +926,136 @@ function couponDiscount(coupon, goodsAmount) {
   return Math.min(goodsAmount, Math.round(raw * 100) / 100);
 }
 
+
+// ================= 医生服务：推荐码生成与首次扫码归属锁定 =================
+function generateDoctorReferralCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  for (let attempt = 0; attempt < 20; attempt++) {
+    let code = 'DR';
+    const buf = crypto.randomBytes(8);
+    for (let i = 0; i < 8; i++) code += chars[buf[i] % chars.length];
+    if (!db.prepare('SELECT 1 FROM doctor_profiles WHERE referral_code=?').get(code)) return code;
+  }
+  return 'DR' + crypto.randomBytes(4).toString('hex').toUpperCase();
+}
+
+function normalizeCommissionRate(raw) {
+  if (raw === undefined || raw === null || raw === '') return 0;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0 || n > 100) return NaN;
+  return Math.round(n * 100) / 100;
+}
+
+function ensureDoctorProfile(staffId, tenantId, extra = {}) {
+  const existing = db.prepare('SELECT * FROM doctor_profiles WHERE staff_id=?').get(staffId);
+  if (existing) return existing;
+  const referralCode = generateDoctorReferralCode();
+  const qrScene = 'dr=' + referralCode;
+  const rate = normalizeCommissionRate(extra.commissionRate);
+  const safeRate = Number.isFinite(rate) ? rate : 0;
+  db.prepare(
+    'INSERT INTO doctor_profiles (staff_id,tenant_id,referral_code,title,department_name,specialty,qr_scene,commission_rate) VALUES (?,?,?,?,?,?,?,?)'
+  ).run(
+    staffId,
+    tenantId,
+    referralCode,
+    String(extra.title || '').trim(),
+    String(extra.departmentName || '').trim(),
+    String(extra.specialty || '').trim(),
+    qrScene,
+    safeRate
+  );
+  return db.prepare('SELECT * FROM doctor_profiles WHERE staff_id=?').get(staffId);
+}
+
+function bindPatientToDoctorFirstWins({ openid, phone, tenantId, referralCode }) {
+  const cleanCode = String(referralCode || '').trim().replace(/^dr=/i, '').toUpperCase();
+  if (!cleanCode) return { ok: false, message: '缺少推荐码' };
+  const doc = db
+    .prepare(
+      `SELECT dp.staff_id staffId, dp.tenant_id tenantId, dp.referral_code referralCode, s.name doctorName, s.status
+       FROM doctor_profiles dp
+       JOIN staff s ON s.id = dp.staff_id
+       WHERE dp.referral_code = ?`
+    )
+    .get(cleanCode);
+  if (!doc || doc.status !== 'active') return { ok: false, message: '医生推荐码无效或已停用' };
+  const tid = tenantId || doc.tenantId;
+  if (tid && doc.tenantId && tid !== doc.tenantId) {
+    return { ok: false, message: '该医生二维码不属于当前医院' };
+  }
+  const cleanOpenid = String(openid || '').trim() || (phone ? 'ph_' + String(phone).trim() : '');
+  const cleanPhone = String(phone || '').trim();
+  if (!cleanOpenid) return { ok: false, message: '缺少用户身份标识' };
+
+  const now = fmt(new Date());
+  const tx = db.transaction(() => {
+    // 1. 先检查当前 openid 或同租户同手机号是否已有首次归属医生（严格以首次归属为准，永不覆盖）
+    let pat = db.prepare('SELECT * FROM patients WHERE openid=?').get(cleanOpenid);
+    let existingDoctorId = pat && pat.bound_doctor_id ? pat.bound_doctor_id : '';
+    let existingCode = pat && pat.bound_doctor_code ? pat.bound_doctor_code : '';
+    let existingAt = pat && pat.bound_doctor_at ? pat.bound_doctor_at : '';
+    if (!existingDoctorId && cleanPhone) {
+      const byPhone = db
+        .prepare("SELECT bound_doctor_id, bound_doctor_code, bound_doctor_at FROM patients WHERE tenant_id=? AND phone=? AND bound_doctor_id!='' ORDER BY bound_doctor_at ASC LIMIT 1")
+        .get(doc.tenantId, cleanPhone);
+      if (byPhone && byPhone.bound_doctor_id) {
+        existingDoctorId = byPhone.bound_doctor_id;
+        existingCode = byPhone.bound_doctor_code || '';
+        existingAt = byPhone.bound_doctor_at || '';
+      }
+    }
+
+    if (!pat) {
+      db.prepare(
+        `INSERT INTO patients (openid,tenant_id,nickname,phone,bound_doctor_id,bound_doctor_code,bound_doctor_at,last_login_at)
+         VALUES (?,?,?,?,?,?,?,?)`
+      ).run(
+        cleanOpenid,
+        doc.tenantId,
+        cleanPhone ? '用户' + cleanPhone.slice(-4) : '微信用户',
+        cleanPhone,
+        existingDoctorId || doc.staffId,
+        existingDoctorId ? existingCode : doc.referralCode,
+        existingDoctorId ? existingAt : now,
+        now
+      );
+    } else if (!pat.bound_doctor_id) {
+      db.prepare('UPDATE patients SET bound_doctor_id=?, bound_doctor_code=?, bound_doctor_at=? WHERE openid=?').run(
+        existingDoctorId || doc.staffId,
+        existingDoctorId ? existingCode : doc.referralCode,
+        existingDoctorId ? existingAt : now,
+        cleanOpenid
+      );
+    }
+
+    const effectiveDoctorId = existingDoctorId || doc.staffId;
+    const outcome = !existingDoctorId
+      ? 'bound_first'
+      : existingDoctorId === doc.staffId
+      ? 'same_doctor'
+      : 'already_bound_kept';
+
+    db.prepare(
+      `INSERT INTO doctor_referral_logs (id,tenant_id,openid,patient_phone,scanned_doctor_id,scanned_code,effective_doctor_id,outcome,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`
+    ).run(genId('drl_'), doc.tenantId, cleanOpenid, cleanPhone, doc.staffId, doc.referralCode, effectiveDoctorId, outcome, now);
+
+    const effDoc = db.prepare('SELECT name FROM staff WHERE id=?').get(effectiveDoctorId);
+    return {
+      ok: true,
+      bound: outcome === 'bound_first',
+      firstBindLocked: true,
+      outcome,
+      scannedDoctorId: doc.staffId,
+      scannedDoctorName: doc.doctorName,
+      effectiveDoctorId,
+      effectiveDoctorName: effDoc ? effDoc.name : doc.doctorName
+    };
+  });
+  return tx();
+}
+
 module.exports = {
   db,
   hashPassword,
@@ -973,6 +1106,10 @@ module.exports = {
   tenantClause,
   getTenantOrFail,
   calcDeliveryFee,
+  generateDoctorReferralCode,
+  normalizeCommissionRate,
+  ensureDoctorProfile,
+  bindPatientToDoctorFirstWins,
   genId,
   PAYMENT_ADAPTERS,
   PAY_CHANNEL_LABEL,

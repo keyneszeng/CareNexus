@@ -31,6 +31,7 @@ import Pricing from './pages/Pricing';
 import MediaAssets from './pages/MediaAssets';
 import Announcements from './pages/Announcements';
 import RiderManage from './pages/RiderManage';
+import DoctorService from './pages/DoctorService';
 import OrderFulfillmentNotifier from './components/OrderFulfillmentNotifier';
 
 type TabKey =
@@ -62,9 +63,10 @@ type TabKey =
   | 'pricing'
   | 'media'
   | 'announcements'
-  | 'riderManage';
+  | 'riderManage'
+  | 'doctorService';
 
-type GroupKey = 'overview' | 'catalog' | 'trade' | 'store' | 'finance' | 'org' | 'system' | 'batchImport' | 'dataExport';
+type GroupKey = 'overview' | 'catalog' | 'trade' | 'doctorService' | 'store' | 'finance' | 'org' | 'system' | 'batchImport' | 'dataExport';
 
 interface MenuItem {
   key: TabKey;
@@ -245,6 +247,7 @@ export default function App() {
     batchImport: false,
     dataExport: false,
     trade: true,
+    doctorService: true,
     store: false,
     finance: false,
     org: false,
@@ -818,6 +821,7 @@ export default function App() {
           {current === 'media' && <MediaAssets {...common} />}
           {current === 'announcements' && <Announcements {...common} />}
           {current === 'riderManage' && <RiderManage {...common} />}
+          {current === 'doctorService' && <DoctorService {...common} tenants={tenants} />}
         </main>
       </div>
 

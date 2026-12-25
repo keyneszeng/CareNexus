@@ -1,4 +1,4 @@
-export type Role = 'platform_admin' | 'hospital_admin' | 'ops_admin' | 'rider' | 'user';
+export type Role = 'platform_admin' | 'hospital_admin' | 'ops_admin' | 'rider' | 'doctor' | 'user';
 
 export interface Scope {
   campusId: string;
@@ -14,6 +14,10 @@ export interface User {
   role: Role;
   tenantId: string;
   scopes: Scope[];
+  referralCode?: string;
+  doctorTitle?: string;
+  doctorDepartment?: string;
+  commissionRate?: number;
 }
 
 export interface Perms {
@@ -42,6 +46,7 @@ export interface Perms {
   media: boolean;
   announcements: boolean;
   riderManage: boolean;
+  doctorService: boolean;
 }
 
 // 病区四级树：院区 → 楼栋 → 楼层 → 病区；独立字段 + 业务属性 + 版本
@@ -331,6 +336,10 @@ export interface Staff {
   role: Role;
   status: string;
   scopes: Scope[];
+  referralCode?: string;
+  doctorTitle?: string;
+  doctorDepartment?: string;
+  commissionRate?: number;
 }
 
 export interface Rider {
@@ -873,4 +882,163 @@ export interface OrderNotificationItem {
   totalAmount: number;
   actorName: string;
   createdAt: string;
+}
+
+export interface DoctorSummary {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  name: string;
+  phone: string;
+  role: string;
+  status: string;
+  referralCode: string;
+  qrScene: string;
+  miniProgramPath: string;
+  title: string;
+  departmentName: string;
+  specialty: string;
+  commissionRate: number;
+  totalPatients: number;
+  paidPatients: number;
+  paidOrderCount: number;
+  grossPaidGmv?: number;
+  refundedAmount?: number;
+  paidGmv: number;
+  monthPaidOrderCount?: number;
+  monthRefundedAmount?: number;
+  monthPaidGmv?: number;
+  todayPaidOrderCount?: number;
+  todayRefundedAmount?: number;
+  todayPaidGmv: number;
+  pendingOrderCount: number;
+  totalIncome?: number;
+  monthIncome?: number;
+  dayIncome?: number;
+  createdAt?: string;
+}
+
+export interface DoctorPatient {
+  openid: string;
+  patientName: string;
+  nickname: string;
+  phone: string;
+  campusName: string;
+  departmentName: string;
+  bedNo: string;
+  boundDoctorCode: string;
+  boundDoctorAt: string;
+  lastLoginAt: string;
+  totalOrderCount: number;
+  paidOrderCount: number;
+  paidTotal: number;
+  refundedAmount?: number;
+  lastOrderAt: string;
+}
+
+export interface DoctorOrder {
+  id: string;
+  openid: string;
+  patientName: string;
+  contactPhone: string;
+  campusName: string;
+  departmentName: string;
+  bedNo: string;
+  homeAddress: string;
+  deliveryMode: string;
+  status: string;
+  payStatus: string;
+  payChannel: string;
+  payTime: string;
+  goodsAmount: number;
+  deliveryFee: number;
+  couponDiscount: number;
+  totalAmount: number;
+  refundedAmount?: number;
+  netAmount?: number;
+  isFullRefund?: boolean;
+  countedInPerf: boolean;
+  incomeAmount?: number;
+  createdAt: string;
+  items: { productId: string; name: string; qty: number; price: number }[];
+}
+
+export interface DoctorIncomeOrder {
+  orderId: string;
+  patientName: string;
+  contactPhone: string;
+  payTime: string;
+  createdAt: string;
+  status: string;
+  totalAmount: number;
+  refundedAmount?: number;
+  netAmount?: number;
+  isFullRefund?: boolean;
+  commissionRate: number;
+  incomeAmount: number;
+  itemsSummary: string;
+}
+
+export interface DoctorIncomeData {
+  commissionRate: number;
+  totalIncome: number;
+  monthIncome: number;
+  dayIncome: number;
+  totalGrossPaidGmv?: number;
+  totalRefundedAmount?: number;
+  totalPaidGmv: number;
+  totalPaidOrders: number;
+  monthRefundedAmount?: number;
+  monthPaidGmv: number;
+  monthPaidOrders: number;
+  dayRefundedAmount?: number;
+  dayPaidGmv: number;
+  dayPaidOrders: number;
+  monthLabel: string;
+  dayLabel: string;
+  range: {
+    startDate: string;
+    endDate: string;
+    isAll: boolean;
+    orderCount: number;
+    grossPaidGmv?: number;
+    refundedAmount?: number;
+    paidGmv: number;
+    incomeAmount: number;
+    orders: DoctorIncomeOrder[];
+  };
+}
+
+export interface DoctorPortalData {
+  doctor: DoctorSummary;
+  summary: {
+    commissionRate: number;
+    totalPatients: number;
+    paidPatients: number;
+    paidOrderCount: number;
+    grossPaidGmv?: number;
+    refundedAmount?: number;
+    paidGmv: number;
+    monthPaidOrderCount: number;
+    monthRefundedAmount?: number;
+    monthPaidGmv: number;
+    todayPaidOrderCount: number;
+    todayPaidGmv: number;
+    pendingOrderCount: number;
+    totalIncome: number;
+    monthIncome: number;
+    dayIncome: number;
+  };
+  income: DoctorIncomeData;
+  patients: DoctorPatient[];
+  orders: DoctorOrder[];
+  referralLogs: Array<{
+    id: string;
+    openid: string;
+    patientPhone: string;
+    scannedCode: string;
+    effectiveDoctorId: string;
+    outcome: string;
+    createdAt: string;
+  }>;
 }

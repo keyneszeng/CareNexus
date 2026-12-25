@@ -342,6 +342,7 @@ Page({
   },
 
   onShow() {
+    if (app.tryBindDoctorReferral) app.tryBindDoctorReferral();
     const scale = app.globalData.fontScale || 1;
     this.setData({ fontScale: scale, fontScalePct: Math.round(scale * 100) });
     this.initFloatNoticePos();
@@ -1429,7 +1430,8 @@ Page({
         deliveryMode: d.ckMode,
         payChannel: d.ckPayChannel,
         couponId: d.selectedCoupon,
-        idempotencyKey: idemKey
+        idempotencyKey: idemKey,
+        referralCode: app.globalData.pendingDoctorCode || ''
       },
       res => {
         this.setData({ submitting: false });

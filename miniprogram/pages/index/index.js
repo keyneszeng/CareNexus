@@ -2,6 +2,9 @@ const app = getApp();
 
 Page({
   data: { ready: false, fontScale: 1 },
+  onLoad(options) {
+    if (app.captureReferral) app.captureReferral(options);
+  },
   onShow() {
     const g = app.globalData;
     this.setData({ fontScale: g.fontScale || 1 });

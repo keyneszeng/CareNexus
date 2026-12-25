@@ -137,6 +137,14 @@ module.exports = function paymentRoutes(app, ctx) {
   });
 
   // 演示模式确认支付（仅在 DEMO_MODE 下可用；生产环境永久禁用，防止绕过支付）
+  function resolveOrderDoctorRate(order) {
+    if (!order || !order.doctor_id) return null;
+    const dp = db.prepare('SELECT commission_rate FROM doctor_profiles WHERE staff_id=?').get(order.doctor_id);
+    if (!dp) return null;
+    const r = Number(dp.commission_rate);
+    return Number.isFinite(r) ? Math.round(r * 100) / 100 : null;
+  }
+
   app.post('/api/v1/orders/:id/pay-confirm', auth, tenant, (req, res) => {
     if (PRODUCTION || WXPAY_ENABLED) return fail(res, '已启用真实微信支付或生产模式，禁止模拟支付', 403);
     const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
@@ -156,12 +164,14 @@ module.exports = function paymentRoutes(app, ctx) {
     const channelLabel = isAlipay ? '支付宝（演示模式）' : '微信支付（演示模式）';
     const paidStatus = o.order_type === 'service' ? 'pending_activate' : 'pending_print';
     const txn = 'DEMO' + Date.now();
+    const rateSnapshot = resolveOrderDoctorRate(o);
     db.transaction(() => {
-      db.prepare("UPDATE orders SET pay_status='paid', pay_time=?, status=?, transaction_id=?, pay_channel=? WHERE id=?").run(
+      db.prepare("UPDATE orders SET pay_status='paid', pay_time=?, status=?, transaction_id=?, pay_channel=?, commission_rate_snapshot=? WHERE id=?").run(
         fmt(new Date()),
         paidStatus,
         txn,
         channelLabel,
+        rateSnapshot,
         o.id
       );
       const items = db.prepare('SELECT product_id,qty FROM order_items WHERE order_id=?').all(o.id);
@@ -252,10 +262,11 @@ module.exports = function paymentRoutes(app, ctx) {
       // 幂等：重复回调不重复改状态、不重复转库存
       if (o && o.pay_status !== 'paid') {
         const paidStatus = o.order_type === 'service' ? 'pending_activate' : 'pending_print';
+        const rateSnapshot = resolveOrderDoctorRate(o);
         db.transaction(() => {
           db.prepare(
-            "UPDATE orders SET pay_status='paid', pay_time=?, status=?, transaction_id=?, pay_channel=? WHERE id=? AND pay_status<>'paid'"
-          ).run(fmt(new Date()), paidStatus, payload.transaction_id || '', '微信支付', o.id);
+            "UPDATE orders SET pay_status='paid', pay_time=?, status=?, transaction_id=?, pay_channel=?, commission_rate_snapshot=? WHERE id=? AND pay_status<>'paid'"
+          ).run(fmt(new Date()), paidStatus, payload.transaction_id || '', '微信支付', rateSnapshot, o.id);
           const items = db.prepare('SELECT product_id,qty FROM order_items WHERE order_id=?').all(o.id);
           items.forEach(it => {
             const p = db.prepare('SELECT merchant_id,goods_type FROM products WHERE id=?').get(it.product_id) || {};

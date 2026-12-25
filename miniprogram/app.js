@@ -18,10 +18,11 @@ App({
     config: null,
     matchedCampus: null,
     viewMode: 'mall', // 'mall' 普通用户商城视图 | 'staff' 工作人员工作台视图
-    fontScale: 1
+    fontScale: 1,
+    pendingDoctorCode: ''
   },
 
-  onLaunch() {
+  onLaunch(options) {
     const g = this.globalData;
     try {
       const info = wx.getAccountInfoSync();
@@ -36,7 +37,47 @@ App({
     g.viewMode = wx.getStorageSync('mall_view_mode') || (g.user && g.user.isStaff ? 'staff' : 'mall');
     const savedScale = Number(wx.getStorageSync('mall_font_scale'));
     g.fontScale = Number.isFinite(savedScale) && savedScale >= 0.85 && savedScale <= 1.6 ? savedScale : 1;
+    g.pendingDoctorCode = wx.getStorageSync('mall_pending_doctor_code') || '';
+    this.captureReferral(options);
     this.resolveTenant();
+  },
+
+  onShow(options) {
+    this.captureReferral(options);
+    if (this.globalData.token && this.globalData.pendingDoctorCode) {
+      this.tryBindDoctorReferral();
+    }
+  },
+
+  captureReferral(options) {
+    const q = (options && options.query) || options || {};
+    let raw = q.dr || q.referralCode || '';
+    if (!raw && q.scene) {
+      try {
+        const dec = decodeURIComponent(String(q.scene));
+        const m = dec.match(/(?:^|&)dr=([A-Za-z0-9]+)/i);
+        raw = m ? m[1] : dec;
+      } catch (e) {
+        raw = String(q.scene);
+      }
+    }
+    const clean = String(raw || '').trim().replace(/^dr=/i, '').toUpperCase();
+    if (clean && /^DR[A-Z0-9]{4,}$/.test(clean)) {
+      this.globalData.pendingDoctorCode = clean;
+      wx.setStorageSync('mall_pending_doctor_code', clean);
+      if (this.globalData.token) this.tryBindDoctorReferral();
+    }
+  },
+
+  tryBindDoctorReferral() {
+    const code = this.globalData.pendingDoctorCode || wx.getStorageSync('mall_pending_doctor_code') || '';
+    if (!code || !this.globalData.token || typeof this.api !== 'function') return;
+    this.api('/doctors/bind', 'POST', { referralCode: code }, res => {
+      if (res && (res.code === 0 || res.code === 400 || res.code === 403 || res.code === 404)) {
+        this.globalData.pendingDoctorCode = '';
+        wx.removeStorageSync('mall_pending_doctor_code');
+      }
+    });
   },
 
   setFontScale(scale) {

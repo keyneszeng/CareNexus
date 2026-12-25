@@ -5,6 +5,10 @@ const path = require('path');
 const db = new Database(process.env.CARENA_DB_PATH || path.join(__dirname, 'saas-mall.db'));
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
+db.pragma('busy_timeout = 5000');
+db.pragma('synchronous = NORMAL');
+db.pragma('temp_store = MEMORY');
+db.pragma('cache_size = -32000');
 
 // ---------- 密码哈希（scrypt + 随机 salt，格式 salt:hash） ----------
 // 生产环境建议换成 bcrypt/argon2；此处用 Node 内置 scrypt 避免额外依赖
@@ -976,6 +980,30 @@ CREATE TABLE IF NOT EXISTS inbound_orders (
   created_at TEXT DEFAULT (datetime('now','+8 hours'))
 );
 -- FR-MSG-003：消息频次控制与退订状态
+-- 医生服务：医生档案与专属推荐码
+CREATE TABLE IF NOT EXISTS doctor_profiles (
+  staff_id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  referral_code TEXT NOT NULL UNIQUE,
+  title TEXT DEFAULT '',
+  department_name TEXT DEFAULT '',
+  specialty TEXT DEFAULT '',
+  qr_scene TEXT DEFAULT '',
+  commission_rate REAL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
+-- 医生服务：用户扫码归属审计记录（首次归属永久锁定）
+CREATE TABLE IF NOT EXISTS doctor_referral_logs (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  openid TEXT NOT NULL,
+  patient_phone TEXT DEFAULT '',
+  scanned_doctor_id TEXT NOT NULL,
+  scanned_code TEXT NOT NULL,
+  effective_doctor_id TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now','+8 hours'))
+);
 CREATE TABLE IF NOT EXISTS message_subscriptions (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
@@ -1003,7 +1031,7 @@ const patientCols = db
   .prepare('PRAGMA table_info(patients)')
   .all()
   .map(c => c.name);
-['patient_name', 'bed_no', 'department_id'].forEach(col => {
+['patient_name', 'bed_no', 'department_id', 'bound_doctor_id', 'bound_doctor_code', 'bound_doctor_at'].forEach(col => {
   if (!patientCols.includes(col)) db.exec(`ALTER TABLE patients ADD COLUMN ${col} TEXT DEFAULT ''`);
 });
 
@@ -1029,6 +1057,24 @@ ensureColumns('tenants', [
   ['delivery_notice_version', 'INTEGER DEFAULT 1']
 ]);
 ensureColumns('campuses', [['min_order_amount', 'REAL DEFAULT 0']]);
+ensureColumns('orders', [['doctor_id', "TEXT DEFAULT ''"], ['commission_rate_snapshot', 'REAL DEFAULT NULL']]);
+ensureColumns('doctor_profiles', [['commission_rate', 'REAL DEFAULT 0']]);
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_orders_doctor_pay ON orders(doctor_id, tenant_id, pay_status);
+  CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
+  CREATE INDEX IF NOT EXISTS idx_patients_bound_doctor ON patients(bound_doctor_id);
+  CREATE INDEX IF NOT EXISTS idx_patients_tenant_phone ON patients(tenant_id, phone);
+  CREATE INDEX IF NOT EXISTS idx_doc_ref_logs_scanned ON doctor_referral_logs(scanned_doctor_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_doc_ref_logs_effective ON doctor_referral_logs(effective_doctor_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_returns_order_status ON returns(order_id, status);
+  CREATE INDEX IF NOT EXISTS idx_staff_tenant_role_status ON staff(tenant_id, role, status);
+  CREATE INDEX IF NOT EXISTS idx_departments_tenant_campus ON departments(tenant_id, campus_id);
+  CREATE INDEX IF NOT EXISTS idx_coupons_tenant_status ON coupons(tenant_id, status);
+  CREATE INDEX IF NOT EXISTS idx_user_coupons_tenant_openid_status ON user_coupons(tenant_id, openid, status);
+  CREATE INDEX IF NOT EXISTS idx_order_reviews_tenant_order ON order_reviews(tenant_id, order_id);
+  CREATE INDEX IF NOT EXISTS idx_login_logs_tenant_created ON login_logs(tenant_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_stock_logs_tenant_product_time ON stock_logs(tenant_id, product_id, time DESC);
+`);
 ensureColumns('departments', [
   ['code', "TEXT DEFAULT ''"],
   ['building', "TEXT DEFAULT ''"],

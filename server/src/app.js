@@ -91,7 +91,8 @@ require('./routes/import-export.js')(app, ctx); // PRD v1.3 批量导入与带�
 require('./routes/pricing.js')(app, ctx); // PRD v1.3 价格管理与批量调价回滚
 require('./routes/media.js')(app, ctx); // PRD v1.3 媒体素材库与防误删校验
 require('./routes/announcements.js')(app, ctx); // PRD v1.3 事务性公告管理
-require('./routes/rider-manage.js')(app, ctx); // PRD v1.3 配送员排班考核、异常工单与登录日志
+require('./routes/rider-manage.js')(app, ctx);
+require('./routes/doctors.js')(app, ctx); // 医生服务与专属推荐二维码 // PRD v1.3 配送员排班考核、异常工单与登录日志
 
 // ================= 错误处理 =================
 app.use((req, res) => fail(res, '接口不存在', 404));

@@ -156,7 +156,7 @@ module.exports = function locationRoutes(app, ctx) {
     ok(res, payload);
   });
 
-  app.post('/api/v1/auth/password', auth, requireRole(...STAFF_ROLES), (req, res) => {
+  app.post('/api/v1/auth/password', auth, requireRole(...STAFF_ROLES, R.DOCTOR), (req, res) => {
     const { oldPassword, newPassword, smsCode } = req.body || {};
     // 演示环境或已接入短信网关时必须提供验证码；生产未接网关时凭原密码修改即可。
     const needSms = DEMO_MODE || SMS_ENABLED;

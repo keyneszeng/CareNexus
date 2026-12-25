@@ -16,6 +16,7 @@ module.exports = function orderRoutes(app, ctx) {
     tenant,
     getTenantOrFail,
     calcDeliveryFee,
+    bindPatientToDoctorFirstWins,
     normalizeBedNo,
     invRow,
     invAvailable,
@@ -325,7 +326,23 @@ module.exports = function orderRoutes(app, ctx) {
         serviceStatus,
         fmt(new Date())
       );
-      db.prepare('UPDATE orders SET idempotency_key=?,remark=?,home_address=?,locked_at=? WHERE id=?').run(idem, remark, homeAddress, fmt(new Date()), id);
+      let effectiveDoctorId = '';
+      const ordOpenid = req.user.openid || '';
+      if (ordOpenid) {
+        const patDoc = db.prepare('SELECT bound_doctor_id FROM patients WHERE openid=?').get(ordOpenid);
+        if (patDoc && patDoc.bound_doctor_id) effectiveDoctorId = patDoc.bound_doctor_id;
+      }
+      if (!effectiveDoctorId && phone) {
+        const patByPhone = db
+          .prepare("SELECT bound_doctor_id FROM patients WHERE tenant_id=? AND phone=? AND bound_doctor_id!='' ORDER BY bound_doctor_at ASC LIMIT 1")
+          .get(tid, phone);
+        if (patByPhone && patByPhone.bound_doctor_id) effectiveDoctorId = patByPhone.bound_doctor_id;
+      }
+      if (!effectiveDoctorId && b.referralCode) {
+        const bindRes = bindPatientToDoctorFirstWins({ openid: ordOpenid, phone, tenantId: tid, referralCode: b.referralCode });
+        if (bindRes && bindRes.ok) effectiveDoctorId = bindRes.effectiveDoctorId || '';
+      }
+      db.prepare('UPDATE orders SET idempotency_key=?,remark=?,home_address=?,locked_at=?,doctor_id=? WHERE id=?').run(idem, remark, homeAddress, fmt(new Date()), effectiveDoctorId, id);
       if (userCouponId) {
         db.prepare("UPDATE user_coupons SET status='used',used_at=?,order_id=? WHERE id=?").run(fmt(new Date()), id, userCouponId);
         db.prepare('UPDATE coupons SET used=used+1 WHERE id=?').run(templateCouponId);
